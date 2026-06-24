@@ -1582,7 +1582,7 @@ public class IBFlexStatementExtractor implements Extractor
         private void calculateShares(Transaction transaction, Element element)
         {
             long numShares = 0;
-            double amount = Double.parseDouble(element.getAttribute("amount"));
+            BigDecimal amount = asDecimal(element.getAttribute("amount"));
 
             // Regular expression pattern to match the Dividend per Share and
             // calculate the number of shares
@@ -1591,8 +1591,9 @@ public class IBFlexStatementExtractor implements Extractor
 
             if (mDividendShare.find())
             {
-                double dividendPerShares = Double.parseDouble(mDividendShare.group("dividendPerShares"));
-                numShares = Math.round(amount / dividendPerShares) * Values.Share.factor();
+                BigDecimal dividendPerShares = asDecimal(mDividendShare.group("dividendPerShares"));
+                numShares = amount.divide(dividendPerShares, Values.MC).setScale(0, RoundingMode.HALF_UP).longValue()
+                                * Values.Share.factor();
             }
 
             transaction.setShares(numShares);
@@ -1766,6 +1767,11 @@ public class IBFlexStatementExtractor implements Extractor
     }
 
     protected BigDecimal asExchangeRate(String value)
+    {
+        return ExtractorUtils.convertToNumberBigDecimal(value, Values.Share, "en", "US");
+    }
+
+    protected BigDecimal asDecimal(String value)
     {
         return ExtractorUtils.convertToNumberBigDecimal(value, Values.Share, "en", "US");
     }
