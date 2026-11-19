@@ -426,7 +426,8 @@ public class Trade implements Adaptable
             filteredClient = new ClientTransactionFilter(security, closingTransaction.get()).filter(client);
         }
 
-        var snapshot = LazySecurityPerformanceSnapshot.create(filteredClient, converter,
+        // the closing transaction may be dated after today
+        var snapshot = LazySecurityPerformanceSnapshot.createUncapped(filteredClient, converter,
                         Interval.of(LocalDate.MIN,
                                         closingTransaction.isPresent()
                                                         ? closingTransaction.get().getDateTime().toLocalDate()
