@@ -12,8 +12,7 @@ public class Experiments
 {
     public enum Feature
     {
-        JULY26_PREVENT_UPDATE_WHILE_EDITING_CELLS, //
-        OCT26_REUSE_HTTP_CONNECTIONS
+        JULY26_PREVENT_UPDATE_WHILE_EDITING_CELLS
     }
 
     public boolean isEnabled(Feature feature)
