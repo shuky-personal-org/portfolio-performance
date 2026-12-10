@@ -36,9 +36,8 @@ import redis.clients.jedis.exceptions.JedisConnectionException;
  * Enable with {@code FLEX_IMPORT_VIA_REDIS=true}. Import messages must carry {@code portfolio_id}
  * and {@code import_config}; legacy environment variables are parsed but are not used as fallback.
  * <p>
- * Imports only run if that portfolio is <strong>already in memory</strong> (opened via the REST API
- * or UI). Encrypted files must be opened with a password through those paths first; this listener
- * does not load portfolios from disk.
+ * If the portfolio is not in memory yet, it is loaded from disk. Encrypted portfolios cannot be loaded
+ * without a password: open them through the REST API or UI first, otherwise the import is skipped.
  */
 public class RedisFlexImportListener
 {
@@ -342,15 +341,12 @@ public class RedisFlexImportListener
                 return;
             }
 
-            Client client = portfolioFileService.getPortfolio(targetPortfolioId);
+            Client client = loadPortfolio(targetPortfolioId);
             if (client == null)
             {
                 logger.debug(
-                                "TWS instance filter: channel={}, eventType={}, eventInstanceId={}, portfolioId={}, portfolioInstanceId=(not cached), applies=unknown",
+                                "TWS instance filter: channel={}, eventType={}, eventInstanceId={}, portfolioId={}, portfolioInstanceId=(not loaded), applies=unknown",
                                 CHANNEL_FLEX_IMPORT_READY, type, eventInstanceId, targetPortfolioId);
-                logger.warn(
-                                "Skipping Redis flex import: portfolio {} is not in cache — open it first (e.g. GET /api/v1/portfolios/{})", //$NON-NLS-1$
-                                targetPortfolioId, targetPortfolioId);
                 return;
             }
 
@@ -419,6 +415,37 @@ public class RedisFlexImportListener
         catch (Exception e)
         {
             logger.error("Error handling Redis flex import message", e); //$NON-NLS-1$
+        }
+    }
+
+    /**
+     * Returns the cached portfolio, or loads it from disk when it is not cached yet (for example
+     * right after pp-api restarted and nobody opened it). Encrypted portfolios cannot be loaded
+     * without their password; they still have to be opened through the REST API or UI first.
+     *
+     * @return the client, or {@code null} when it cannot be loaded (the reason is logged)
+     */
+    Client loadPortfolio(String portfolioId)
+    {
+        Client client = portfolioFileService.getPortfolio(portfolioId);
+        if (client != null)
+            return client;
+
+        try
+        {
+            logger.info("Redis flex import: portfolio {} is not in cache, loading it from disk", portfolioId);
+            portfolioFileService.openFileById(portfolioId, null);
+            client = portfolioFileService.getPortfolio(portfolioId);
+            if (client == null)
+                logger.warn("Skipping Redis flex import: portfolio {} could not be loaded into cache", portfolioId);
+            return client;
+        }
+        catch (Exception e)
+        {
+            logger.warn("Skipping Redis flex import: portfolio {} is not in cache and could not be loaded ({}). "
+                            + "Encrypted portfolios must be opened first (e.g. GET /api/v1/portfolios/{})",
+                            portfolioId, e.getMessage(), portfolioId);
+            return null;
         }
     }
 
