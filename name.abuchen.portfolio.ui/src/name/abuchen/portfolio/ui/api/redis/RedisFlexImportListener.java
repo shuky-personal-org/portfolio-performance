@@ -13,12 +13,10 @@ import java.util.concurrent.TimeUnit;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import com.google.gson.Gson;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonSyntaxException;
-import com.google.gson.reflect.TypeToken;
 
 import name.abuchen.portfolio.model.Client;
 import name.abuchen.portfolio.ui.api.service.FlexImportService;
@@ -33,8 +31,8 @@ import redis.clients.jedis.exceptions.JedisConnectionException;
  * Subscribes to {@code flex:import_ready} (published by tws-api after a Flex XML is written)
  * and imports the file into a configured portfolio via {@link FlexImportService}.
  * <p>
- * Enable with {@code FLEX_IMPORT_VIA_REDIS=true}. Import messages must carry {@code portfolio_id}
- * and {@code import_config}; legacy environment variables are parsed but are not used as fallback.
+ * On by default; set {@code FLEX_IMPORT_VIA_REDIS=false} to turn it off. Import messages must carry
+ * {@code portfolio_id} and {@code import_config}.
  * <p>
  * Imports only run if that portfolio is <strong>already in memory</strong> (opened via the REST API
  * or UI). Encrypted files must be opened with a password through those paths first; this listener
@@ -55,14 +53,6 @@ public class RedisFlexImportListener
     private volatile Jedis activeSubscriber;
 
     private final boolean flexImportConfigured;
-    private final String portfolioId;
-    private final Map<String, String> currencyAccountMap;
-    private final Map<String, String> currencySecondaryAccountMap;
-    private final String portfolioUuid;
-    private final Optional<String> secondaryPortfolioUuid;
-    private final boolean convertBuySellToDelivery;
-    private final boolean removeDividends;
-    private final boolean importNotes;
 
     public RedisFlexImportListener()
     {
@@ -74,26 +64,10 @@ public class RedisFlexImportListener
         this.portfolioFileService = Objects.requireNonNull(portfolioFileService);
         this.redisConfig = Objects.requireNonNull(redisConfig);
 
-        String enabledEnv = System.getenv("FLEX_IMPORT_VIA_REDIS"); //$NON-NLS-1$
-        boolean envWantsImport = Boolean.parseBoolean(enabledEnv != null ? enabledEnv : "false"); //$NON-NLS-1$
-
-        this.portfolioId = trimOrEmpty(System.getenv("FLEX_IMPORT_PORTFOLIO_ID")); //$NON-NLS-1$
-        this.portfolioUuid = trimOrEmpty(System.getenv("FLEX_PORTFOLIO_UUID")); //$NON-NLS-1$
-        String primaryJson = System.getenv("FLEX_CURRENCY_ACCOUNT_MAP"); //$NON-NLS-1$
-        String secondaryJson = System.getenv("FLEX_CURRENCY_SECONDARY_ACCOUNT_MAP"); //$NON-NLS-1$
-
-        this.currencyAccountMap = parseStringMap(primaryJson, "FLEX_CURRENCY_ACCOUNT_MAP"); //$NON-NLS-1$
-        this.currencySecondaryAccountMap = secondaryJson == null || secondaryJson.isBlank() ? Map.of()
-                        : parseStringMap(secondaryJson, "FLEX_CURRENCY_SECONDARY_ACCOUNT_MAP"); //$NON-NLS-1$
-
-        String secPf = trimOrEmpty(System.getenv("FLEX_SECONDARY_PORTFOLIO_UUID")); //$NON-NLS-1$
-        this.secondaryPortfolioUuid = secPf.isEmpty() ? Optional.empty() : Optional.of(secPf);
-
-        this.convertBuySellToDelivery = envBool("FLEX_CONVERT_BUY_SELL_TO_DELIVERY", false); //$NON-NLS-1$
-        this.removeDividends = envBool("FLEX_REMOVE_DIVIDENDS", false); //$NON-NLS-1$
-        this.importNotes = envBool("FLEX_IMPORT_NOTES", true); //$NON-NLS-1$
-
-        this.flexImportConfigured = envWantsImport;
+        // On unless FLEX_IMPORT_VIA_REDIS is false. Each import message names its
+        // target portfolio and accounts, so nothing is imported for a portfolio
+        // without a saved Flex config.
+        this.flexImportConfigured = envBool("FLEX_IMPORT_VIA_REDIS", true); //$NON-NLS-1$
     }
 
     private static String trimOrEmpty(String s)
@@ -107,25 +81,6 @@ public class RedisFlexImportListener
         if (v == null || v.isBlank())
             return defaultValue;
         return Boolean.parseBoolean(v.trim());
-    }
-
-    private static Map<String, String> parseStringMap(String json, String envName)
-    {
-        if (json == null || json.isBlank())
-            return Map.of();
-        try
-        {
-            var type = new TypeToken<Map<String, String>>()
-            {
-            }.getType();
-            Map<String, String> m = new Gson().fromJson(json.trim(), type);
-            return m != null ? m : Map.of();
-        }
-        catch (JsonSyntaxException e)
-        {
-            logger.error("Invalid JSON for {}: {}", envName, e.getMessage()); //$NON-NLS-1$
-            return Map.of();
-        }
     }
 
     /**
@@ -157,7 +112,7 @@ public class RedisFlexImportListener
 
         if (!flexImportConfigured)
         {
-            logger.info("Redis flex import listener skipped (set FLEX_IMPORT_VIA_REDIS=true)"); //$NON-NLS-1$
+            logger.info("Redis flex import listener skipped (FLEX_IMPORT_VIA_REDIS=false)"); //$NON-NLS-1$
             return;
         }
 
