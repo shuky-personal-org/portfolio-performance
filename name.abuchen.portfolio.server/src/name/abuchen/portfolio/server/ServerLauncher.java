@@ -18,6 +18,7 @@ import name.abuchen.portfolio.money.ExchangeRateProvider;
 import name.abuchen.portfolio.money.ExchangeRateProviderFactory;
 import name.abuchen.portfolio.money.impl.ECBExchangeRateProvider;
 import name.abuchen.portfolio.ui.api.PortfolioApiServer;
+import name.abuchen.portfolio.ui.api.BackgroundJobs;
 import name.abuchen.portfolio.ui.api.redis.RedisFlexImportListener;
 import name.abuchen.portfolio.ui.api.redis.RedisPriceUpdateListener;
 import name.abuchen.portfolio.ui.api.service.PortfolioFileService;
@@ -75,10 +76,12 @@ public class ServerLauncher implements IApplication
                 PortfolioLog.info("✅ Server started successfully on port " + port);
                 
                 // Start the scheduled price and exchange rate update service
-                startScheduledPriceUpdateService();
+                if (BackgroundJobs.allow("Scheduled price update job (ScheduledPriceUpdateService)"))
+                    startScheduledPriceUpdateService();
 
                 startRedisPriceListener();
-                startRedisFlexImportListener();
+                if (BackgroundJobs.allow("Redis Flex import listener"))
+                    startRedisFlexImportListener();
 
                 PortfolioLog.info("📋 Press Ctrl+C to stop the server");
             }

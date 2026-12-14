@@ -41,6 +41,7 @@ import name.abuchen.portfolio.ui.update.UpdateHelper;
 import org.eclipse.swt.widgets.Display;
 
 import name.abuchen.portfolio.ui.api.PortfolioApiServer;
+import name.abuchen.portfolio.ui.api.BackgroundJobs;
 import name.abuchen.portfolio.ui.api.redis.RedisFlexImportListener;
 import name.abuchen.portfolio.ui.api.redis.RedisPriceUpdateListener;
 import name.abuchen.portfolio.ui.util.Colors;
@@ -285,8 +286,11 @@ public class StartupAddon
             redisPriceListener = new RedisPriceUpdateListener();
             redisPriceListener.start();
 
-            redisFlexImportListener = new RedisFlexImportListener();
-            redisFlexImportListener.start();
+            if (BackgroundJobs.allow("Redis Flex import listener"))
+            {
+                redisFlexImportListener = new RedisFlexImportListener();
+                redisFlexImportListener.start();
+            }
 
             apiServer = new PortfolioApiServer();
             apiServer.start();

@@ -46,6 +46,7 @@ public class PortfolioApiServer
         PortfolioLog.info("  GET /api/v1/portfolios - List all portfolios");
         PortfolioLog.info("  POST /api/v1/portfolios - Create a portfolio file");
         PortfolioLog.info("  GET /api/v1/portfolios/health - Health check");
+        PortfolioLog.info("  GET /api/v1/version - Build info (branch, commit, builtAt)");
         PortfolioLog.info("  GET /api/v1/portfolios/{portfolioId} - Get portfolio by ID");
         PortfolioLog.info("  POST /api/v1/portfolios/{portfolioId}/duplicate - Duplicate a portfolio file");
         PortfolioLog.info("  DELETE /api/v1/portfolios/{portfolioId} - Move a portfolio file to deleted");

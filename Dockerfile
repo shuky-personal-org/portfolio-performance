@@ -82,6 +82,16 @@ ENV PORTFOLIO_DIR=/opt/pp/portfolios \
     PORTFOLIO_SERVER_PORT=8080 \
     RUN_MODE=server
 
+# Build info (exposed by GET /api/v1/version); set via --build-arg in CI
+ARG PP_BUILD_BRANCH=unknown
+ARG PP_BUILD_COMMIT=unknown
+ARG PP_BUILD_TIME=unknown
+ARG PP_UPSTREAM_BASE=
+ENV PP_BUILD_BRANCH=$PP_BUILD_BRANCH \
+    PP_BUILD_COMMIT=$PP_BUILD_COMMIT \
+    PP_BUILD_TIME=$PP_BUILD_TIME \
+    PP_UPSTREAM_BASE=$PP_UPSTREAM_BASE
+
 # Runtime defaults
 USER root
 WORKDIR /root
