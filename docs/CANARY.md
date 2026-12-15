@@ -2,8 +2,6 @@
 
 `upstream-sync` is the fork branch that carries upstream fixes ahead of `main`. Its build is the canary.
 
-> **Owner:** this file lives on `main` only and is never edited on `upstream-sync` (it would conflict on every sync). Notes that apply only to `upstream-sync` (batch 1, ECB cache move) go into `docs/UPSTREAM-SYNC-NOTES.md`, which exists only on `upstream-sync`.
-
 ## Branches
 
 - **`main`** — the stable fork. Its images are `:latest` and `:<sha>`. Merges to `main` notify investment-ops as `pp-api` / `pp-ui`.

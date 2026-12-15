@@ -1,6 +1,6 @@
 # Upstream-sync notes (this file exists only on `upstream-sync`)
 
-Branch-specific notes for the canary branch. `docs/CANARY.md` is owned by `main` and is never edited on `upstream-sync`, so the automatic `main` → `upstream-sync` sync cannot conflict on it. Do not add this file to `main`.
+**Rule:** `docs/CANARY.md` is owned by `main`. Never edit it on `upstream-sync`; branch-specific notes go here. Sync PRs must be merged as merge commits, never squash or rebase. This file exists only on `upstream-sync`; do not add it to `main`.
 
 ## Batch 1 (PRs #63, #65)
 
