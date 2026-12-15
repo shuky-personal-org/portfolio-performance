@@ -17,17 +17,18 @@
 
 `.github/workflows/sync-upstream-sync.yml` runs on every push to `main` (and on manual dispatch). It merges `main` into `upstream-sync` with a merge commit.
 
-- **Clean merge:** pushed to `upstream-sync`. The push triggers the canary build and deploy (and re-seeds the canary's data copy).
-- **Conflict:** nothing is pushed. The workflow opens or updates a PR from `sync/main-into-upstream-sync` into `upstream-sync` that lists the conflicting files, and the job fails. Resolve locally (`git checkout upstream-sync && git merge origin/main`, fix, push), then close the PR.
+- **Clean merge:** pushed to `upstream-sync`. The workflow then starts the canary build itself (`gh workflow run build-and-push-api.yml --ref upstream-sync`), because a push made with `GITHUB_TOKEN` does not trigger other workflows. The build's deploy re-seeds the canary's data copy.
+- **Conflict:** nothing is pushed. The workflow opens or updates a PR from `main` into `upstream-sync` that lists the conflicting files, and the job fails. Resolve locally (`git checkout upstream-sync && git merge origin/main`, fix, push), then close the PR.
+- **Push rejected:** GitHub refuses `GITHUB_TOKEN` pushes that create or change files under `.github/workflows/` (the permission cannot be granted). When a merge touches workflow files, the push fails; the workflow then opens the same PR (`main` → `upstream-sync`) and the job fails. Merge that PR with a merge commit (not squash); a person's push triggers the canary build normally.
 - **First run:** `docs/CANARY.md` was added separately on `main` and `upstream-sync`, so the first sync is expected to conflict on that file (add/add). Resolve it once, keeping the `main` version; later syncs are clean.
-- **Already up to date:** no-op.
+- **Already up to date:** no-op. No push, no build.
 - Stable is never touched by the sync.
 
-**Token:** the workflow needs the repo secret `SYNC_PUSH_TOKEN`, a PAT (contents and pull requests: write on this repo). `GITHUB_TOKEN` pushes do not trigger other workflows, so the canary build would not start. The job fails early if the secret is missing. If `upstream-sync` has branch protection, the PAT's owner must be allowed to push to it.
+**Token:** none needed beyond the default `GITHUB_TOKEN` (`permissions: contents: write, actions: write`, plus `pull-requests: write` for the conflict PR; creating that PR also needs the repo setting "Allow GitHub Actions to create pull requests"). `workflow_dispatch` is the documented exception that `GITHUB_TOKEN` may trigger. If `upstream-sync` has branch protection, `github-actions[bot]` must be allowed to push to it. The image-published dispatch to investment-ops keeps using `OPSPROD_DISPATCH_TOKEN`.
 
 ## Images and deployment
 
-Pushes to `upstream-sync` (see `.github/workflows/build-and-push-api.yml`) do the following:
+Pushes to `upstream-sync` and `workflow_dispatch` runs on ref `upstream-sync` (how the sync starts the build) behave identically, because `.github/workflows/build-and-push-api.yml` only checks `github.ref`. Either one does the following:
 
 - push `ghcr.io/shuky-personal-org/portfolio-performance:canary` and `:canary-<sha>`;
 - never touch `:latest` or `:<sha>` for stable;

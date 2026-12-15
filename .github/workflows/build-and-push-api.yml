@@ -6,7 +6,7 @@ on:
     branches:
       - main
       - upstream-sync
-  workflow_dispatch:
+  workflow_dispatch:   # on ref upstream-sync = canary build (same as a push); on main = stable
 
 jobs:
   docker:
