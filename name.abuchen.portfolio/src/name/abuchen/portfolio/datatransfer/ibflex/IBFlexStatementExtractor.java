@@ -703,7 +703,7 @@ public class IBFlexStatementExtractor implements Extractor
             accountTransaction.setMonetaryAmount(Money.of(asCurrencyCode(element.getAttribute("currency")), amount));
             accountTransaction.setNote(extractTransferNote(element, isOutbound));
 
-            results.add(new TransactionItem(accountTransaction));
+            addItem(accountTransaction);
         }
 
         private void buildPortfolioTransfer(Element element)
@@ -731,7 +731,7 @@ public class IBFlexStatementExtractor implements Extractor
                             Math.abs(asAmountOrZero(element.getAttribute("positionAmount"))));
             setTransferAmount(element, portfolioTransfer, amount);
 
-            results.add(new TransactionItem(portfolioTransfer));
+            addItem(portfolioTransfer);
         }
 
         /**

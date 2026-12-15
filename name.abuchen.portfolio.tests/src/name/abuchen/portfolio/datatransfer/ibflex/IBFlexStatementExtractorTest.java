@@ -1656,7 +1656,7 @@ public class IBFlexStatementExtractorTest
                         is(LocalDateTime.parse("2022-12-02T06:26:11")));
         assertThat(cancellation.getPortfolioTransaction().getShares(), is(Values.Share.factorize(450)));
         assertNull(cancellation.getSource());
-        assertThat(cancellation.getNote(), is(Messages.MsgErrorTransactionOrderCancellationUnsupported));
+        assertThat(cancellation.getNote(), is(Messages.MsgErrorOrderCancellationUnsupported));
 
         assertThat(cancellation.getPortfolioTransaction().getMonetaryAmount(),
                         is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(2444.40))));
@@ -4175,11 +4175,11 @@ public class IBFlexStatementExtractorTest
 
         // check cancellation (Storno) transaction
         assertThat(results, hasItem(withFailureMessage( //
-                        Messages.MsgErrorTransactionOrderCancellationUnsupported, //
+                        Messages.MsgErrorOrderCancellationUnsupported, //
                         purchase( //
                                         hasDate("2025-09-11T10:00"), hasShares(5000), //
                                         hasSecurity(hasIsin("CA38501D2041")), //
-                                        hasNote(Messages.MsgErrorTransactionOrderCancellationUnsupported), //
+                                        hasNote(Messages.MsgErrorOrderCancellationUnsupported), //
                                         hasAmount("AUD", 1600.00), hasGrossValue("AUD", 1600.00), //
                                         hasTaxes("AUD", 0.00), hasFees("AUD", 0.00)))));
     }
