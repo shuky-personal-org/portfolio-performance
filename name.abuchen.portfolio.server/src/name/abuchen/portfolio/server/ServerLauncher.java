@@ -41,7 +41,8 @@ public class ServerLauncher implements IApplication
     private static final int DEFAULT_PORT = 8080;
     private static final String PORT_PROPERTY = "portfolio.server.port";
     
-    private PortfolioApiServer apiServer;
+    // read by the shutdown hook thread
+    private volatile PortfolioApiServer apiServer;
     private ScheduledPriceUpdateService scheduledPriceUpdateService;
     private RedisPriceUpdateListener redisPriceUpdateListener;
     private RedisFlexImportListener redisFlexImportListener;

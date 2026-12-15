@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFileAttributes;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.EnumSet;
 import java.util.List;
@@ -213,6 +214,45 @@ public class ClientFactoryAtomicSaveTest
         ClientFactory.saveAs(client("USD"), file, null, EnumSet.of(SaveFlag.XML));
 
         assertThat(Files.getPosixFilePermissions(file.toPath()), is(permissions));
+    }
+
+    @Test
+    public void saveKeepsOwnerAndGroupOfOriginalFile() throws IOException
+    {
+        var file = new File(tempFolder.getRoot(), "Owned.portfolio");
+        ClientFactory.saveAs(client("EUR"), file, null, EnumSet.of(SaveFlag.BINARY, SaveFlag.COMPRESSED));
+
+        assumeTrue(Files.getFileStore(file.toPath()).supportsFileAttributeView(PosixFileAttributeView.class));
+
+        // where possible, move the file to another group of the current user
+        // (new files get the primary group, so this proves the copy)
+        var view = Files.getFileAttributeView(file.toPath(), PosixFileAttributeView.class);
+        var primaryGroup = view.readAttributes().group();
+        var lookup = file.toPath().getFileSystem().getUserPrincipalLookupService();
+        for (String candidate : List.of("docker", "adm", "users", "staff", "wheel", "systemd-journal"))
+        {
+            try
+            {
+                var group = lookup.lookupPrincipalByGroupName(candidate);
+                if (group.equals(primaryGroup))
+                    continue;
+                view.setGroup(group);
+                break;
+            }
+            catch (IOException | UnsupportedOperationException | SecurityException e)
+            {
+                // not a member of that group: try the next one
+            }
+        }
+
+        var before = Files.readAttributes(file.toPath(), PosixFileAttributes.class);
+
+        ClientFactory.save(client("USD"), file);
+
+        var after = Files.readAttributes(file.toPath(), PosixFileAttributes.class);
+        assertThat(after.owner(), is(before.owner()));
+        assertThat(after.group(), is(before.group()));
+        assertThat(ClientFactory.load(file, null, new NullProgressMonitor()).getBaseCurrency(), is("USD"));
     }
 
     @Test

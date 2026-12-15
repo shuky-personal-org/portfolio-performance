@@ -103,6 +103,7 @@ import name.abuchen.portfolio.util.XStreamSecurityPriceConverter;
 public class ClientFactory
 {
     private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final System.Logger LOGGER = System.getLogger(ClientFactory.class.getName());
 
     private static class PortfolioTransactionConverter extends ReflectionConverter
     {
@@ -750,6 +751,7 @@ public class ClientFactory
             if (targetExists)
             {
                 copyPosixPermissions(target, temp);
+                copyOwnerAndGroup(target, temp);
                 keepPreviousVersion(target, target.resolveSibling(name + PREVIOUS_SUFFIX));
             }
 
@@ -868,6 +870,43 @@ public class ClientFactory
         {
             PortfolioLog.warning(MessageFormat.format("Failed to copy permissions of {0}: {1}",
                             source, e.getMessage()));
+        }
+    }
+
+    /**
+     * Keeps the owner and group of the original file (pp-api runs as root and
+     * would otherwise turn every saved portfolio into root:root). Best effort:
+     * changing the owner needs privileges and is not supported everywhere.
+     */
+    private static void copyOwnerAndGroup(Path source, Path target)
+    {
+        try
+        {
+            var owner = Files.getOwner(source);
+            if (!owner.equals(Files.getOwner(target)))
+                Files.setOwner(target, owner);
+        }
+        catch (IOException | UnsupportedOperationException | SecurityException e)
+        {
+            LOGGER.log(System.Logger.Level.DEBUG, "Could not copy owner of {0} to {1}: {2}", source, target,
+                            e.getMessage());
+        }
+
+        try
+        {
+            var sourceView = Files.getFileAttributeView(source, PosixFileAttributeView.class);
+            var targetView = Files.getFileAttributeView(target, PosixFileAttributeView.class);
+            if (sourceView != null && targetView != null)
+            {
+                var group = sourceView.readAttributes().group();
+                if (!group.equals(targetView.readAttributes().group()))
+                    targetView.setGroup(group);
+            }
+        }
+        catch (IOException | UnsupportedOperationException | SecurityException e)
+        {
+            LOGGER.log(System.Logger.Level.DEBUG, "Could not copy group of {0} to {1}: {2}", source, target,
+                            e.getMessage());
         }
     }
 
