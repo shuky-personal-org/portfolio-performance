@@ -283,10 +283,16 @@ public final class LazySecurityPerformanceRecord extends BaseSecurityPerformance
 
     public Quote getCostPerSharesHeld(CostMethod costMethod, TaxesAndFees taxesAndFees)
     {
-        var sharesHeldForCostCalculation = costCalculation.get().sharesHeld();
+        // Fork: divide by the shares held (SharesHeldCalculation) as the eager
+        // SecurityPerformanceRecord did, not by the shares of the FIFO
+        // inventory (upstream 92ee2d431). Both are equal for long positions;
+        // they differ only after short sales, where the fork keeps its numbers
+        // (EP-11 R10.1, no number change). Revisit with the short-trade cost
+        // fix (3d46df9cc, R10.2).
+        var shares = getSharesHeld();
         Money cost = getCostMoney(costMethod, taxesAndFees);
 
-        return Quote.of(cost.getCurrencyCode(), Math.round(cost.getAmount() / (double) sharesHeldForCostCalculation
+        return Quote.of(cost.getCurrencyCode(), Math.round(cost.getAmount() / (double) shares
                         * Values.Share.factor() * Values.Quote.factorToMoney()));
     }
 

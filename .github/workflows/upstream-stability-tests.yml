@@ -5,6 +5,10 @@ name: Upstream stability tests
 # recalculation throttle, daily valuation) plus the existing performance
 # calculation tests (snapshot/** and issues/**), which must not change their
 # numbers with the faster daily valuation.
+# Since the Lazy* port (INT-372) it also runs the scenario tests
+# (scenarios/*TestCase, upstream's pinned values for the lazy records), the
+# golden parity test of the API figures (ForkApiPerformanceParityTest, part of
+# snapshot/**) and the fork's API tests (ui/api/**).
 on:
   pull_request:
     paths:
@@ -17,6 +21,10 @@ on:
       - 'name.abuchen.portfolio.tests/src/name/abuchen/portfolio/model/**'
       - 'name.abuchen.portfolio.tests/src/name/abuchen/portfolio/util/**'
       - 'name.abuchen.portfolio.tests/src/issues/**'
+      - 'name.abuchen.portfolio.tests/src/scenarios/**'
+      - 'name.abuchen.portfolio.ui/src/name/abuchen/portfolio/ui/api/**'
+      - 'name.abuchen.portfolio.ui.tests/src/name/abuchen/portfolio/ui/api/**'
+      - 'name.abuchen.portfolio.ui.tests/src/name/abuchen/portfolio/ui/views/IssuePerformanceIndicatorsWithPartialAssignmentTest.java'
       - 'name.abuchen.portfolio.ui/src/name/abuchen/portfolio/ui/jobs/**'
       - 'name.abuchen.portfolio.ui.tests/src/name/abuchen/portfolio/ui/jobs/**'
       - '.github/workflows/upstream-stability-tests.yml'
@@ -37,12 +45,12 @@ jobs:
           java-version: '21'
           cache: maven
 
-      - name: Run upstream stability and performance calculation tests
+      - name: Run upstream stability, performance calculation and API tests
         run: |
           xvfb-run -a mvn -B -f portfolio-app/pom.xml verify -Plocal-dev \
             -pl :portfolio-target-definition,:name.abuchen.portfolio.pdfbox1,:name.abuchen.portfolio.pdfbox3,:name.abuchen.portfolio,:name.abuchen.portfolio.junit,:name.abuchen.portfolio.tests,:name.abuchen.portfolio.bootstrap,:name.abuchen.portfolio.ui,:name.abuchen.portfolio.ui.tests \
             -am \
-            -Dtest='ECBExchangeRateProviderTest,WebAccessTest,TradeCalendarTest,ClientFactoryTest,CalculationLineItemTest,ClientSnapshotIteratorTest,RecalculationThrottleTest,name/abuchen/portfolio/snapshot/**/*Test,issues/*Test' \
+            -Dtest='ECBExchangeRateProviderTest,WebAccessTest,TradeCalendarTest,ClientFactoryTest,CalculationLineItemTest,ClientSnapshotIteratorTest,RecalculationThrottleTest,name/abuchen/portfolio/snapshot/**/*Test,issues/*Test,scenarios/*TestCase,name/abuchen/portfolio/ui/api/**/*Test,IssuePerformanceIndicatorsWithPartialAssignmentTest' \
             -Dsurefire.failIfNoSpecifiedTests=false \
             -DfailIfNoTests=false \
             -Dtycho.p2.transport.min-cache-minutes=1800 \

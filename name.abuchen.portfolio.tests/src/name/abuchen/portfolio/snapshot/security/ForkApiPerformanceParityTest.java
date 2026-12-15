@@ -19,10 +19,12 @@ import name.abuchen.portfolio.junit.TestCurrencyConverter;
 import name.abuchen.portfolio.model.Account;
 import name.abuchen.portfolio.model.BuySellEntry;
 import name.abuchen.portfolio.model.Client;
+import name.abuchen.portfolio.model.CostMethod;
 import name.abuchen.portfolio.model.Portfolio;
 import name.abuchen.portfolio.model.PortfolioTransaction;
 import name.abuchen.portfolio.model.PortfolioTransferEntry;
 import name.abuchen.portfolio.model.Security;
+import name.abuchen.portfolio.model.TaxesAndFees;
 import name.abuchen.portfolio.model.Transaction.Unit;
 import name.abuchen.portfolio.money.CurrencyConverter;
 import name.abuchen.portfolio.money.CurrencyUnit;
@@ -47,7 +49,9 @@ import name.abuchen.portfolio.util.Interval;
  * <p>
  * The golden values were recorded on {@code upstream-sync} at d8d6c1191, i.e.
  * with the old SecurityPerformanceRecord/SecurityPerformanceSnapshot, before
- * the port. They must not change.
+ * the port (commit "Tests: record API per-security golden values before the
+ * Lazy* port"). The port only changed the getters this test calls; the
+ * golden values must not change.
  */
 @SuppressWarnings("nls")
 public class ForkApiPerformanceParityTest
@@ -214,7 +218,10 @@ public class ForkApiPerformanceParityTest
 
     /**
      * Mirrors SecurityPerformanceSnapshotCacheService#buildSnapshots and
-     * SecurityController#calculateHoldingsData with a fixed "today".
+     * SecurityController#calculateHoldingsData with a fixed "today". Before
+     * the port the snapshots calculated only the indicator subsets of INT-5
+     * (all-time: costs + dividends, YTD: costs, daily: costs + rate of
+     * return); the lazy records calculate what is read.
      */
     private List<String> apiFigures()
     {
@@ -224,12 +231,9 @@ public class ForkApiPerformanceParityTest
         Interval ytd = Interval.of(LocalDate.of(TODAY.getYear(), 1, 1).minusDays(1), TODAY);
         Interval daily = Interval.of(TODAY.minusDays(2), TODAY);
 
-        var allTimeSnapshot = SecurityPerformanceSnapshot.create(client, baseConverter, allTime, false,
-                        SecurityPerformanceIndicator.Costs.class, SecurityPerformanceIndicator.Dividends.class);
-        var ytdSnapshot = SecurityPerformanceSnapshot.create(client, baseConverter, ytd, false,
-                        SecurityPerformanceIndicator.Costs.class);
-        var dailySnapshot = SecurityPerformanceSnapshot.create(client, baseConverter, daily, false,
-                        SecurityPerformanceIndicator.Costs.class, SecurityPerformanceIndicator.RateOfReturn.class);
+        var allTimeSnapshot = LazySecurityPerformanceSnapshot.create(client, baseConverter, allTime, false);
+        var ytdSnapshot = LazySecurityPerformanceSnapshot.create(client, baseConverter, ytd, false);
+        var dailySnapshot = LazySecurityPerformanceSnapshot.create(client, baseConverter, daily, false);
 
         List<String> lines = new ArrayList<>();
         for (Security security : sortedSecurities())
@@ -237,32 +241,32 @@ public class ForkApiPerformanceParityTest
             String p = security.getName() + ".";
             CurrencyConverter securityConverter = baseConverter.with(security.getCurrencyCode());
 
-            Optional<SecurityPerformanceRecord> record = allTimeSnapshot.getRecord(security);
+            Optional<LazySecurityPerformanceRecord> record = allTimeSnapshot.getRecord(security);
             lines.add(p + "allTime.present=" + record.isPresent());
             record.ifPresent(r -> {
                 lines.add(p + "sharesHeld=" + r.getSharesHeld());
-                lines.add(p + "avgPricePerShare=" + quote(r.getFifoCostPerSharesHeld()));
+                lines.add(p + "avgPricePerShare=" + quote(r.getCostPerSharesHeld(CostMethod.FIFO, TaxesAndFees.NOT_INCLUDED)));
                 lines.add(p + "marketValue=" + m(r.getMarketValue()));
                 lines.add(p + "marketValueSecurityCurrency="
                                 + m(securityConverter.convert(TODAY, r.getMarketValue())));
                 lines.add(p + "sumOfDividends=" + m(r.getSumOfDividends()));
                 lines.add(p + "sumOfDividendsBase=" + m(baseConverter.convert(TODAY, r.getSumOfDividends())));
-                lines.add(p + "unrealizedAllTime=" + m(r.getCapitalGainsOnHoldings()));
-                lines.add(p + "unrealizedAllTimeBase=" + m(baseConverter.convert(TODAY, r.getCapitalGainsOnHoldings())));
+                lines.add(p + "unrealizedAllTime=" + m(r.getCapitalGainsOnHoldings(CostMethod.FIFO)));
+                lines.add(p + "unrealizedAllTimeBase=" + m(baseConverter.convert(TODAY, r.getCapitalGainsOnHoldings(CostMethod.FIFO))));
             });
 
-            Optional<SecurityPerformanceRecord> ytdRecord = ytdSnapshot.getRecord(security);
+            Optional<LazySecurityPerformanceRecord> ytdRecord = ytdSnapshot.getRecord(security);
             lines.add(p + "ytd.present=" + ytdRecord.isPresent());
             ytdRecord.ifPresent(r -> {
-                lines.add(p + "unrealizedYTD=" + m(r.getCapitalGainsOnHoldings()));
-                lines.add(p + "unrealizedYTDBase=" + m(baseConverter.convert(TODAY, r.getCapitalGainsOnHoldings())));
+                lines.add(p + "unrealizedYTD=" + m(r.getCapitalGainsOnHoldings(CostMethod.FIFO)));
+                lines.add(p + "unrealizedYTDBase=" + m(baseConverter.convert(TODAY, r.getCapitalGainsOnHoldings(CostMethod.FIFO))));
             });
 
-            Optional<SecurityPerformanceRecord> dailyRecord = dailySnapshot.getRecord(security);
+            Optional<LazySecurityPerformanceRecord> dailyRecord = dailySnapshot.getRecord(security);
             lines.add(p + "daily.present=" + dailyRecord.isPresent());
             dailyRecord.ifPresent(r -> {
-                lines.add(p + "unrealizedDaily=" + m(r.getCapitalGainsOnHoldings()));
-                lines.add(p + "unrealizedDailyBase=" + m(baseConverter.convert(TODAY, r.getCapitalGainsOnHoldings())));
+                lines.add(p + "unrealizedDaily=" + m(r.getCapitalGainsOnHoldings(CostMethod.FIFO)));
+                lines.add(p + "unrealizedDailyBase=" + m(baseConverter.convert(TODAY, r.getCapitalGainsOnHoldings(CostMethod.FIFO))));
                 lines.add(p + "dailyPriceChange=" + num(r.getTrueTimeWeightedRateOfReturn()));
             });
         }
@@ -282,22 +286,22 @@ public class ForkApiPerformanceParityTest
         List<String> lines = new ArrayList<>();
         for (boolean enforceBaseCurrency : new boolean[] { true, false })
         {
-            var snapshot = SecurityPerformanceSnapshot.create(client, converter, interval, enforceBaseCurrency);
+            var snapshot = LazySecurityPerformanceSnapshot.create(client, converter, interval, enforceBaseCurrency);
             for (Security security : sortedSecurities())
             {
                 String p = (enforceBaseCurrency ? "base." : "security.") + security.getName() + ".";
-                Optional<SecurityPerformanceRecord> record = snapshot.getRecord(security);
+                Optional<LazySecurityPerformanceRecord> record = snapshot.getRecord(security);
                 lines.add(p + "present=" + record.isPresent());
                 record.ifPresent(r -> {
                     lines.add(p + "sharesHeld=" + r.getSharesHeld());
                     lines.add(p + "marketValue=" + m(r.getMarketValue()));
-                    lines.add(p + "fifoCost=" + m(r.getFifoCost()));
-                    lines.add(p + "movingAverageCost=" + m(r.getMovingAverageCost()));
-                    lines.add(p + "fifoCostPerSharesHeld=" + quote(r.getFifoCostPerSharesHeld()));
-                    lines.add(p + "movingAverageCostPerSharesHeld=" + quote(r.getMovingAverageCostPerSharesHeld()));
-                    lines.add(p + "capitalGainsOnHoldings=" + m(r.getCapitalGainsOnHoldings()));
-                    lines.add(p + "capitalGainsOnHoldingsPercent=" + num(r.getCapitalGainsOnHoldingsPercent()));
-                    lines.add(p + "capitalGainsOnHoldingsMovingAverage=" + m(r.getCapitalGainsOnHoldingsMovingAverage()));
+                    lines.add(p + "fifoCost=" + m(r.getCost(CostMethod.FIFO, TaxesAndFees.INCLUDED)));
+                    lines.add(p + "movingAverageCost=" + m(r.getCost(CostMethod.MOVING_AVERAGE, TaxesAndFees.INCLUDED)));
+                    lines.add(p + "fifoCostPerSharesHeld=" + quote(r.getCostPerSharesHeld(CostMethod.FIFO, TaxesAndFees.NOT_INCLUDED)));
+                    lines.add(p + "movingAverageCostPerSharesHeld=" + quote(r.getCostPerSharesHeld(CostMethod.MOVING_AVERAGE, TaxesAndFees.NOT_INCLUDED)));
+                    lines.add(p + "capitalGainsOnHoldings=" + m(r.getCapitalGainsOnHoldings(CostMethod.FIFO)));
+                    lines.add(p + "capitalGainsOnHoldingsPercent=" + num(r.getCapitalGainsOnHoldingsPercent(CostMethod.FIFO)));
+                    lines.add(p + "capitalGainsOnHoldingsMovingAverage=" + m(r.getCapitalGainsOnHoldings(CostMethod.MOVING_AVERAGE)));
                     lines.add(p + "fees=" + m(r.getFees()));
                     lines.add(p + "taxes=" + m(r.getTaxes()));
                     lines.add(p + "sumOfDividends=" + m(r.getSumOfDividends()));
@@ -306,10 +310,10 @@ public class ForkApiPerformanceParityTest
                     lines.add(p + "ttwror=" + num(r.getTrueTimeWeightedRateOfReturn()));
                     lines.add(p + "delta=" + m(r.getDelta()));
                     lines.add(p + "deltaPercent=" + num(r.getDeltaPercent()));
-                    lines.add(p + "realized=" + gains(r.getRealizedCapitalGains()));
-                    lines.add(p + "unrealized=" + gains(r.getUnrealizedCapitalGains()));
-                    lines.add(p + "realizedMovingAvg=" + gains(r.getRealizedCapitalGainsMovingAvg()));
-                    lines.add(p + "unrealizedMovingAvg=" + gains(r.getUnrealizedCapitalGainsMovingAvg()));
+                    lines.add(p + "realized=" + gains(r.getRealizedCapitalGains(CostMethod.FIFO)));
+                    lines.add(p + "unrealized=" + gains(r.getUnrealizedCapitalGains(CostMethod.FIFO)));
+                    lines.add(p + "realizedMovingAvg=" + gains(r.getRealizedCapitalGains(CostMethod.MOVING_AVERAGE)));
+                    lines.add(p + "unrealizedMovingAvg=" + gains(r.getUnrealizedCapitalGains(CostMethod.MOVING_AVERAGE)));
                 });
             }
         }
