@@ -283,16 +283,23 @@ public final class LazySecurityPerformanceRecord extends BaseSecurityPerformance
 
     public Quote getCostPerSharesHeld(CostMethod costMethod, TaxesAndFees taxesAndFees)
     {
-        // Fork: divide by the shares held (SharesHeldCalculation) as the eager
-        // SecurityPerformanceRecord did, not by the shares of the FIFO
-        // inventory (upstream 92ee2d431). Both are equal for long positions;
-        // they differ only after short sales, where the fork keeps its numbers
-        // (EP-11 R10.1, no number change). Revisit with the short-trade cost
-        // fix (3d46df9cc, R10.2).
-        var shares = getSharesHeld();
+        // Fork (EP-11 R10.2, settled with 3d46df9cc): divide the cost by the
+        // shares of the FIFO inventory it was calculated from (as upstream
+        // 92ee2d431 does), not by the shares held. Both are equal for long
+        // positions. After short sales the inventory holds the buy-to-cover
+        // lots, so dividing their cost by the (smaller, zero or negative)
+        // shares held gave inflated, infinite or negative prices.
+        //
+        // Like the short-trade fix 3d46df9cc in Trade#getMovingAverageCost: if
+        // no long shares are held (flat or short), there is no purchase price
+        // per share, hence zero.
+        var sharesHeldForCostCalculation = costCalculation.get().sharesHeld();
         Money cost = getCostMoney(costMethod, taxesAndFees);
 
-        return Quote.of(cost.getCurrencyCode(), Math.round(cost.getAmount() / (double) shares
+        if (getSharesHeld() <= 0 || sharesHeldForCostCalculation <= 0)
+            return Quote.of(cost.getCurrencyCode(), 0);
+
+        return Quote.of(cost.getCurrencyCode(), Math.round(cost.getAmount() / (double) sharesHeldForCostCalculation
                         * Values.Share.factor() * Values.Quote.factorToMoney()));
     }
 
@@ -332,7 +339,12 @@ public final class LazySecurityPerformanceRecord extends BaseSecurityPerformance
         var costs = costCalculation.get();
         var cost = getCostMoney(costMethod, TaxesAndFees.INCLUDED);
 
-        return costs.sharesHeld() > 0 ? (double) dividendCalculation.get().sum().getAmount() / (double) cost.getAmount()
+        // Fork (EP-11 R10.2, reviewer note F1 of PR #69): "held" means long
+        // shares are held, as in #getCostPerSharesHeld. The FIFO inventory
+        // alone is not enough: after a short sale it holds the buy-to-cover
+        // lots even if the position is flat or still short.
+        return getSharesHeld() > 0 && costs.sharesHeld() > 0
+                        ? (double) dividendCalculation.get().sum().getAmount() / (double) cost.getAmount()
                         : 0;
     }
 
