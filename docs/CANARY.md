@@ -19,6 +19,7 @@
 
 - **Clean merge:** pushed to `upstream-sync`. The push triggers the canary build and deploy (and re-seeds the canary's data copy).
 - **Conflict:** nothing is pushed. The workflow opens or updates a PR from `sync/main-into-upstream-sync` into `upstream-sync` that lists the conflicting files, and the job fails. Resolve locally (`git checkout upstream-sync && git merge origin/main`, fix, push), then close the PR.
+- **First run:** `docs/CANARY.md` was added separately on `main` and `upstream-sync`, so the first sync is expected to conflict on that file (add/add). Resolve it once, keeping the `main` version; later syncs are clean.
 - **Already up to date:** no-op.
 - Stable is never touched by the sync.
 
