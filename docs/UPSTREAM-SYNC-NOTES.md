@@ -19,7 +19,7 @@ Merged from `main`: `ClientFactory.writeFile` writes a temp file, fsyncs, keeps 
 ## Batch 2, step 1: Lazy* port (INT-372, no number change)
 
 - Upstream's replacement of `SecurityPerformanceRecord`/`SecurityPerformanceSnapshot` with `LazySecurityPerformanceRecord`/`LazySecurityPerformanceSnapshot` is cherry-picked (`4dc70e490`, `86044c14b`, `15d927aea`, `e84e9d09f`, `c6181a7bd`, `452a8ea2e`), plus `92ee2d431` (shares held from `SharesHeldCalculation`, as the eager record did).
-- Fork deviation: `LazySecurityPerformanceRecord.getCostPerSharesHeld` divides by the shares held, not by the FIFO inventory shares (differs only after short sales). Revisit with the short-trade cost fix `3d46df9cc`.
+- Average price per share: the port first kept the fork's rule (divide by the shares held). This was replaced in step 2 (INT-376, settled with `3d46df9cc`): `LazySecurityPerformanceRecord.getCostPerSharesHeld` divides the cost by the FIFO inventory shares, and is 0 when no long shares are held. See "Batch 2, step 2" below.
 - Fork additions on the lazy classes: `enforceBaseCurrency` overloads and `withRecreatedRecords` (API cache price-only fast path). The API cache calculates the figures it reads before publishing a bundle and never mutates a published bundle.
 - `ForkApiPerformanceParityTest` holds golden values recorded on `upstream-sync` before the port (multi-currency and short positions). It must stay green unchanged; a number-changing fix updates it in the same PR with the reason.
 
