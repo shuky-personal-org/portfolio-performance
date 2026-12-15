@@ -1,0 +1,96 @@
+name: Sync main into upstream-sync
+# Keeps the canary branch = main + upstream fixes. See docs/CANARY.md.
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+concurrency:
+  group: sync-upstream-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ${{ vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      # A PAT is required: pushes made with GITHUB_TOKEN do not trigger other
+      # workflows, so the canary build/deploy would never start.
+      SYNC_TOKEN: ${{ secrets.SYNC_PUSH_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Require push token
+        run: |
+          if [ -z "$SYNC_TOKEN" ]; then
+            echo "::error::Secret SYNC_PUSH_TOKEN is not set. Add a PAT with contents:write and pull-requests:write on this repo (see docs/CANARY.md)."
+            exit 1
+          fi
+
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_PUSH_TOKEN }}
+
+      - name: Merge main into upstream-sync
+        id: merge
+        run: |
+          set -euo pipefail
+          git config user.name "upstream-sync bot"
+          git config user.email "upstream-sync-bot@users.noreply.github.com"
+          git fetch origin upstream-sync main
+          git checkout -B upstream-sync origin/upstream-sync
+          if git merge-base --is-ancestor origin/main HEAD; then
+            echo "upstream-sync already contains main; nothing to do."
+            echo "result=uptodate" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if git merge --no-ff -m "Merge main into upstream-sync" origin/main; then
+            echo "result=clean" >> "$GITHUB_OUTPUT"
+          else
+            git diff --name-only --diff-filter=U > "$RUNNER_TEMP/conflicts.txt"
+            git merge --abort
+            echo "result=conflict" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Push clean merge (triggers canary build and deploy)
+        if: steps.merge.outputs.result == 'clean'
+        run: git push origin upstream-sync
+
+      - name: Open or update conflict PR
+        if: steps.merge.outputs.result == 'conflict'
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_PUSH_TOKEN }}
+        run: |
+          set -euo pipefail
+          BR=sync/main-into-upstream-sync
+          # Branch = main, so the PR shows what main has that upstream-sync lacks.
+          git push --force origin "origin/main:refs/heads/$BR"
+          {
+            echo "Automatic merge of \`main\` into \`upstream-sync\` **conflicts**. Nothing was pushed to \`upstream-sync\`."
+            echo
+            echo "Triggering commit: ${GITHUB_SHA}"
+            echo
+            echo "Conflicting files:"
+            sed 's/^/- `/; s/$/`/' "$RUNNER_TEMP/conflicts.txt"
+            echo
+            echo "Resolve locally:"
+            echo '```'
+            echo "git checkout upstream-sync && git pull"
+            echo "git merge origin/main   # fix conflicts, commit"
+            echo "git push origin upstream-sync"
+            echo '```'
+            echo "Then close this PR. The next push to main re-runs the sync."
+          } > "$RUNNER_TEMP/body.md"
+          N=$(gh pr list --head "$BR" --base upstream-sync --state open --json number -q '.[0].number')
+          if [ -n "$N" ]; then
+            gh pr edit "$N" --body-file "$RUNNER_TEMP/body.md"
+          else
+            gh pr create --head "$BR" --base upstream-sync \
+              --title "Sync conflict: main into upstream-sync" \
+              --body-file "$RUNNER_TEMP/body.md"
+          fi
+          echo "::error::Merge of main into upstream-sync conflicts. See PR for $BR."
+          exit 1
