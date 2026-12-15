@@ -15,24 +15,18 @@ jobs:
     runs-on: ${{ vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}
     permissions:
       contents: write
-      pull-requests: write
+      actions: write        # start build-and-push-api.yml via workflow_dispatch
+      pull-requests: write  # conflict PR
     env:
-      # A PAT is required: pushes made with GITHUB_TOKEN do not trigger other
-      # workflows, so the canary build/deploy would never start.
-      SYNC_TOKEN: ${{ secrets.SYNC_PUSH_TOKEN }}
+      # Default token only, no PAT. Pushes made with GITHUB_TOKEN do not trigger
+      # other workflows, so the canary build is started explicitly below
+      # (workflow_dispatch is the documented exception).
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - name: Require push token
-        run: |
-          if [ -z "$SYNC_TOKEN" ]; then
-            echo "::error::Secret SYNC_PUSH_TOKEN is not set. Add a PAT with contents:write and pull-requests:write on this repo (see docs/CANARY.md)."
-            exit 1
-          fi
-
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          token: ${{ secrets.SYNC_PUSH_TOKEN }}
 
       - name: Merge main into upstream-sync
         id: merge
@@ -55,42 +49,56 @@ jobs:
             echo "result=conflict" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Push clean merge (triggers canary build and deploy)
+      # GITHUB_TOKEN may not create or change files under .github/workflows/
+      # (GitHub refuses; the permission cannot be granted). If the push is
+      # rejected, fall back to a PR from main that a person merges.
+      - name: Push clean merge
+        id: push
         if: steps.merge.outputs.result == 'clean'
+        continue-on-error: true
         run: git push origin upstream-sync
 
-      - name: Open or update conflict PR
-        if: steps.merge.outputs.result == 'conflict'
+      # Only when the push really moved upstream-sync; no-op and fallback start nothing.
+      - name: Start canary build on upstream-sync
+        if: steps.merge.outputs.result == 'clean' && steps.push.outcome == 'success'
+        run: gh workflow run build-and-push-api.yml --ref upstream-sync
+
+      - name: Open or update sync PR (conflict or rejected push)
+        if: steps.merge.outputs.result == 'conflict' || (steps.merge.outputs.result == 'clean' && steps.push.outcome != 'success')
         env:
-          GH_TOKEN: ${{ secrets.SYNC_PUSH_TOKEN }}
+          RESULT: ${{ steps.merge.outputs.result }}
         run: |
           set -euo pipefail
-          BR=sync/main-into-upstream-sync
-          # Branch = main, so the PR shows what main has that upstream-sync lacks.
-          git push --force origin "origin/main:refs/heads/$BR"
+          # PR head is main itself: no push needed, so no workflow-file restriction.
           {
-            echo "Automatic merge of \`main\` into \`upstream-sync\` **conflicts**. Nothing was pushed to \`upstream-sync\`."
+            if [ "$RESULT" = conflict ]; then
+              echo "Automatic merge of \`main\` into \`upstream-sync\` **conflicts**. Nothing was pushed to \`upstream-sync\`."
+              echo
+              echo "Conflicting files:"
+              sed 's/^/- `/; s/$/`/' "$RUNNER_TEMP/conflicts.txt"
+              echo
+              echo "Resolve locally:"
+              echo '```'
+              echo "git checkout upstream-sync && git pull"
+              echo "git merge origin/main   # fix conflicts, commit"
+              echo "git push origin upstream-sync"
+              echo '```'
+              echo "Then close this PR."
+            else
+              echo "The merge is clean, but the push to \`upstream-sync\` was rejected (GitHub does not let \`GITHUB_TOKEN\` change files under \`.github/workflows/\`). Nothing was pushed."
+              echo
+              echo "Merge this PR with a **merge commit** (not squash). That push starts the canary build."
+            fi
             echo
-            echo "Triggering commit: ${GITHUB_SHA}"
-            echo
-            echo "Conflicting files:"
-            sed 's/^/- `/; s/$/`/' "$RUNNER_TEMP/conflicts.txt"
-            echo
-            echo "Resolve locally:"
-            echo '```'
-            echo "git checkout upstream-sync && git pull"
-            echo "git merge origin/main   # fix conflicts, commit"
-            echo "git push origin upstream-sync"
-            echo '```'
-            echo "Then close this PR. The next push to main re-runs the sync."
+            echo "Triggering commit: ${GITHUB_SHA}. The next push to main re-runs the sync."
           } > "$RUNNER_TEMP/body.md"
-          N=$(gh pr list --head "$BR" --base upstream-sync --state open --json number -q '.[0].number')
+          N=$(gh pr list --head main --base upstream-sync --state open --json number -q '.[0].number')
           if [ -n "$N" ]; then
             gh pr edit "$N" --body-file "$RUNNER_TEMP/body.md"
           else
-            gh pr create --head "$BR" --base upstream-sync \
-              --title "Sync conflict: main into upstream-sync" \
+            gh pr create --head main --base upstream-sync \
+              --title "Sync: main into upstream-sync" \
               --body-file "$RUNNER_TEMP/body.md"
           fi
-          echo "::error::Merge of main into upstream-sync conflicts. See PR for $BR."
+          echo "::error::Sync did not push to upstream-sync (result=$RESULT). See the PR main -> upstream-sync."
           exit 1

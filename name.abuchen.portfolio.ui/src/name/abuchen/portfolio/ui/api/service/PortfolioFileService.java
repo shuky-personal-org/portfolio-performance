@@ -22,6 +22,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -67,6 +70,23 @@ public class PortfolioFileService {
     
     // Cache for loaded clients to avoid reloading the same file
     private final Map<String, Client> clientCache = new ConcurrentHashMap<>();
+
+    // One lock per canonical file path: the scheduled price job, the Flex
+    // import and API requests must never write the same file at the same time
+    private final Map<Path, ReentrantLock> fileLocks = new ConcurrentHashMap<>();
+
+    // Number of saves currently running (graceful shutdown waits for them)
+    private final AtomicInteger savesInFlight = new AtomicInteger();
+    private final Object savesInFlightMonitor = new Object();
+
+    /**
+     * A file operation that runs while the file's save lock is held.
+     */
+    @FunctionalInterface
+    public interface FileOperation<T>
+    {
+        T run() throws IOException;
+    }
     
     /**
      * Get the singleton instance of PortfolioFileService.
@@ -581,7 +601,10 @@ public class PortfolioFileService {
 
         var client = new Client();
         var flags = getSaveFlagsForNewFile(targetPath);
-        ClientFactory.saveAs(client, targetPath.toFile(), null, flags);
+        withFileLock(targetPath, () -> {
+            ClientFactory.saveAs(client, targetPath.toFile(), null, flags);
+            return null;
+        });
 
         String relativePath = portfolioDirectory.relativize(targetPath).toString();
         String fileId = generateFileId(relativePath);
@@ -636,7 +659,7 @@ public class PortfolioFileService {
         logger.info("Renaming portfolio file {} to {}", sourcePath, targetPath);
 
         Files.createDirectories(targetPath.getParent());
-        Files.move(sourcePath, targetPath);
+        withFileLock(sourcePath, () -> Files.move(sourcePath, targetPath));
 
         String relativePath = portfolioDirectory.relativize(targetPath).toString();
         String renamedFileId = generateFileId(relativePath);
@@ -770,7 +793,7 @@ public class PortfolioFileService {
         logger.info("Moving portfolio file {} to deleted folder: {}", sourcePath, deletedPath);
 
         Files.createDirectories(deletedPath.getParent());
-        Files.move(sourcePath, deletedPath);
+        withFileLock(sourcePath, () -> Files.move(sourcePath, deletedPath));
         clientCache.remove(fileId);
 
         String deletedRelativePath = portfolioDirectory.relativize(deletedPath).toString();
@@ -928,6 +951,11 @@ public class PortfolioFileService {
      */
     private boolean isPortfolioFile(Path path) {
         String fileName = path.getFileName().toString().toLowerCase();
+        // never list or load the save helper files (temporary file of a
+        // running save, kept previous version)
+        if (ClientFactory.isSaveHelperFile(fileName)) {
+            return false;
+        }
         return fileName.endsWith(".xml") || fileName.endsWith(".portfolio");
     }
     
@@ -1084,12 +1112,94 @@ public class PortfolioFileService {
         String relativePath = findFileById(portfolioId);
         File file = portfolioDirectory.resolve(relativePath).toFile();
         
-        // Save using ClientFactory
-        ClientFactory.save(client, file);
+        // Save using ClientFactory (atomic write), one save per file at a time
+        withFileLock(file.toPath(), () -> {
+            ClientFactory.save(client, file);
+            return null;
+        });
         
         logger.info("Portfolio file saved successfully: {}", file.getAbsolutePath());
     }
     
+    /**
+     * Run a file operation while holding the save lock of the given file. All
+     * saves (API requests, scheduled price update, Flex import) go through
+     * this lock, so the same file is never written by two threads at once.
+     * Saves of different files run in parallel.
+     *
+     * @param path The file to lock
+     * @param operation The operation to run
+     * @return The result of the operation
+     * @throws IOException if the operation fails
+     */
+    public <T> T withFileLock(Path path, FileOperation<T> operation) throws IOException {
+        ReentrantLock lock = fileLocks.computeIfAbsent(canonicalPath(path), p -> new ReentrantLock());
+
+        savesInFlight.incrementAndGet();
+        try {
+            lock.lock();
+            try {
+                return operation.run();
+            } finally {
+                lock.unlock();
+            }
+        } finally {
+            if (savesInFlight.decrementAndGet() == 0) {
+                synchronized (savesInFlightMonitor) {
+                    savesInFlightMonitor.notifyAll();
+                }
+            }
+        }
+    }
+
+    /**
+     * @return the number of saves that are currently running or waiting for
+     *         their file lock
+     */
+    public int getSavesInFlight() {
+        return savesInFlight.get();
+    }
+
+    /**
+     * Wait until no save is running anymore.
+     *
+     * @param timeout Maximum time to wait
+     * @param unit Unit of the timeout
+     * @return true if all saves finished, false if the timeout elapsed first
+     * @throws InterruptedException if the waiting thread is interrupted
+     */
+    public boolean awaitSavesFinished(long timeout, TimeUnit unit) throws InterruptedException {
+        long deadline = System.nanoTime() + unit.toNanos(timeout);
+        synchronized (savesInFlightMonitor) {
+            while (savesInFlight.get() > 0) {
+                long remainingMillis = TimeUnit.NANOSECONDS.toMillis(deadline - System.nanoTime());
+                if (remainingMillis <= 0) {
+                    return false;
+                }
+                savesInFlightMonitor.wait(remainingMillis);
+            }
+        }
+        return true;
+    }
+
+    private static Path canonicalPath(Path path) {
+        Path absolute = path.toAbsolutePath().normalize();
+        try {
+            return absolute.toRealPath();
+        } catch (IOException e) {
+            // file does not exist (yet): resolve the parent directory instead
+            Path parent = absolute.getParent();
+            if (parent != null) {
+                try {
+                    return parent.toRealPath().resolve(absolute.getFileName());
+                } catch (IOException ignore) {
+                    // fall through
+                }
+            }
+            return absolute;
+        }
+    }
+
     /**
      * Get full portfolio information from cache, including all client data.
      * This is similar to openFile but uses the cached client instead of reloading.

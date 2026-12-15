@@ -69,8 +69,21 @@ cleanup_xvfb() {
   fi
 }
 
-# Set trap to cleanup Xvfb on exit
-trap cleanup_xvfb EXIT TERM INT
+# On SIGTERM/SIGINT (docker stop, redeploy) forward the signal to the server
+# so that its JVM shutdown hook can finish in-flight requests and portfolio
+# saves (up to 20 s). Xvfb is only stopped after the server has exited.
+forward_term() {
+  echo "Received stop signal: forwarding SIGTERM to server (PID ${SERVER_PID:-none}) for graceful shutdown..."
+  if [ -z "${SERVER_PID:-}" ]; then
+    exit 143
+  fi
+  kill -TERM "${SERVER_PID}" 2>/dev/null || true
+  # in case the launcher runs the JVM as a child process
+  pkill -TERM -P "${SERVER_PID}" 2>/dev/null || true
+}
+
+trap cleanup_xvfb EXIT
+trap forward_term TERM INT
 
 # Start Xvfb manually for better control and visibility
 export DISPLAY=:99
@@ -120,9 +133,27 @@ set -x  # Enable command tracing
 SERVER_PID=$!
 echo "Server started with PID ${SERVER_PID}"
 
-# Wait for server and monitor it
-wait ${SERVER_PID}
+set +x
+
+# Wait for server and monitor it. A trapped signal interrupts `wait`, so keep
+# waiting until the server process is really gone.
+set +e
+wait "${SERVER_PID}"
 SERVER_EXIT=$?
+while kill -0 "${SERVER_PID}" 2>/dev/null; do
+  wait "${SERVER_PID}"
+  SERVER_EXIT=$?
+done
+
+# If the launcher started the JVM as a separate process, give its shutdown
+# hook time to finish before Xvfb and the container go away.
+if command -v pgrep >/dev/null 2>&1; then
+  for _ in $(seq 1 25); do
+    pgrep -x java >/dev/null 2>&1 || break
+    sleep 1
+  done
+fi
+set -e
 
 echo "Server exited with code ${SERVER_EXIT}"
 exit ${SERVER_EXIT}
