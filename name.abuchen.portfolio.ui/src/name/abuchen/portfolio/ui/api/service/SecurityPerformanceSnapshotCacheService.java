@@ -12,41 +12,47 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.stream.Collectors;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import name.abuchen.portfolio.model.Client;
+import name.abuchen.portfolio.model.CostMethod;
 import name.abuchen.portfolio.model.Portfolio;
 import name.abuchen.portfolio.model.Security;
 import name.abuchen.portfolio.model.SecurityPrice;
+import name.abuchen.portfolio.model.TaxesAndFees;
 import name.abuchen.portfolio.money.CurrencyConverter;
 import name.abuchen.portfolio.money.CurrencyConverterImpl;
 import name.abuchen.portfolio.money.ExchangeRateProviderFactory;
 import name.abuchen.portfolio.snapshot.SecurityPosition;
 import name.abuchen.portfolio.snapshot.security.CalculationLineItem;
-import name.abuchen.portfolio.snapshot.security.SecurityPerformanceRecord;
-import name.abuchen.portfolio.snapshot.security.SecurityPerformanceSnapshot;
-import name.abuchen.portfolio.snapshot.security.SecurityPerformanceIndicator;
+import name.abuchen.portfolio.snapshot.security.LazySecurityPerformanceRecord;
+import name.abuchen.portfolio.snapshot.security.LazySecurityPerformanceSnapshot;
 import name.abuchen.portfolio.util.Interval;
 
 /**
- * Service responsible for caching {@link SecurityPerformanceSnapshot} instances
- * per portfolio and invalidating or refreshing them based on incoming events.
+ * Service responsible for caching {@link LazySecurityPerformanceSnapshot}
+ * instances per portfolio and invalidating or refreshing them based on incoming
+ * events.
  *
  * This cache relies on explicit events for structural or price changes. A full
  * rebuild happens on structural updates, while price-only updates trigger a
- * fast path that recalculates the affected performance records.
+ * fast path that recreates the affected performance records.
+ * <p>
+ * The records calculate their figures lazily. When a bundle is built or
+ * refreshed, the figures the API reads are calculated right away (in parallel
+ * per snapshot, see {@link #warmUp}), before the bundle is published to
+ * readers. Figures nobody reads (e.g. the rate of return of the all-time
+ * snapshot) are never calculated, which keeps the cold-cache rebuild as cheap
+ * as the indicator subsets of INT-5 did.
  */
 public final class SecurityPerformanceSnapshotCacheService
 {
     private static final Logger logger = LoggerFactory.getLogger(SecurityPerformanceSnapshotCacheService.class);
 
     private static final SecurityPerformanceSnapshotCacheService INSTANCE = new SecurityPerformanceSnapshotCacheService();
-
-    private static final Class<? extends SecurityPerformanceIndicator> COSTS = SecurityPerformanceIndicator.Costs.class;
-    private static final Class<? extends SecurityPerformanceIndicator> DIVIDENDS = SecurityPerformanceIndicator.Dividends.class;
-    private static final Class<? extends SecurityPerformanceIndicator> RATE_OF_RETURN = SecurityPerformanceIndicator.RateOfReturn.class;
 
     private final ConcurrentMap<String, SnapshotCacheEntry> cache = new ConcurrentHashMap<>();
 
@@ -155,29 +161,29 @@ public final class SecurityPerformanceSnapshotCacheService
      */
     public static final class SecurityPerformanceSnapshotBundle
     {
-        private final SecurityPerformanceSnapshot allTime;
-        private final SecurityPerformanceSnapshot yearToDate;
-        private final SecurityPerformanceSnapshot daily;
+        private final LazySecurityPerformanceSnapshot allTime;
+        private final LazySecurityPerformanceSnapshot yearToDate;
+        private final LazySecurityPerformanceSnapshot daily;
 
-        private SecurityPerformanceSnapshotBundle(SecurityPerformanceSnapshot allTime,
-                        SecurityPerformanceSnapshot yearToDate, SecurityPerformanceSnapshot daily)
+        private SecurityPerformanceSnapshotBundle(LazySecurityPerformanceSnapshot allTime,
+                        LazySecurityPerformanceSnapshot yearToDate, LazySecurityPerformanceSnapshot daily)
         {
             this.allTime = allTime;
             this.yearToDate = yearToDate;
             this.daily = daily;
         }
 
-        public SecurityPerformanceSnapshot allTime()
+        public LazySecurityPerformanceSnapshot allTime()
         {
             return allTime;
         }
 
-        public SecurityPerformanceSnapshot yearToDate()
+        public LazySecurityPerformanceSnapshot yearToDate()
         {
             return yearToDate;
         }
 
-        public SecurityPerformanceSnapshot daily()
+        public LazySecurityPerformanceSnapshot daily()
         {
             return daily;
         }
@@ -242,7 +248,7 @@ public final class SecurityPerformanceSnapshotCacheService
                 {
                     logger.info("Refreshing security performance snapshots for portfolio {}", portfolioId); //$NON-NLS-1$
                     Set<String> affected = Set.copyOf(dirtySecurityIds);
-                    refreshSnapshots(client, snapshots, affected);
+                    snapshots = refreshSnapshots(client, snapshots, affected);
                     dirtySecurityIds.clear();
                     
                     // After refresh, verify all required securities are present
@@ -334,14 +340,15 @@ public final class SecurityPerformanceSnapshotCacheService
 
             Interval dailyInterval = Interval.of(today.minusDays(2), today);
 
-            CompletableFuture<SecurityPerformanceSnapshot> allTimeFuture = CompletableFuture.supplyAsync(
-                            () -> SecurityPerformanceSnapshot.create(client, converter, allTimeInterval, false, COSTS,
-                                            DIVIDENDS));
-            CompletableFuture<SecurityPerformanceSnapshot> yearToDateFuture = CompletableFuture.supplyAsync(
-                            () -> SecurityPerformanceSnapshot.create(client, converter, ytdInterval, false, COSTS));
-            CompletableFuture<SecurityPerformanceSnapshot> dailyFuture = CompletableFuture.supplyAsync(
-                            () -> SecurityPerformanceSnapshot.create(client, converter, dailyInterval, false, COSTS,
-                                            RATE_OF_RETURN));
+            CompletableFuture<LazySecurityPerformanceSnapshot> allTimeFuture = CompletableFuture
+                            .supplyAsync(() -> warmUp(LazySecurityPerformanceSnapshot.create(client, converter,
+                                            allTimeInterval, false), Kind.ALL_TIME));
+            CompletableFuture<LazySecurityPerformanceSnapshot> yearToDateFuture = CompletableFuture
+                            .supplyAsync(() -> warmUp(LazySecurityPerformanceSnapshot.create(client, converter,
+                                            ytdInterval, false), Kind.YEAR_TO_DATE));
+            CompletableFuture<LazySecurityPerformanceSnapshot> dailyFuture = CompletableFuture
+                            .supplyAsync(() -> warmUp(LazySecurityPerformanceSnapshot.create(client, converter,
+                                            dailyInterval, false), Kind.DAILY));
 
             SecurityPerformanceSnapshotBundle bundle = new SecurityPerformanceSnapshotBundle(allTimeFuture.join(),
                             yearToDateFuture.join(), dailyFuture.join());
@@ -358,56 +365,99 @@ public final class SecurityPerformanceSnapshotCacheService
         }
     }
 
-    private static void refreshSnapshots(Client client, SecurityPerformanceSnapshotBundle bundle,
-                    Set<String> affectedSecurityIds)
+    private static SecurityPerformanceSnapshotBundle refreshSnapshots(Client client,
+                    SecurityPerformanceSnapshotBundle bundle, Set<String> affectedSecurityIds)
     {
-        for (Security security : client.getSecurities())
-        {
-            if (!affectedSecurityIds.contains(security.getUUID()))
-                continue;
+        Set<Security> affected = client.getSecurities().stream()
+                        .filter(security -> affectedSecurityIds.contains(security.getUUID()))
+                        .collect(Collectors.toSet());
 
-            logger.info("Refreshing security performance snapshots for security {}", security.getName()); //$NON-NLS-1$
-            refreshRecord(bundle.allTime, security, COSTS, DIVIDENDS);
-            refreshRecord(bundle.yearToDate, security, COSTS);
-            refreshRecord(bundle.daily, security, COSTS, RATE_OF_RETURN);
-        }
+        if (affected.isEmpty())
+            return bundle;
+
+        // a failed build has no snapshots to refresh; build them again
+        if (bundle.allTime == null || bundle.yearToDate == null || bundle.daily == null)
+            return buildSnapshots(client);
+
+        affected.forEach(security -> logger.info("Refreshing security performance snapshots for security {}", //$NON-NLS-1$
+                        security.getName()));
+
+        // the records are immutable once published: recreate the records of
+        // the affected securities with re-priced valuations at the end and
+        // publish a new bundle
+        return new SecurityPerformanceSnapshotBundle(
+                        warmUp(bundle.allTime.withRecreatedRecords(affected, item -> reprice(item)), Kind.ALL_TIME,
+                                        affected),
+                        warmUp(bundle.yearToDate.withRecreatedRecords(affected, item -> reprice(item)),
+                                        Kind.YEAR_TO_DATE, affected),
+                        warmUp(bundle.daily.withRecreatedRecords(affected, item -> reprice(item)), Kind.DAILY,
+                                        affected));
     }
 
-    @SafeVarargs
-    private static void refreshRecord(SecurityPerformanceSnapshot snapshot, Security security,
-                    Class<? extends SecurityPerformanceIndicator>... indicators)
+    /**
+     * Re-prices a valuation at the end of the period with the latest price of
+     * the security at that date. All other line items are kept as they are.
+     */
+    private static CalculationLineItem reprice(CalculationLineItem item)
     {
-        snapshot.getRecord(security).ifPresent(record -> {
-            updateValuationAtEndPositions(record, security);
-            record.calculate(indicators);
-        });
+        if (!(item instanceof CalculationLineItem.ValuationAtEnd valuation))
+            return item;
+
+        if (!(valuation.getOwner() instanceof Portfolio portfolio))
+            return item;
+
+        Optional<SecurityPosition> positionOpt = valuation.getSecurityPosition();
+        if (positionOpt.isEmpty())
+            return item;
+
+        SecurityPosition position = positionOpt.get();
+        LocalDateTime timestamp = valuation.getDateTime();
+        SecurityPrice priceAtDate = position.getSecurity().getSecurityPrice(timestamp.toLocalDate());
+        if (priceAtDate == null)
+            return item;
+
+        return CalculationLineItem.atEnd(portfolio, position.withPrice(priceAtDate), timestamp);
     }
 
-    private static void updateValuationAtEndPositions(SecurityPerformanceRecord record, Security security)
+    /** which snapshot of the bundle; decides the figures the API reads */
+    private enum Kind
     {
-        var lineItems = record.getLineItems();
+        ALL_TIME, YEAR_TO_DATE, DAILY
+    }
 
-        for (int index = 0; index < lineItems.size(); index++)
+    private static LazySecurityPerformanceSnapshot warmUp(LazySecurityPerformanceSnapshot snapshot, Kind kind)
+    {
+        return warmUp(snapshot, kind, null);
+    }
+
+    /**
+     * Calculates the figures that {@code SecurityController} reads, so that
+     * readers of a published bundle only read cached values. Mirrors the
+     * indicator subsets the eager snapshots used to calculate (INT-5):
+     * all-time = costs and dividends, year-to-date = costs, daily = costs and
+     * rate of return.
+     *
+     * @param securities
+     *            if not null, only the records of these securities
+     */
+    private static LazySecurityPerformanceSnapshot warmUp(LazySecurityPerformanceSnapshot snapshot, Kind kind,
+                    Set<Security> securities)
+    {
+        for (LazySecurityPerformanceRecord r : snapshot.getRecords())
         {
-            CalculationLineItem item = lineItems.get(index);
-
-            if (!(item instanceof CalculationLineItem.ValuationAtEnd valuation))
+            if (securities != null && !securities.contains(r.getSecurity()))
                 continue;
 
-            if (!(valuation.getOwner() instanceof Portfolio portfolio))
-                continue;
+            r.getSharesHeld();
+            r.getMarketValue();
+            r.getCostPerSharesHeld(CostMethod.FIFO, TaxesAndFees.NOT_INCLUDED);
+            r.getCapitalGainsOnHoldings(CostMethod.FIFO);
 
-            Optional<SecurityPosition> positionOpt = valuation.getSecurityPosition();
-            if (positionOpt.isEmpty())
-                continue;
-
-            LocalDateTime timestamp = valuation.getDateTime();
-            SecurityPrice priceAtDate = security.getSecurityPrice(timestamp.toLocalDate());
-            if (priceAtDate == null)
-                continue;
-
-            SecurityPosition updatedPosition = positionOpt.get().withPrice(priceAtDate);
-            lineItems.set(index, CalculationLineItem.atEnd(portfolio, updatedPosition, timestamp));
+            if (kind == Kind.ALL_TIME)
+                r.getSumOfDividends();
+            if (kind == Kind.DAILY)
+                r.getTrueTimeWeightedRateOfReturn();
         }
+        return snapshot;
     }
 }

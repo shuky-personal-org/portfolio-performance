@@ -43,7 +43,10 @@ public class ClientPerformanceSnapshotTestCase
         // calculating the totals is tested with #testClientSnapshot
         assertThat(performance.getValue(CategoryType.INITIAL_VALUE),
                         is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(2128.58))));
-        assertThat(performance.getValue(CategoryType.CAPITAL_GAINS),
+        // fork (d1b3d19ef): the forex part of the unrealized capital gains is
+        // the category FOREX_CAPITAL_GAINS; upstream's CAPITAL_GAINS is the sum
+        assertThat(performance.getValue(CategoryType.CAPITAL_GAINS)
+                        .add(performance.getValue(CategoryType.FOREX_CAPITAL_GAINS)),
                         is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(21.35))));
         assertThat(performance.getValue(CategoryType.REALIZED_CAPITAL_GAINS),
                         is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(4.69))));

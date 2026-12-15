@@ -21,7 +21,9 @@ import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
 
 import name.abuchen.portfolio.model.Client;
+import name.abuchen.portfolio.model.CostMethod;
 import name.abuchen.portfolio.model.Security;
+import name.abuchen.portfolio.model.TaxesAndFees;
 import name.abuchen.portfolio.money.CurrencyConverter;
 import name.abuchen.portfolio.money.CurrencyConverterImpl;
 import name.abuchen.portfolio.money.ExchangeRateProviderFactory;
@@ -29,7 +31,7 @@ import name.abuchen.portfolio.money.Money;
 import name.abuchen.portfolio.money.Quote;
 import name.abuchen.portfolio.money.Values;
 import name.abuchen.portfolio.snapshot.security.CapitalGainsRecord;
-import name.abuchen.portfolio.snapshot.security.SecurityPerformanceRecord;
+import name.abuchen.portfolio.snapshot.security.LazySecurityPerformanceRecord;
 import name.abuchen.portfolio.ui.api.dto.SecurityDto;
 import name.abuchen.portfolio.ui.api.dto.SecurityMutationDto;
 import name.abuchen.portfolio.ui.api.dto.SecurityPriceUpdatesDto;
@@ -586,17 +588,18 @@ public class SecurityController extends BaseController {
             LocalDate today = LocalDate.now();
             
             // Get all-time performance record
-            Optional<SecurityPerformanceRecord> recordOpt = snapshots.allTime().getRecord(security);
+            Optional<LazySecurityPerformanceRecord> recordOpt = snapshots.allTime().getRecord(security);
             
             if (recordOpt.isPresent()) {
-                SecurityPerformanceRecord record = recordOpt.get();
+                LazySecurityPerformanceRecord record = recordOpt.get();
                 
                 // Set shares held (convert from internal representation)
                 long sharesHeld = record.getSharesHeld();
                 dto.setSharesHeld(sharesHeld / (double) Values.Share.factor());
                 
-                // Set average price per share (FIFO cost per share)
-                Quote avgPrice = record.getFifoCostPerSharesHeld();
+                // Set average price per share (FIFO cost per share, without
+                // fees and taxes)
+                Quote avgPrice = record.getCostPerSharesHeld(CostMethod.FIFO, TaxesAndFees.NOT_INCLUDED);
                 if (avgPrice != null && sharesHeld > 0) {
                     // Convert from internal representation (Value.Quote) to actual price
                     dto.setAvgPricePerShare(avgPrice.getAmount() / (double) Values.Quote.factor());
@@ -622,7 +625,7 @@ public class SecurityController extends BaseController {
                 }
                 
                 // Set all-time unrealized gains
-                Money capitalGainsSecurityCurrency = record.getCapitalGainsOnHoldings();
+                Money capitalGainsSecurityCurrency = record.getCapitalGainsOnHoldings(CostMethod.FIFO);
                 Money capitalGainsBaseCurrency = baseConverter.convert(today, capitalGainsSecurityCurrency);
                 dto.setUnrealizedGainsAllTimeSecurityCurrency(
                                 capitalGainsSecurityCurrency.getAmount() / Values.Money.factor());
@@ -633,11 +636,11 @@ public class SecurityController extends BaseController {
             }
             
             // Get YTD performance record
-            Optional<SecurityPerformanceRecord> ytdRecordOpt = snapshots.yearToDate().getRecord(security);
+            Optional<LazySecurityPerformanceRecord> ytdRecordOpt = snapshots.yearToDate().getRecord(security);
             if (ytdRecordOpt.isPresent()) {
-                SecurityPerformanceRecord ytdRecord = ytdRecordOpt.get();
+                LazySecurityPerformanceRecord ytdRecord = ytdRecordOpt.get();
                 // Set YTD unrealized gains
-                Money capitalGainsSecurityCurrency = ytdRecord.getCapitalGainsOnHoldings();
+                Money capitalGainsSecurityCurrency = ytdRecord.getCapitalGainsOnHoldings(CostMethod.FIFO);
                 Money capitalGainsBaseCurrency = baseConverter.convert(today, capitalGainsSecurityCurrency);
                 dto.setUnrealizedGainsYTDSecurityCurrency(
                                 capitalGainsSecurityCurrency.getAmount() / Values.Money.factor());
@@ -647,10 +650,10 @@ public class SecurityController extends BaseController {
             }
             
             // Get daily performance record
-            Optional<SecurityPerformanceRecord> dailyRecordOpt = snapshots.daily().getRecord(security);
+            Optional<LazySecurityPerformanceRecord> dailyRecordOpt = snapshots.daily().getRecord(security);
             if (dailyRecordOpt.isPresent()) {
-                SecurityPerformanceRecord dailyRecord = dailyRecordOpt.get();
-                Money capitalGainsSecurityCurrency = dailyRecord.getCapitalGainsOnHoldings();
+                LazySecurityPerformanceRecord dailyRecord = dailyRecordOpt.get();
+                Money capitalGainsSecurityCurrency = dailyRecord.getCapitalGainsOnHoldings(CostMethod.FIFO);
                 Money capitalGainsBaseCurrency = baseConverter.convert(today, capitalGainsSecurityCurrency);
                 dto.setUnrealizedGainsDailySecurityCurrency(
                                 capitalGainsSecurityCurrency.getAmount() / Values.Money.factor());
