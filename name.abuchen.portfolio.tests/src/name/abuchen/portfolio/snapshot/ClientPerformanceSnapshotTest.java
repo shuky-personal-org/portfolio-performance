@@ -520,14 +520,23 @@ public class ClientPerformanceSnapshotTest
 
         // assertions - unrealized gains
 
-        assertThat(snapshot.getValue(CategoryType.CAPITAL_GAINS), is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(
+        // Fork (d1b3d19ef "Fix Capital gains isolated from forex gains"):
+        // the forex part of the unrealized gains is moved out of
+        // CAPITAL_GAINS into FOREX_CAPITAL_GAINS. Upstream's expected
+        // CAPITAL_GAINS total is therefore CAPITAL_GAINS + FOREX_CAPITAL_GAINS.
+
+        assertThat(unrealizedCapitalGainsInclForex(snapshot), is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(
                         // price at end * exchange rate at end
                         (120.0 * 5 / 1.1588)
                                         // price at start * exchange rate at
                                         // start period
                                         - (100.0 * 5 / 1.1915)))));
 
-        assertThat(snapshot.getCategoryByType(CategoryType.CAPITAL_GAINS).getPositions().get(0).getForexGain(),
+        assertThat(snapshot.getValue(CategoryType.FOREX_CAPITAL_GAINS).isZero(), is(false));
+
+        // upstream asserts the forex gain of the CAPITAL_GAINS position; in
+        // the fork it is the value of the FOREX_CAPITAL_GAINS position
+        assertThat(snapshot.getCategoryByType(CategoryType.FOREX_CAPITAL_GAINS).getPositions().get(0).getValue(),
                         is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(
                                         // price at start w/
                                         // exchange rate at end
@@ -538,6 +547,9 @@ public class ClientPerformanceSnapshotTest
                                                         - (100.0 * 5 / 1.1915)))));
 
         // assertions - realized gains
+
+        // unchanged by d1b3d19ef: REALIZED_CAPITAL_GAINS still includes the
+        // forex part, which its positions report as forex gain
 
         assertThat(snapshot.getValue(CategoryType.REALIZED_CAPITAL_GAINS),
                         is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(
@@ -604,14 +616,24 @@ public class ClientPerformanceSnapshotTest
 
         // assertions - unrealized gains
 
-        assertThat(snapshot.getValue(CategoryType.CAPITAL_GAINS), is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(
+        // Fork (d1b3d19ef "Fix Capital gains isolated from forex gains"):
+        // the forex part of the unrealized gains is moved out of
+        // CAPITAL_GAINS into FOREX_CAPITAL_GAINS. Upstream's expected
+        // CAPITAL_GAINS total is therefore CAPITAL_GAINS + FOREX_CAPITAL_GAINS.
+
+        assertThat(unrealizedCapitalGainsInclForex(snapshot), is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(
                         // price at end * exchange rate at end
                         (120.0 * (5 + 10) / 1.1588)
                                         // purchase price
                                         - (90.0 * 5) //
                                         - (80.0 * 10)))));
 
+        assertThat(snapshot.getValue(CategoryType.FOREX_CAPITAL_GAINS).isZero(), is(false));
+
         // assertions - realized gains
+
+        // unchanged by d1b3d19ef: REALIZED_CAPITAL_GAINS still includes the
+        // forex part, which its positions report as forex gain
 
         assertThat(snapshot.getValue(CategoryType.REALIZED_CAPITAL_GAINS),
                         is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(
@@ -705,11 +727,24 @@ public class ClientPerformanceSnapshotTest
                         .getPosition().getShares(), is(Values.Share.factorize(-1)));
     }
 
+    /**
+     * Fork (d1b3d19ef): unrealized capital gains as upstream defines them,
+     * i.e. including the forex part that the fork reports separately.
+     */
+    private static Money unrealizedCapitalGainsInclForex(ClientPerformanceSnapshot snapshot)
+    {
+        return snapshot.getValue(CategoryType.CAPITAL_GAINS)
+                        .add(snapshot.getValue(CategoryType.FOREX_CAPITAL_GAINS));
+    }
+
     public static void assertThatCalculationWorksOut(ClientPerformanceSnapshot snapshot, CurrencyConverter converter)
     {
         MutableMoney valueAtEndOfPeriod = MutableMoney.of(converter.getTermCurrency());
         valueAtEndOfPeriod.add(snapshot.getValue(CategoryType.INITIAL_VALUE));
         valueAtEndOfPeriod.add(snapshot.getValue(CategoryType.CAPITAL_GAINS));
+        // fork (d1b3d19ef): the forex part of the unrealized gains is a
+        // category of its own
+        valueAtEndOfPeriod.add(snapshot.getValue(CategoryType.FOREX_CAPITAL_GAINS));
         valueAtEndOfPeriod.add(snapshot.getValue(CategoryType.REALIZED_CAPITAL_GAINS));
         valueAtEndOfPeriod.add(snapshot.getValue(CategoryType.EARNINGS));
         valueAtEndOfPeriod.subtract(snapshot.getValue(CategoryType.FEES));
