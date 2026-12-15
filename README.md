@@ -16,6 +16,12 @@ If this repository sits beside **`tws_api`**, **`ops`**, **`pp-web`**, etc., tre
 
 Upstream-facing README content below is unchanged for Portfolio Performance contributors.
 
+## Canary branch
+
+- Branch **`upstream-sync`** = `main` plus selected upstream fixes. Pushes to it build `ghcr.io/<repo>:canary` and `:canary-<sha>` (never `:latest` or the bare-sha tag) and dispatch `image-published` for `pp-api-canary` / `pp-ui-canary`. `main` and PR builds are unchanged.
+- **Build info:** `GET /api/v1/version` (unauthenticated) returns `{branch, commit, builtAt}` (plus `upstreamBase` when `PP_UPSTREAM_BASE` is set), taken from the `PP_BUILD_*` Docker build args.
+- **Passive mode:** set `PP_BACKGROUND_JOBS=off` (also `false`/`0`/`no`/`disabled`) to skip the Redis Flex import listener and the scheduled price update job at startup; a `PASSIVE MODE` line is logged for each. Default is on, so stable is unchanged.
+
 ## Status
 
 [![Build Status](https://github.com/portfolio-performance/portfolio/workflows/CI/badge.svg)](https://github.com/portfolio-performance/portfolio/actions?query=workflow%3ACI) [![Latest Release](https://img.shields.io/github/release/buchen/portfolio.svg)](https://github.com/portfolio-performance/portfolio/releases/latest) [![Release Date](https://img.shields.io/github/release-date/buchen/portfolio?color=blue)](https://github.com/portfolio-performance/portfolio/releases/latest) [![License](https://img.shields.io/github/license/buchen/portfolio.svg)](https://github.com/portfolio-performance/portfolio/blob/master/LICENSE)

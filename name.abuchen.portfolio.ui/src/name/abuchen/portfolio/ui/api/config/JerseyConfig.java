@@ -23,6 +23,7 @@ import name.abuchen.portfolio.ui.api.controller.SecurityController;
 import name.abuchen.portfolio.ui.api.controller.TaxonomiesController;
 import name.abuchen.portfolio.ui.api.controller.TransactionsController;
 import name.abuchen.portfolio.ui.api.controller.WidgetController;
+import name.abuchen.portfolio.ui.api.controller.VersionController;
 import name.abuchen.portfolio.ui.api.controller.FlexImportController;
 
 /**
@@ -59,6 +60,7 @@ public class JerseyConfig extends ResourceConfig {
         
         // Manually register controllers to avoid package scanning issues
         register(HelloWorldController.class);
+        register(VersionController.class);
         register(PortfolioController.class);
         register(PriceController.class);
         
