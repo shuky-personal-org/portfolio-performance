@@ -200,11 +200,8 @@ public class FlexImportService
         }
 
         // Extract items from file
-        IBFlexStatementExtractor extractor = new IBFlexStatementExtractor(client);
         List<Exception> extractionErrors = new ArrayList<>();
-        List<Extractor.InputFile> inputFiles = List.of(new Extractor.InputFile(file));
-
-        List<Extractor.Item> extractedItems = extractor.extract(inputFiles, extractionErrors);
+        List<Extractor.Item> extractedItems = extractItems(client, file, extractionErrors);
 
         // Convert to ExtractedEntry list
         List<ExtractedEntry> entries = extractedItems.stream()
@@ -328,11 +325,8 @@ public class FlexImportService
         }
 
         // Extract items from file
-        IBFlexStatementExtractor extractor = new IBFlexStatementExtractor(client);
         List<Exception> extractionErrors = new ArrayList<>();
-        List<Extractor.InputFile> inputFiles = List.of(new Extractor.InputFile(file));
-
-        List<Extractor.Item> extractedItems = extractor.extract(inputFiles, extractionErrors);
+        List<Extractor.Item> extractedItems = extractItems(client, file, extractionErrors);
 
         // Convert to ExtractedEntry list
         List<ExtractedEntry> entries = extractedItems.stream()
@@ -378,6 +372,35 @@ public class FlexImportService
         response.setEntriesOk(entriesOk);
 
         return response;
+    }
+
+    /**
+     * Runs the IB Flex extractor and clears any account/portfolio the extractor
+     * pre-assigned to the items.
+     * <p>
+     * Since upstream "IBFlex: allow importing multiple accounts at once", the
+     * extractor pre-assigns a portfolio (and its reference account plus
+     * accounts with the same name prefix) when a client portfolio is named
+     * after the IB {@code accountId} or {@code acctAlias}. Item-level
+     * assignments take precedence over the {@link Context} in
+     * {@link Item#apply}, so they would silently override the accounts and
+     * portfolios the API caller passed in. The API keeps its contract: the
+     * caller's mapping is the only source of targets.
+     */
+    private List<Extractor.Item> extractItems(Client client, File file, List<Exception> extractionErrors)
+    {
+        var extractor = new IBFlexStatementExtractor(client);
+        var items = extractor.extract(List.of(new Extractor.InputFile(file)), extractionErrors);
+
+        for (var item : items)
+        {
+            item.setAccountPrimary(null);
+            item.setAccountSecondary(null);
+            item.setPortfolioPrimary(null);
+            item.setPortfolioSecondary(null);
+        }
+
+        return items;
     }
 
     /**
