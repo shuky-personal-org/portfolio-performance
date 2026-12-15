@@ -13,6 +13,18 @@
 2. Upstream commits come into `upstream-sync` as small pull requests. Each PR targets `upstream-sync`, not `main`, and is checked on the canary before it is considered done.
 3. Nothing is merged from `upstream-sync` into `main` as part of this policy. Promotion to `main` is a separate, later decision.
 
+## Automatic sync (`main` → `upstream-sync`)
+
+`.github/workflows/sync-upstream-sync.yml` runs on every push to `main` (and on manual dispatch). It merges `main` into `upstream-sync` with a merge commit.
+
+- **Clean merge:** pushed to `upstream-sync`. The push triggers the canary build and deploy (and re-seeds the canary's data copy).
+- **Conflict:** nothing is pushed. The workflow opens or updates a PR from `sync/main-into-upstream-sync` into `upstream-sync` that lists the conflicting files, and the job fails. Resolve locally (`git checkout upstream-sync && git merge origin/main`, fix, push), then close the PR.
+- **First run:** `docs/CANARY.md` was added separately on `main` and `upstream-sync` (add/add). That was resolved once by a manual merge commit (keeping the `main` version), so later syncs are clean. Syncs must stay merge commits: never squash or rebase a sync PR.
+- **Already up to date:** no-op.
+- Stable is never touched by the sync.
+
+**Token:** the workflow needs the repo secret `SYNC_PUSH_TOKEN`, a PAT (contents and pull requests: write on this repo). `GITHUB_TOKEN` pushes do not trigger other workflows, so the canary build would not start. The job fails early if the secret is missing. If `upstream-sync` has branch protection, the PAT's owner must be allowed to push to it.
+
 ## Images and deployment
 
 Pushes to `upstream-sync` (see `.github/workflows/build-and-push-api.yml`) do the following:
