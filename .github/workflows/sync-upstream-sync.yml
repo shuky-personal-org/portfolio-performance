@@ -15,24 +15,18 @@ jobs:
     runs-on: ${{ vars.CI_RUNS_ON && fromJSON(vars.CI_RUNS_ON) || 'ubuntu-latest' }}
     permissions:
       contents: write
-      pull-requests: write
+      actions: write        # start build-and-push-api.yml via workflow_dispatch
+      pull-requests: write  # conflict PR
     env:
-      # A PAT is required: pushes made with GITHUB_TOKEN do not trigger other
-      # workflows, so the canary build/deploy would never start.
-      SYNC_TOKEN: ${{ secrets.SYNC_PUSH_TOKEN }}
+      # Default token only, no PAT. Pushes made with GITHUB_TOKEN do not trigger
+      # other workflows, so the canary build is started explicitly below
+      # (workflow_dispatch is the documented exception).
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
       GH_REPO: ${{ github.repository }}
     steps:
-      - name: Require push token
-        run: |
-          if [ -z "$SYNC_TOKEN" ]; then
-            echo "::error::Secret SYNC_PUSH_TOKEN is not set. Add a PAT with contents:write and pull-requests:write on this repo (see docs/CANARY.md)."
-            exit 1
-          fi
-
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          token: ${{ secrets.SYNC_PUSH_TOKEN }}
 
       - name: Merge main into upstream-sync
         id: merge
@@ -55,14 +49,18 @@ jobs:
             echo "result=conflict" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Push clean merge (triggers canary build and deploy)
+      - name: Push clean merge
         if: steps.merge.outputs.result == 'clean'
         run: git push origin upstream-sync
 
+      # Only reached when the merge created a commit and the push succeeded
+      # (result == 'clean'); a no-op sync ('uptodate') starts no build.
+      - name: Start canary build on upstream-sync
+        if: steps.merge.outputs.result == 'clean'
+        run: gh workflow run build-and-push-api.yml --ref upstream-sync
+
       - name: Open or update conflict PR
         if: steps.merge.outputs.result == 'conflict'
-        env:
-          GH_TOKEN: ${{ secrets.SYNC_PUSH_TOKEN }}
         run: |
           set -euo pipefail
           BR=sync/main-into-upstream-sync
