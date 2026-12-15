@@ -177,24 +177,18 @@ public class ClientFactoryAtomicSaveTest
     {
         // the ZIP and encryption persisters close the stream they get: the
         // atomic save must still force and move the complete file
-        var formats = List.of(EnumSet.copyOf(ClientFileType.XML.getFlags()), //
-                        EnumSet.copyOf(ClientFileType.XML_ZIP.getFlags()), //
-                        EnumSet.copyOf(ClientFileType.XML_AES256.getFlags()), //
-                        EnumSet.of(SaveFlag.BINARY), //
-                        EnumSet.copyOf(ClientFileType.BINARY.getFlags()), //
-                        EnumSet.copyOf(ClientFileType.BINARY_AES256.getFlags()));
-
         int index = 0;
-        for (EnumSet<SaveFlag> flags : formats)
+        for (ClientFileType type : ClientFileType.values())
         {
-            var file = new File(tempFolder.getRoot(), "Format" + index++ + ".portfolio");
+            var flags = EnumSet.copyOf(type.getFlags());
+            var file = new File(tempFolder.getRoot(), "Format" + index++ + "." + type.getExtension());
             char[] password = flags.contains(SaveFlag.ENCRYPTED) ? "secret".toCharArray() : null;
 
             ClientFactory.saveAs(client("EUR"), file, password, EnumSet.copyOf(flags));
             ClientFactory.saveAs(client("USD"), file, password, EnumSet.copyOf(flags));
 
             var loaded = ClientFactory.load(file, password, new NullProgressMonitor());
-            assertThat(flags.toString(), loaded.getBaseCurrency(), is("USD"));
+            assertThat(type.name(), loaded.getBaseCurrency(), is("USD"));
         }
 
         assertNoTempFiles();
