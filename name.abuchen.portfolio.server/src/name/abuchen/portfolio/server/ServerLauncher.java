@@ -4,6 +4,9 @@ import java.io.File;
 import java.io.IOException;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import org.eclipse.core.runtime.NullProgressMonitor;
 import org.eclipse.core.runtime.Platform;
@@ -38,11 +41,23 @@ public class ServerLauncher implements IApplication
     private static final int DEFAULT_PORT = 8080;
     private static final String PORT_PROPERTY = "portfolio.server.port";
     
-    private PortfolioApiServer apiServer;
+    // read by the shutdown hook thread
+    private volatile PortfolioApiServer apiServer;
     private ScheduledPriceUpdateService scheduledPriceUpdateService;
     private RedisPriceUpdateListener redisPriceUpdateListener;
     private RedisFlexImportListener redisFlexImportListener;
     private volatile boolean running = true;
+
+    /**
+     * Time the graceful shutdown waits for in-flight HTTP requests and
+     * portfolio saves (the container must allow more, e.g. stop_grace_period
+     * 30s in compose).
+     */
+    private static final long SHUTDOWN_GRACE_MILLIS = 20_000;
+
+    private final AtomicBoolean shutdownStarted = new AtomicBoolean();
+    private final CountDownLatch shutdownFinished = new CountDownLatch(1);
+    private volatile Display display;
 
     @Override
     public Object start(IApplicationContext context) throws Exception
@@ -59,7 +74,12 @@ public class ServerLauncher implements IApplication
         
         // Create Display for SWT/JFace components (required for UI runtime)
         // but don't create any Shell or Window
-        Display display = Display.getDefault();
+        display = Display.getDefault();
+
+        // SIGTERM (docker stop, redeploy) runs the JVM shutdown hooks: stop
+        // accepting requests and let in-flight requests and saves finish
+        Runtime.getRuntime().addShutdownHook(
+                        new Thread(() -> shutdown("SIGTERM (JVM shutdown hook)"), "pp-api-graceful-shutdown"));
         
         // Initialize quote feeds to ensure ServiceLoader works (must happen after SPI Fly is ready)
         initializeQuoteFeeds();
@@ -117,13 +137,105 @@ public class ServerLauncher implements IApplication
     @Override
     public void stop()
     {
-        PortfolioLog.info("🛑 Stopping Portfolio Performance Server...");
-        running = false;
-        
+        shutdown("application stop");
+    }
+
+    /**
+     * Graceful shutdown (runs once, whichever comes first: the JVM shutdown
+     * hook or the application stop): stop the background jobs, stop accepting
+     * HTTP requests, then wait up to {@link #SHUTDOWN_GRACE_MILLIS} for
+     * in-flight requests and portfolio saves to finish.
+     */
+    private void shutdown(String reason)
+    {
+        if (!shutdownStarted.compareAndSet(false, true))
+        {
+            // the other path is already shutting down: wait for it
+            try
+            {
+                shutdownFinished.await(SHUTDOWN_GRACE_MILLIS + 10_000, TimeUnit.MILLISECONDS);
+            }
+            catch (InterruptedException e)
+            {
+                Thread.currentThread().interrupt();
+            }
+            return;
+        }
+
+        long startedAt = System.currentTimeMillis();
+        long deadline = startedAt + SHUTDOWN_GRACE_MILLIS;
+        PortfolioFileService fileService = PortfolioFileService.getInstance();
+
+        PortfolioLog.info("🛑 Graceful shutdown started (" + reason + "): waiting up to " //
+                        + (SHUTDOWN_GRACE_MILLIS / 1000) + " s for in-flight requests (" //
+                        + (apiServer != null ? apiServer.getActiveRequests() : 0) + ") and saves (" //
+                        + fileService.getSavesInFlight() + ")");
+
+        boolean savesFinished = false;
+        try
+        {
+            // stop the background jobs (price update, Redis listeners) on a
+            // helper thread: the price scheduler may take long to terminate
+            // and must not eat up the time budget of the HTTP shutdown
+            Thread backgroundStop = new Thread(this::stopBackgroundJobs, "pp-api-stop-background-jobs");
+            backgroundStop.setDaemon(true);
+            backgroundStop.start();
+
+            // stop accepting HTTP requests, wait for in-flight requests
+            if (apiServer != null)
+                apiServer.stopGracefully(remaining(deadline));
+
+            // wait for saves (API, price job, Flex import) still running
+            savesFinished = fileService.awaitSavesFinished(remaining(deadline), TimeUnit.MILLISECONDS);
+
+            backgroundStop.join(remaining(deadline));
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+        }
+        catch (RuntimeException e)
+        {
+            PortfolioLog.error("❌ Error during graceful shutdown: " + e.getMessage());
+            PortfolioLog.error(e);
+        }
+        finally
+        {
+            // Save exchange rates before shutdown
+            saveExchangeRates();
+
+            PortfolioLog.info("✅ Graceful shutdown finished after " + (System.currentTimeMillis() - startedAt)
+                            + " ms: requests in flight " + (apiServer != null ? apiServer.getActiveRequests() : 0)
+                            + ", saves " + (savesFinished ? "all finished"
+                                            : fileService.getSavesInFlight() + " still running (timeout)"));
+
+            running = false;
+            Display d = display;
+            if (d != null && !d.isDisposed())
+                d.wake();
+
+            shutdownFinished.countDown();
+        }
+    }
+
+    private static long remaining(long deadline)
+    {
+        return Math.max(1L, deadline - System.currentTimeMillis());
+    }
+
+    private void stopBackgroundJobs()
+    {
         // Stop the scheduled price and exchange rate update service
         if (scheduledPriceUpdateService != null)
         {
-            scheduledPriceUpdateService.stop();
+            try
+            {
+                scheduledPriceUpdateService.stop();
+            }
+            catch (Exception e)
+            {
+                PortfolioLog.error("❌ Failed to stop scheduled update service: " + e.getMessage());
+            }
         }
 
         if (redisFlexImportListener != null)
@@ -153,22 +265,6 @@ public class ServerLauncher implements IApplication
             }
             redisPriceUpdateListener = null;
         }
-        
-        // Save exchange rates before shutdown
-        saveExchangeRates();
-        
-        if (apiServer != null)
-        {
-            apiServer.stop();
-        }
-        
-        Display display = Display.getCurrent();
-        if (display != null && !display.isDisposed())
-        {
-            display.wake();
-        }
-        
-        PortfolioLog.info("✅ Server stopped");
     }
     
     /**

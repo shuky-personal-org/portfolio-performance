@@ -5,7 +5,7 @@ import java.io.BufferedOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileNotFoundException;
-import java.io.FileOutputStream;
+import java.io.FilterOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
@@ -17,12 +17,21 @@ import java.lang.reflect.Field;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.nio.ByteBuffer;
+import java.nio.channels.Channels;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.PosixFileAttributeView;
 import java.security.AlgorithmParameters;
 import java.security.GeneralSecurityException;
 import java.security.NoSuchAlgorithmException;
+import java.security.SecureRandom;
 import java.security.spec.InvalidKeySpecException;
 import java.security.spec.KeySpec;
 import java.text.MessageFormat;
@@ -93,6 +102,9 @@ import name.abuchen.portfolio.util.XStreamSecurityPriceConverter;
 @SuppressWarnings("deprecation")
 public class ClientFactory
 {
+    private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+    private static final System.Logger LOGGER = System.getLogger(ClientFactory.class.getName());
+
     private static class PortfolioTransactionConverter extends ReflectionConverter
     {
         public PortfolioTransactionConverter(Mapper mapper, ReflectionProvider reflectionProvider)
@@ -702,15 +714,118 @@ public class ClientFactory
     {
         PortfolioLog.info(String.format("Saving %s with %s", file.getName(), flags.toString())); //$NON-NLS-1$
 
-        // open an output stream for the file using a 64 KB buffer to speed up
-        // writing
-        try (FileOutputStream stream = new FileOutputStream(file);
-                        BufferedOutputStream output = new BufferedOutputStream(stream, 65536))
+        writeFileAtomically(file, buildPersister(flags, password), client);
+
+        if (updateFlags)
+        {
+            client.getSaveFlags().clear();
+            client.getSaveFlags().addAll(flags);
+        }
+    }
+
+    /**
+     * Writes the client crash-safe: the data goes to a unique temporary file
+     * in the same directory (<code>.&lt;name&gt;.&lt;random&gt;.tmp</code>),
+     * which is forced to disk and then atomically moved over the target. The
+     * previous content of the target is kept as
+     * <code>&lt;name&gt;.previous</code>. If anything fails before the move,
+     * the temporary file is deleted and the target is left untouched.
+     */
+    @VisibleForTesting
+    static void writeFileAtomically(File file, ClientPersister persister, Client client) throws IOException
+    {
+        Path target = file.toPath().toAbsolutePath();
+        if (Files.isSymbolicLink(target))
+            target = target.toRealPath();
+
+        Path directory = target.getParent();
+        String name = target.getFileName().toString();
+        Path temp = createTempFile(directory, name);
+
+        boolean moved = false;
+        try
+        {
+            writeAndSync(temp, file, persister, client);
+
+            boolean targetExists = Files.exists(target);
+            if (targetExists)
+            {
+                copyPosixPermissions(target, temp);
+                copyOwnerAndGroup(target, temp);
+                keepPreviousVersion(target, target.resolveSibling(name + PREVIOUS_SUFFIX));
+            }
+
+            moveIntoPlace(temp, target);
+            moved = true;
+
+            syncDirectory(directory);
+        }
+        finally
+        {
+            if (!moved)
+            {
+                try
+                {
+                    Files.deleteIfExists(temp);
+                }
+                catch (IOException e)
+                {
+                    PortfolioLog.warning(MessageFormat.format("Failed to delete temporary file {0}: {1}",
+                                    temp, e.getMessage()));
+                }
+            }
+        }
+    }
+
+    /** suffix of the file that keeps the previous version of a saved file */
+    public static final String PREVIOUS_SUFFIX = ".previous";
+
+    /** suffix of the temporary files written during a save */
+    public static final String TEMP_SUFFIX = ".tmp";
+
+    /**
+     * Returns true if the file name belongs to a save helper file (the
+     * temporary file written during a save or the kept previous version) which
+     * must not be listed or loaded as a portfolio.
+     */
+    public static boolean isSaveHelperFile(String fileName)
+    {
+        if (fileName == null)
+            return false;
+        var lower = fileName.toLowerCase(Locale.ROOT);
+        return lower.endsWith(TEMP_SUFFIX) || lower.endsWith(PREVIOUS_SUFFIX);
+    }
+
+    private static Path createTempFile(Path directory, String name) throws IOException
+    {
+        // create the file with CREATE_NEW (not Files.createTempFile) so that
+        // the default permissions (umask) apply to new portfolio files
+        for (int attempt = 0; attempt < 100; attempt++)
+        {
+            var random = Long.toUnsignedString(SECURE_RANDOM.nextLong(), 36);
+            var temp = directory.resolve("." + name + "." + random + TEMP_SUFFIX);
+            try
+            {
+                Files.newByteChannel(temp, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).close();
+                return temp;
+            }
+            catch (FileAlreadyExistsException e)
+            {
+                // try again with another random name
+            }
+        }
+        throw new IOException("Unable to create temporary file in " + directory);
+    }
+
+    private static void writeAndSync(Path temp, File file, ClientPersister persister, Client client)
+                    throws IOException
+    {
+        try (FileChannel channel = FileChannel.open(temp, StandardOpenOption.WRITE,
+                        StandardOpenOption.TRUNCATE_EXISTING))
         {
             // lock file while writing (apparently network-attache storage is
             // garbling up the files if it already starts syncing while the file
             // is still being written)
-            FileChannel channel = stream.getChannel();
             FileLock lock = null;
 
             try
@@ -729,19 +844,142 @@ public class ClientFactory
                                 file.getAbsolutePath(), e.getMessage()));
             }
 
-            ClientPersister persister = buildPersister(flags, password);
-            persister.save(client, output);
+            // use a 64 KB buffer to speed up writing
+            var output = new BufferedOutputStream(Channels.newOutputStream(channel), 65536);
+
+            // some persisters (e.g. ZIP) close the stream they are given; keep
+            // the channel open so that it can be forced to disk afterwards
+            persister.save(client, new NonClosingOutputStream(output));
 
             output.flush();
+            channel.force(true);
 
             if (lock != null && lock.isValid())
                 lock.release();
+        }
+    }
 
-            if (updateFlags)
+    private static void copyPosixPermissions(Path source, Path target)
+    {
+        try
+        {
+            if (Files.getFileStore(source).supportsFileAttributeView(PosixFileAttributeView.class))
+                Files.setPosixFilePermissions(target, Files.getPosixFilePermissions(source));
+        }
+        catch (IOException | UnsupportedOperationException | SecurityException e)
+        {
+            PortfolioLog.warning(MessageFormat.format("Failed to copy permissions of {0}: {1}",
+                            source, e.getMessage()));
+        }
+    }
+
+    /**
+     * Keeps the owner and group of the original file (pp-api runs as root and
+     * would otherwise turn every saved portfolio into root:root). Best effort:
+     * changing the owner needs privileges and is not supported everywhere.
+     */
+    private static void copyOwnerAndGroup(Path source, Path target)
+    {
+        try
+        {
+            var owner = Files.getOwner(source);
+            if (!owner.equals(Files.getOwner(target)))
+                Files.setOwner(target, owner);
+        }
+        catch (IOException | UnsupportedOperationException | SecurityException e)
+        {
+            LOGGER.log(System.Logger.Level.DEBUG, "Could not copy owner of {0} to {1}: {2}", source, target,
+                            e.getMessage());
+        }
+
+        try
+        {
+            var sourceView = Files.getFileAttributeView(source, PosixFileAttributeView.class);
+            var targetView = Files.getFileAttributeView(target, PosixFileAttributeView.class);
+            if (sourceView != null && targetView != null)
             {
-                client.getSaveFlags().clear();
-                client.getSaveFlags().addAll(flags);
+                var group = sourceView.readAttributes().group();
+                if (!group.equals(targetView.readAttributes().group()))
+                    targetView.setGroup(group);
             }
+        }
+        catch (IOException | UnsupportedOperationException | SecurityException e)
+        {
+            LOGGER.log(System.Logger.Level.DEBUG, "Could not copy group of {0} to {1}: {2}", source, target,
+                            e.getMessage());
+        }
+    }
+
+    private static void keepPreviousVersion(Path target, Path previous)
+    {
+        try
+        {
+            Files.deleteIfExists(previous);
+            Files.createLink(previous, target);
+            return;
+        }
+        catch (IOException | UnsupportedOperationException | SecurityException e)
+        {
+            // hard links are not supported on all file systems: copy instead
+        }
+
+        try
+        {
+            Files.copy(target, previous, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.COPY_ATTRIBUTES);
+        }
+        catch (IOException | UnsupportedOperationException | SecurityException e)
+        {
+            PortfolioLog.warning(MessageFormat.format("Failed to keep previous version of {0} as {1}: {2}",
+                            target, previous, e.getMessage()));
+        }
+    }
+
+    private static void moveIntoPlace(Path temp, Path target) throws IOException
+    {
+        try
+        {
+            Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE);
+        }
+        catch (AtomicMoveNotSupportedException e)
+        {
+            Files.move(temp, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static void syncDirectory(Path directory)
+    {
+        // fsync the directory so that the rename survives a crash; not
+        // possible on all platforms (e.g. Windows), hence best effort
+        try (FileChannel channel = FileChannel.open(directory, StandardOpenOption.READ))
+        {
+            channel.force(true);
+        }
+        catch (IOException | UnsupportedOperationException | SecurityException e)
+        {
+            // ignore
+        }
+    }
+
+    /**
+     * Passes all writes through but turns close into flush.
+     */
+    private static final class NonClosingOutputStream extends FilterOutputStream
+    {
+        NonClosingOutputStream(OutputStream out)
+        {
+            super(out);
+        }
+
+        @Override
+        public void write(byte[] b, int off, int len) throws IOException
+        {
+            out.write(b, off, len);
+        }
+
+        @Override
+        public void close() throws IOException
+        {
+            out.flush();
         }
     }
 
