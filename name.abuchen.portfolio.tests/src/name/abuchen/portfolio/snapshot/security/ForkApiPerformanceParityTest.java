@@ -52,6 +52,18 @@ import name.abuchen.portfolio.util.Interval;
  * the port (commit "Tests: record API per-security golden values before the
  * Lazy* port"). The port only changed the getters this test calls; the
  * golden values must not change.
+ * <p>
+ * Expected changes since then (EP-11 R10.2, INT-376), each traced to a
+ * commit; every other value is unchanged:
+ * <ul>
+ * <li>2566fd355 (FIFO capital gains use the transaction exchange rate): the
+ * FIFO split of the unrealized gains of the USD stocks bought from a EUR
+ * account moves between CAPITAL_GAINS and FOREX_CAPITAL_GAINS, the sum stays
+ * the same. A: forex EUR 24.46 -> 26.44 (capital gains EUR 100.36 -> 98.38),
+ * F: forex EUR 4.03 -> 4.02 (capital gains EUR -129.45 -> -129.44); client
+ * totals CAPITAL_GAINS EUR -35.09 -> -37.06, FOREX_CAPITAL_GAINS EUR 28.49
+ * -> 30.46.</li>
+ * </ul>
  */
 @SuppressWarnings("nls")
 public class ForkApiPerformanceParityTest
@@ -493,7 +505,7 @@ public class ForkApiPerformanceParityTest
                     base.A USD stock.delta=EUR 17253
                     base.A USD stock.deltaPercent=0.1352391553
                     base.A USD stock.realized=EUR 4429 forex=EUR 290
-                    base.A USD stock.unrealized=EUR 12482 forex=EUR 2446
+                    base.A USD stock.unrealized=EUR 12482 forex=EUR 2644
                     base.A USD stock.realizedMovingAvg=EUR 4025 forex=EUR 293
                     base.A USD stock.unrealizedMovingAvg=EUR 12886 forex=EUR 2634
                     base.B EUR stock.present=true
@@ -603,7 +615,7 @@ public class ForkApiPerformanceParityTest
                     base.F USD stock (short, then bought more than sold).delta=EUR -37
                     base.F USD stock (short, then bought more than sold).deltaPercent=-0.0017060125
                     base.F USD stock (short, then bought more than sold).realized=EUR 12674 forex=EUR 0
-                    base.F USD stock (short, then bought more than sold).unrealized=EUR -12542 forex=EUR 403
+                    base.F USD stock (short, then bought more than sold).unrealized=EUR -12542 forex=EUR 402
                     base.F USD stock (short, then bought more than sold).realizedMovingAvg=EUR 12674 forex=EUR 0
                     base.F USD stock (short, then bought more than sold).unrealizedMovingAvg=EUR -12542 forex=EUR 402
                     security.A USD stock.present=true
@@ -741,14 +753,14 @@ public class ForkApiPerformanceParityTest
                     """;
 
     private static final String GOLDEN_CLIENT = """
-                    fifo.CAPITAL_GAINS=EUR -3509
-                    fifo.CAPITAL_GAINS.A USD stock=EUR 10036 forex=null
+                    fifo.CAPITAL_GAINS=EUR -3706
+                    fifo.CAPITAL_GAINS.A USD stock=EUR 9838 forex=null
                     fifo.CAPITAL_GAINS.B EUR stock=EUR 3000 forex=null
                     fifo.CAPITAL_GAINS.E EUR short stock (partly covered)=EUR -3600 forex=null
-                    fifo.CAPITAL_GAINS.F USD stock (short, then bought more than sold)=EUR -12945 forex=null
-                    fifo.FOREX_CAPITAL_GAINS=EUR 2849
-                    fifo.FOREX_CAPITAL_GAINS.A USD stock=EUR 2446 forex=null
-                    fifo.FOREX_CAPITAL_GAINS.F USD stock (short, then bought more than sold)=EUR 403 forex=null
+                    fifo.CAPITAL_GAINS.F USD stock (short, then bought more than sold)=EUR -12944 forex=null
+                    fifo.FOREX_CAPITAL_GAINS=EUR 3046
+                    fifo.FOREX_CAPITAL_GAINS.A USD stock=EUR 2644 forex=null
+                    fifo.FOREX_CAPITAL_GAINS.F USD stock (short, then bought more than sold)=EUR 402 forex=null
                     fifo.REALIZED_CAPITAL_GAINS=EUR 68223
                     fifo.REALIZED_CAPITAL_GAINS.A USD stock=EUR 4429 forex=EUR 290
                     fifo.REALIZED_CAPITAL_GAINS.B EUR stock=EUR 3000 forex=EUR 0
