@@ -14,7 +14,7 @@ import name.abuchen.portfolio.PortfolioLog;
  */
 public final class BackgroundJobs
 {
-    public static final String ENV_NAME = "PP_BACKGROUND_JOBS"; //$NON-NLS-1$
+    public static final String ENV_NAME = "PP_BACKGROUND_JOBS";
 
     private BackgroundJobs()
     {
@@ -33,11 +33,11 @@ public final class BackgroundJobs
 
         switch (value.trim().toLowerCase(Locale.ROOT))
         {
-            case "off": //$NON-NLS-1$
-            case "false": //$NON-NLS-1$
-            case "0": //$NON-NLS-1$
-            case "no": //$NON-NLS-1$
-            case "disabled": //$NON-NLS-1$
+            case "off":
+            case "false":
+            case "0":
+            case "no":
+            case "disabled":
                 return false;
             default:
                 return true;
@@ -52,7 +52,7 @@ public final class BackgroundJobs
         if (isEnabled())
             return true;
 
-        PortfolioLog.info("⏸️ PASSIVE MODE (" + ENV_NAME + "=off): " + jobName + " is NOT started"); //$NON-NLS-1$ //$NON-NLS-2$ //$NON-NLS-3$
+        PortfolioLog.info("⏸️ PASSIVE MODE (" + ENV_NAME + "=off): " + jobName + " is NOT started");
         return false;
     }
 }
