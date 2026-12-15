@@ -48,6 +48,14 @@ public class ECBExchangeRateProvider implements ExchangeRateProvider
 
     private static final String FILE_STORAGE_PB = "ecb_exchange_rates.pb"; //$NON-NLS-1$
 
+    /**
+     * Fork: optional explicit cache directory (used by local server runs, see
+     * compile.sh). If unset, the platform state location is used, which for
+     * the Docker image resolves into the persistent {@code WORKSPACE_DIR}
+     * volume ({@code -Dosgi.instance.area}).
+     */
+    /* testing */ static final String ENV_ECB_DATA_DIR = "ECB_DATA_DIR";
+
     private ECBData data;
 
     /**
@@ -61,7 +69,8 @@ public class ECBExchangeRateProvider implements ExchangeRateProvider
 
     public ECBExchangeRateProvider()
     {
-        this(ECBExchangeRateProvider::platformStateLocation);
+        this(() -> storageDirectory(System.getenv(ENV_ECB_DATA_DIR),
+                        ECBExchangeRateProvider::platformStateLocation));
     }
 
     /* testing */ ECBExchangeRateProvider(Supplier<Path> storageDirectory)
@@ -194,6 +203,21 @@ public class ECBExchangeRateProvider implements ExchangeRateProvider
     /* testing */ Optional<Path> getStorageFile()
     {
         return Optional.ofNullable(storageDirectory.get()).map(dir -> dir.resolve(FILE_STORAGE_PB));
+    }
+
+    /**
+     * Fork: the explicitly configured directory if given (created on demand),
+     * otherwise the fallback.
+     */
+    /* testing */ static Path storageDirectory(String configured, Supplier<Path> fallback)
+    {
+        if (configured == null || configured.isBlank())
+            return fallback.get();
+
+        var dir = new File(configured.trim());
+        if (!dir.exists() && !dir.mkdirs())
+            PortfolioLog.warning("Cannot create exchange rate directory " + dir.getAbsolutePath());
+        return dir.toPath();
     }
 
     /** null if the platform has nowhere to put the data */

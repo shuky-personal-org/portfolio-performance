@@ -112,6 +112,28 @@ public class ECBExchangeRateProviderTest
         assertThat(eurTo("CHF", provider).lookupRate(CHF_DEFAULT_DATE).orElseThrow().getTime(), is(CHF_DEFAULT_DATE));
     }
 
+    @Test
+    public void testConfiguredDirectoryWinsOverThePlatformLocation() throws Exception
+    {
+        Path configured = tempFolder.getRoot().toPath().resolve("ecb").resolve("nested");
+        Path platform = tempFolder.newFolder().toPath();
+
+        Path resolved = ECBExchangeRateProvider.storageDirectory(configured.toString(), () -> platform);
+
+        assertThat(resolved, is(configured));
+        assertThat(configured.toFile().isDirectory(), is(true));
+    }
+
+    @Test
+    public void testUnsetConfiguredDirectoryFallsBackToThePlatformLocation() throws Exception
+    {
+        Path platform = tempFolder.newFolder().toPath();
+
+        assertThat(ECBExchangeRateProvider.storageDirectory(null, () -> platform), is(platform));
+        assertThat(ECBExchangeRateProvider.storageDirectory("  ", () -> platform), is(platform));
+        assertThat(ECBExchangeRateProvider.storageDirectory(null, () -> null) == null, is(true));
+    }
+
     private static ExchangeRateTimeSeries eurTo(String termCurrency, ECBExchangeRateProvider provider)
     {
         return provider.getAvailableTimeSeries(new Client()).stream()
