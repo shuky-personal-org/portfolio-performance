@@ -925,7 +925,6 @@ public class Messages extends NLS
     public static String LabelTotalsAtTheTop;
     public static String LabelTotalSum;
     public static String LabelTotalValuePercent;
-    public static String LabelTradeGrouping;
     public static String LabelTrades;
     public static String LabelTradesBasicStatistics;
     public static String LabelTradesProfitLoss;
