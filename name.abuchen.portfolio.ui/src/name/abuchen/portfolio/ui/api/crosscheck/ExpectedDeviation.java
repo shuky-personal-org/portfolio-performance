@@ -51,7 +51,9 @@ public enum ExpectedDeviation
      * moving average 917.97 EUR); the cross-check found the same difference
      * for a short opened and covered inside the period, so the condition is
      * "a cover inside the period". Applies only to the FIFO-like daily series
-     * compared with the moving-average total.
+     * compared with the moving-average total, and only if that series matches
+     * FIFO and the rest of the portfolio matches (see
+     * CrossCheckService#scoped).
      */
     SHORT_COVER_MOVING_AVERAGE("Fork-internal difference (PR #72 addendum, DECISIONS 2026-12-16 18:13): a short covered "
                     + "inside the period (e.g. open at the period start); moving average books the cover as a lot, FIFO books the "

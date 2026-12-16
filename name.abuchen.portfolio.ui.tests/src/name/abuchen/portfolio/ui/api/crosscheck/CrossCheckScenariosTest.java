@@ -1,0 +1,288 @@
+package name.abuchen.portfolio.ui.api.crosscheck;
+
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.stream.Collectors;
+
+import org.junit.AfterClass;
+import org.junit.Test;
+
+import name.abuchen.portfolio.junit.AccountBuilder;
+import name.abuchen.portfolio.junit.PortfolioBuilder;
+import name.abuchen.portfolio.junit.SecurityBuilder;
+import name.abuchen.portfolio.model.Client;
+import name.abuchen.portfolio.model.ClientFactory;
+import name.abuchen.portfolio.model.PortfolioTransaction;
+import name.abuchen.portfolio.model.SaveFlag;
+import name.abuchen.portfolio.model.Security;
+import name.abuchen.portfolio.money.CurrencyUnit;
+import name.abuchen.portfolio.money.Values;
+import name.abuchen.portfolio.ui.api.controller.CrossCheckController;
+import name.abuchen.portfolio.ui.api.service.PortfolioFileService;
+
+/**
+ * Cross-check scenarios beyond the single EUR portfolio of
+ * {@link CrossCheckServiceTest}: a short across two portfolios, a USD
+ * security in a EUR client, and a real difference (a stale snapshot cache)
+ * that must come out as a mismatch.
+ */
+@SuppressWarnings("nls")
+public class CrossCheckScenariosTest
+{
+    private static final String AREAS = "securities,performance,daily,earnings,accounts";
+
+    private static final LocalDate TODAY = LocalDate.now();
+
+    private static final List<Path> files = new ArrayList<>();
+
+    @AfterClass
+    public static void deleteTestPortfolios() throws Exception
+    {
+        System.clearProperty(CrossCheckController.PROPERTY_FLAG);
+        for (Path file : files)
+        {
+            Files.deleteIfExists(file);
+            Files.deleteIfExists(file.resolveSibling(file.getFileName() + ".previous"));
+        }
+    }
+
+    /** a date the given days ago that is not the start of a checked period */
+    private static String daysAgo(int days)
+    {
+        LocalDate date = TODAY.minusDays(days);
+        while ((date.getMonthValue() == 12 && date.getDayOfMonth() == 31) || date.equals(TODAY.minusDays(1))
+                        || date.equals(TODAY.minusYears(1)) || date.equals(TODAY.minusYears(3)))
+            date = date.minusDays(1);
+        return date.toString();
+    }
+
+    private static SecurityBuilder prices(SecurityBuilder builder, double base, double swing, double period)
+    {
+        for (int i = 800; i >= 0; i--)
+            builder.addPrice(TODAY.minusDays(i).toString(), Values.Quote
+                            .factorize(Math.round((base + swing * Math.sin(i / period)) * 100) / 100d));
+        return builder;
+    }
+
+    private static long price(Security security, String date, long shares)
+    {
+        double p = security.getSecurityPrice(LocalDate.parse(date)).getValue() / Values.Quote.divider();
+        return Values.Amount.factorize(Math.round(p * shares * 100) / 100d);
+    }
+
+    /** PortfolioBuilder books in EUR only */
+    private static void usdTrade(name.abuchen.portfolio.model.Portfolio portfolio, Security security,
+                    PortfolioTransaction.Type type, String date, long shares)
+    {
+        var entry = new name.abuchen.portfolio.model.BuySellEntry(portfolio, portfolio.getReferenceAccount());
+        entry.setType(type);
+        entry.setDate(LocalDate.parse(date).atStartOfDay());
+        entry.setSecurity(security);
+        entry.setShares(Values.Share.factorize(shares));
+        entry.setCurrencyCode(CurrencyUnit.USD);
+        entry.setAmount(price(security, date, shares));
+        entry.insert();
+    }
+
+    private static String open(Client client) throws Exception
+    {
+        var service = PortfolioFileService.getInstance();
+        String name = "crosscheck-scenario-" + UUID.randomUUID() + ".xml";
+        Path file = service.getPortfolioDirectory().resolve(name);
+        files.add(file);
+        ClientFactory.saveAs(client, file.toFile(), null, EnumSet.of(SaveFlag.XML));
+        return service.openFile(name, null).getId();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<CrossCheckRow> run(String portfolioId, String areas)
+    {
+        System.setProperty(CrossCheckController.PROPERTY_FLAG, "on");
+        var response = new CrossCheckController().crossCheck(portfolioId, null, areas, 30, 170, null);
+        assertThat(String.valueOf(response.getEntity()), response.getStatus(), is(200));
+        var result = (Map<String, Object>) response.getEntity();
+        assertThat("timed out: " + result.get("skipped"), result.get("timedOut"), is(false));
+        return (List<CrossCheckRow>) result.get("rows");
+    }
+
+    private static List<CrossCheckRow> withStatus(List<CrossCheckRow> rows, String... statuses)
+    {
+        var wanted = List.of(statuses);
+        return rows.stream().filter(r -> wanted.contains(r.getStatus())).toList();
+    }
+
+    private static String status(List<CrossCheckRow> rows, String item, String field)
+    {
+        return rows.stream().filter(r -> item.equals(r.getItemName()) && field.equals(r.getField()))
+                        .map(CrossCheckRow::getStatus).findFirst().orElse("missing");
+    }
+
+    private static String describe(List<CrossCheckRow> rows)
+    {
+        return rows.stream().map(CrossCheckRow::toString).collect(Collectors.joining("\n"));
+    }
+
+    private static void assertDocumentedReasons(List<CrossCheckRow> rows)
+    {
+        for (CrossCheckRow row : withStatus(rows, CrossCheckRow.EXPECTED))
+            assertThat(row.toString(), java.util.Arrays.stream(ExpectedDeviation.values())
+                            .anyMatch(d -> row.getReason().startsWith(d.getReason())), is(true));
+    }
+
+    /**
+     * A short in one portfolio while another portfolio holds the security
+     * long: only the documented cross-portfolio deviation may differ, and
+     * the long-only security next to it must match exactly.
+     */
+    @Test
+    public void shortAcrossPortfolios() throws Exception
+    {
+        var client = new Client();
+        client.setBaseCurrency(CurrencyUnit.EUR);
+
+        Security shared = prices(new SecurityBuilder(CurrencyUnit.EUR), 80, 8, 9).addTo(client);
+        shared.setName("Shared EUR stock");
+        Security other = prices(new SecurityBuilder(CurrencyUnit.EUR), 40, 4, 13).addTo(client);
+        other.setName("Other EUR stock");
+
+        var account = new AccountBuilder(CurrencyUnit.EUR).deposit_(daysAgo(800), Values.Amount.factorize(100000))
+                        .addTo(client);
+
+        String buyLong = daysAgo(600);
+        String buyOther = daysAgo(500);
+        String sellOther = daysAgo(40);
+        String shortSale = daysAgo(120);
+        String cover = daysAgo(20);
+
+        new PortfolioBuilder(account) //
+                        .buy(shared, buyLong, Values.Share.factorize(20), price(shared, buyLong, 20)) //
+                        .buy(other, buyOther, Values.Share.factorize(30), price(other, buyOther, 30)) //
+                        .sell(other, sellOther, Values.Share.factorize(10), price(other, sellOther, 10)) //
+                        .addTo(client).setName("Long depot");
+        new PortfolioBuilder(account) //
+                        .sell(shared, shortSale, Values.Share.factorize(10), price(shared, shortSale, 10)) //
+                        .buy(shared, cover, Values.Share.factorize(10), price(shared, cover, 10)) //
+                        .addTo(client).setName("Short depot");
+
+        var rows = run(open(client), AREAS);
+        System.out.println("CROSSCHECK-SCENARIO cross-portfolio\n" + describe(withStatus(rows,
+                        CrossCheckRow.EXPECTED, CrossCheckRow.MISMATCH, CrossCheckRow.ERROR)));
+
+        var failing = withStatus(rows, CrossCheckRow.MISMATCH, CrossCheckRow.ERROR);
+        assertThat(describe(failing), failing.isEmpty(), is(true));
+        assertDocumentedReasons(rows);
+
+        // the long-only security never needs a waiver
+        var waived = rows.stream().filter(r -> "Other EUR stock".equals(r.getItemName()))
+                        .filter(r -> CrossCheckRow.EXPECTED.equals(r.getStatus())).toList();
+        assertThat(describe(waived), waived.isEmpty(), is(true));
+    }
+
+    /**
+     * A USD security in a EUR client (rates from an exchange-rate security):
+     * every row is compared, differences only where documented or reported
+     * as mismatch with both values, never as error.
+     */
+    @Test
+    public void usdSecurityInEurClient() throws Exception
+    {
+        var client = new Client();
+        client.setBaseCurrency(CurrencyUnit.EUR);
+
+        Security rate = prices(new SecurityBuilder(CurrencyUnit.USD), 0.9, 0.05, 17).addTo(client);
+        rate.setTargetCurrencyCode(CurrencyUnit.EUR);
+        rate.setName("USD/EUR");
+
+        Security usd = prices(new SecurityBuilder(CurrencyUnit.USD), 150, 15, 8).addTo(client);
+        usd.setName("USD stock");
+
+        var account = new AccountBuilder(CurrencyUnit.USD).deposit_(daysAgo(800), Values.Amount.factorize(100000))
+                        .addTo(client);
+
+        var portfolio = new name.abuchen.portfolio.model.Portfolio("USD depot");
+        portfolio.setReferenceAccount(account);
+        client.addPortfolio(portfolio);
+        usdTrade(portfolio, usd, PortfolioTransaction.Type.BUY, daysAgo(700), 50);
+        usdTrade(portfolio, usd, PortfolioTransaction.Type.SELL, daysAgo(150), 20);
+        usdTrade(portfolio, usd, PortfolioTransaction.Type.BUY, daysAgo(25), 10);
+
+        var rows = run(open(client), AREAS);
+        System.out.println("CROSSCHECK-SCENARIO usd\n" + describe(withStatus(rows, CrossCheckRow.EXPECTED,
+                        CrossCheckRow.MISMATCH, CrossCheckRow.ERROR)));
+
+        var errors = withStatus(rows, CrossCheckRow.ERROR);
+        assertThat(describe(errors), errors.isEmpty(), is(true));
+        assertDocumentedReasons(rows);
+        assertThat(rows.stream().anyMatch(r -> "USD stock".equals(r.getItemName())), is(true));
+        for (CrossCheckRow row : withStatus(rows, CrossCheckRow.MISMATCH))
+            assertThat(row.toString(), row.getForkValue() != null && row.getUpstreamValue() != null, is(true));
+
+        // a real fork difference (UPSTREAM-SYNC-NOTES "likely findings"): the
+        // served base-currency market value is in USD; it must not be waived
+        assertThat(describe(rows), status(rows, "USD stock", "marketValueBaseCurrency"), is(CrossCheckRow.MISMATCH));
+        // the cache-freshness rows compare like with like (both in USD)
+        assertThat(describe(rows), status(rows, "USD stock", "cache.fifoCost"), is(CrossCheckRow.MATCH));
+        assertThat(describe(rows), status(rows, "USD stock", "cache.fifoCostNet"), is(CrossCheckRow.MATCH));
+    }
+
+    /**
+     * A real difference: a transaction added behind the API snapshot cache's
+     * back (no invalidation event) leaves the cache stale; the securities
+     * area must report it as a mismatch, not as match or expected.
+     */
+    @Test
+    public void staleSnapshotCacheIsAMismatch() throws Exception
+    {
+        var client = new Client();
+        client.setBaseCurrency(CurrencyUnit.EUR);
+
+        Security stock = prices(new SecurityBuilder(CurrencyUnit.EUR), 60, 6, 10).addTo(client);
+        stock.setName("Cached EUR stock");
+
+        var account = new AccountBuilder(CurrencyUnit.EUR).deposit_(daysAgo(800), Values.Amount.factorize(100000))
+                        .addTo(client);
+        String buy = daysAgo(300);
+        new PortfolioBuilder(account) //
+                        .buy(stock, buy, Values.Share.factorize(10), price(stock, buy, 10)) //
+                        .addTo(client);
+
+        String portfolioId = open(client);
+
+        // warm the cache: everything matches
+        var before = run(portfolioId, "securities");
+        assertThat(describe(withStatus(before, CrossCheckRow.MISMATCH)),
+                        withStatus(before, CrossCheckRow.MISMATCH).isEmpty(), is(true));
+
+        // change the loaded client without telling the cache
+        var loaded = PortfolioFileService.getInstance().getPortfolio(portfolioId);
+        var portfolio = loaded.getPortfolios().get(0);
+        var loadedStock = loaded.getSecurities().stream().filter(s -> s.getUUID().equals(stock.getUUID()))
+                        .findFirst().orElseThrow();
+        String buy2 = daysAgo(100);
+        var tx = new PortfolioTransaction();
+        tx.setType(PortfolioTransaction.Type.DELIVERY_INBOUND);
+        tx.setDateTime(LocalDate.parse(buy2).atStartOfDay());
+        tx.setSecurity(loadedStock);
+        tx.setShares(Values.Share.factorize(5));
+        tx.setMonetaryAmount(name.abuchen.portfolio.money.Money.of(CurrencyUnit.EUR, price(loadedStock, buy2, 5)));
+        portfolio.addTransaction(tx);
+
+        var after = run(portfolioId, "securities");
+        var mismatches = withStatus(after, CrossCheckRow.MISMATCH);
+        System.out.println("CROSSCHECK-SCENARIO stale cache\n" + describe(mismatches));
+        assertThat(describe(after), mismatches.stream().anyMatch(r -> "Cached EUR stock".equals(r.getItemName())),
+                        is(true));
+        // a real difference is never waived as a documented deviation
+        assertThat(describe(withStatus(after, CrossCheckRow.EXPECTED)),
+                        withStatus(after, CrossCheckRow.EXPECTED).isEmpty(), is(true));
+    }
+}

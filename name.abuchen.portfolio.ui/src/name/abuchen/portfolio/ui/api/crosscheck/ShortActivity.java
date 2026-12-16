@@ -21,9 +21,10 @@ import name.abuchen.portfolio.util.Interval;
  *            a portfolio was short at the start of the interval or went short
  *            inside it
  * @param crossPortfolio
- *            up to the end of the interval, a portfolio was short while
- *            another portfolio held the security (a short covered or netted
- *            by a holding in another portfolio)
+ *            during the interval (at its start or after a transaction inside
+ *            it), a portfolio was short while another portfolio held the
+ *            security (a short covered or netted by a holding in another
+ *            portfolio)
  * @param openAtStartCoveredInside
  *            a portfolio was short at the start of the interval and bought
  *            inside the interval while still short
@@ -85,6 +86,7 @@ public record ShortActivity(boolean hadShort, boolean crossPortfolio, boolean op
             {
                 recordStart(shares, shortAtStart);
                 hadShort |= shortAtStart.containsValue(Boolean.TRUE);
+                crossPortfolio |= shortAndLong(shares);
                 startRecorded = true;
             }
 
@@ -107,9 +109,7 @@ public record ShortActivity(boolean hadShort, boolean crossPortfolio, boolean op
             if (inside && after < 0)
                 hadShort = true;
 
-            boolean anyShort = shares.values().stream().anyMatch(s -> s < 0);
-            boolean anyLong = shares.values().stream().anyMatch(s -> s > 0);
-            if (anyShort && anyLong)
+            if (inside && shortAndLong(shares))
                 crossPortfolio = true;
         }
 
@@ -117,9 +117,15 @@ public record ShortActivity(boolean hadShort, boolean crossPortfolio, boolean op
         {
             recordStart(shares, shortAtStart);
             hadShort |= shortAtStart.containsValue(Boolean.TRUE);
+            crossPortfolio |= shortAndLong(shares);
         }
 
         return new ShortActivity(hadShort, crossPortfolio, openAtStartCoveredInside, coveredInside);
+    }
+
+    private static boolean shortAndLong(Map<Portfolio, Long> shares)
+    {
+        return shares.values().stream().anyMatch(s -> s < 0) && shares.values().stream().anyMatch(s -> s > 0);
     }
 
     private static void recordStart(Map<Portfolio, Long> shares, Map<Portfolio, Boolean> shortAtStart)

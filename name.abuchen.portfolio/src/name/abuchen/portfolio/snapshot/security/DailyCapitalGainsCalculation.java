@@ -43,6 +43,13 @@ public class DailyCapitalGainsCalculation
      * R11). Only bookkeeping: the daily figures do not depend on it.
      */
     private final Map<Security, long[]> totalsBySecurity = new HashMap<>();
+
+    /**
+     * Opt-in (cross-check only): the same bookkeeping per security for these
+     * days. Empty by default, because the charts run it over long intervals.
+     */
+    private java.util.Set<LocalDate> trackedDays = java.util.Set.of();
+    private final Map<LocalDate, Map<Security, long[]>> totalsPerDay = new HashMap<>();
     private final Client client;
     private final CurrencyConverter converter;
     private final Interval interval;
@@ -334,7 +341,7 @@ public class DailyCapitalGainsCalculation
                             .computeIfAbsent(transactionDate,
                                             date -> new CapitalGainsRecord(transaction.getSecurity(), termCurrency))
                             .addCapitalGains(Money.of(termCurrency, -coverCost));
-            totalsOf(transaction.getSecurity())[0] -= coverCost;
+            book(transaction.getSecurity(), transactionDate, 0, -coverCost);
 
             securityData.openShortShares -= covered;
             value -= coverCost;
@@ -404,8 +411,8 @@ public class DailyCapitalGainsCalculation
             // Add to realized gains
             realizedGainsForDate.addCapitalGains(Money.of(termCurrency, end - start));
             realizedGainsForDate.addForexCaptialGains(Money.of(termCurrency, forexGain));
-            totalsOf(security)[0] += end - start;
-            totalsOf(security)[1] += forexGain;
+            book(security, transactionDate, 0, end - start);
+            book(security, transactionDate, 1, forexGain);
 
             // Update FIFO item
             fifoItem.reduceShares(sharesFromThisItem);
@@ -423,7 +430,7 @@ public class DailyCapitalGainsCalculation
             
             // Add to realized gains
             realizedGainsForDate.addCapitalGains(Money.of(termCurrency, shortSellingGain));
-            totalsOf(security)[0] += shortSellingGain;
+            book(security, transactionDate, 0, shortSellingGain);
 
             // a later purchase covers these shares
             securityData.openShortShares += sharesToSell;
@@ -449,9 +456,8 @@ public class DailyCapitalGainsCalculation
         unrealizedGainsForDate.addCapitalGains(Money.of(termCurrency, gainDiff));
         unrealizedGainsForDate.addForexCaptialGains(Money.of(termCurrency, fxGainDiff));  
 
-        long[] totals = totalsOf(security);
-        totals[2] += gainDiff;
-        totals[3] += fxGainDiff;
+        book(security, currentDate, 2, gainDiff);
+        book(security, currentDate, 3, fxGainDiff);
     }
 
     private long calculateCurrentGain(Security security, LocalDate currentDate, SecurityCalculationData securityData) {
@@ -624,9 +630,40 @@ public class DailyCapitalGainsCalculation
         return Money.of(termCurrency, total);
     }
 
-    private long[] totalsOf(Security security)
+    /** index: 0 realized, 1 realized forex, 2 unrealized, 3 unrealized forex */
+    private void book(Security security, LocalDate date, int index, long amount)
     {
-        return totalsBySecurity.computeIfAbsent(security, s -> new long[4]);
+        totalsBySecurity.computeIfAbsent(security, s -> new long[4])[index] += amount;
+        if (amount != 0 && trackedDays.contains(date))
+            totalsPerDay.computeIfAbsent(date, d -> new HashMap<>()).computeIfAbsent(security, s -> new long[4])[index] += amount;
+    }
+
+    private SecurityTotals toTotals(long[] t)
+    {
+        return new SecurityTotals(Money.of(termCurrency, t[0]), Money.of(termCurrency, t[1]),
+                        Money.of(termCurrency, t[2]), Money.of(termCurrency, t[3]));
+    }
+
+    /**
+     * Fork (cross-check endpoint): also keep the totals per security for the
+     * given days, see {@link #getTotals(Security, LocalDate)}. Call before
+     * {@link #calculate()}.
+     */
+    public void setTrackedDays(java.util.Collection<LocalDate> days)
+    {
+        this.trackedDays = java.util.Set.copyOf(days);
+    }
+
+    /**
+     * Fork (cross-check endpoint): the gains of the given security booked on
+     * the given day (unrealized: the change of that day). The day must be one
+     * of {@link #setTrackedDays(java.util.Collection)}.
+     */
+    public SecurityTotals getTotals(Security security, LocalDate date)
+    {
+        if (!trackedDays.contains(date))
+            throw new IllegalStateException("totals of " + date + " are not tracked");
+        return toTotals(totalsPerDay.getOrDefault(date, Map.of()).getOrDefault(security, new long[4]));
     }
 
     /**
@@ -645,9 +682,7 @@ public class DailyCapitalGainsCalculation
      */
     public SecurityTotals getTotals(Security security)
     {
-        long[] t = totalsBySecurity.getOrDefault(security, new long[4]);
-        return new SecurityTotals(Money.of(termCurrency, t[0]), Money.of(termCurrency, t[1]),
-                        Money.of(termCurrency, t[2]), Money.of(termCurrency, t[3]));
+        return toTotals(totalsBySecurity.getOrDefault(security, new long[4]));
     }
 
     /**
@@ -658,5 +693,6 @@ public class DailyCapitalGainsCalculation
         realizedGainsPerDay.clear();
         unrealizedGainsPerDay.clear();
         totalsBySecurity.clear();
+        totalsPerDay.clear();
     }
 } 

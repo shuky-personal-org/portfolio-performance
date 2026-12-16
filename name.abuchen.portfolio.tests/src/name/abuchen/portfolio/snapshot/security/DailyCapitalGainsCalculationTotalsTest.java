@@ -2,8 +2,10 @@ package name.abuchen.portfolio.snapshot.security;
 
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.junit.Assert.assertThrows;
 
 import java.time.LocalDate;
+import java.util.List;
 
 import org.junit.Test;
 
@@ -104,5 +106,49 @@ public class DailyCapitalGainsCalculationTotalsTest
 
         assertThat(daily.getTotals(idle).realized(), is(eur(0)));
         assertThat(daily.getTotals(idle).unrealized(), is(eur(0)));
+    }
+
+    @Test
+    public void totalsOfTrackedDaysAddUpToTheDailyFigures()
+    {
+        var client = new Client();
+        client.setBaseCurrency(CurrencyUnit.EUR);
+
+        Security a = new SecurityBuilder(CurrencyUnit.EUR) //
+                        .addPrice("2020-01-01", Values.Quote.factorize(100)) //
+                        .addPrice("2020-01-10", Values.Quote.factorize(105)) //
+                        .addPrice("2020-01-20", Values.Quote.factorize(98)) //
+                        .addTo(client);
+        Security b = new SecurityBuilder(CurrencyUnit.EUR) //
+                        .addPrice("2020-01-01", Values.Quote.factorize(50)) //
+                        .addPrice("2020-01-20", Values.Quote.factorize(55)) //
+                        .addTo(client);
+
+        var account = new AccountBuilder(CurrencyUnit.EUR).deposit_("2020-01-01", Values.Amount.factorize(100000))
+                        .addTo(client);
+        new PortfolioBuilder(account) //
+                        .buy(a, "2020-01-02", Values.Share.factorize(10), Values.Amount.factorize(1000)) //
+                        .sell(a, "2020-01-20", Values.Share.factorize(5), Values.Amount.factorize(490)) //
+                        .buy(b, "2020-01-02", Values.Share.factorize(10), Values.Amount.factorize(500)) //
+                        .addTo(client);
+
+        var tracked = List.of(LocalDate.parse("2020-01-10"), LocalDate.parse("2020-01-20"));
+        var daily = new DailyCapitalGainsCalculation(client, new TestCurrencyConverter(),
+                        Interval.of(LocalDate.parse("2020-01-01"), LocalDate.parse("2020-01-31")));
+        daily.setTrackedDays(tracked);
+        daily.calculate();
+
+        for (LocalDate day : tracked)
+        {
+            assertThat(daily.getTotals(a, day).realized().add(daily.getTotals(b, day).realized()),
+                            is(daily.getRealizedGains(day)));
+            assertThat(daily.getTotals(a, day).unrealized().add(daily.getTotals(b, day).unrealized()),
+                            is(daily.getUnrealizedGains(day)));
+        }
+        // sold 5 @ 100 for 490
+        assertThat(daily.getTotals(a, LocalDate.parse("2020-01-20")).realized(), is(eur(-10)));
+        assertThat(daily.getTotals(b, LocalDate.parse("2020-01-10")).realized(), is(eur(0)));
+
+        assertThrows(IllegalStateException.class, () -> daily.getTotals(a, LocalDate.parse("2020-01-15")));
     }
 }
