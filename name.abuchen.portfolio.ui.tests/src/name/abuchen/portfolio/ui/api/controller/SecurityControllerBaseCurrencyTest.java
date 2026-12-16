@@ -17,7 +17,8 @@ import name.abuchen.portfolio.ui.api.dto.SecurityDto;
 /**
  * The cached security record is in the security currency
  * (enforceBaseCurrency=false); the served base-currency market value must be
- * that value converted to the client's base currency (INT-398).
+ * that value converted to the client's base currency (INT-398). The API serves
+ * whole currency units (amount / 100, integer division).
  */
 @SuppressWarnings("nls")
 public class SecurityControllerBaseCurrencyTest
@@ -28,8 +29,8 @@ public class SecurityControllerBaseCurrencyTest
     }
 
     /**
-     * USD 1,000 in a EUR client: 2015-01-09 rate 1.1813 (EUR 846.53),
-     * 2015-01-16 rate 1.1588 (EUR 862.96). Before the fix the base value was
+     * USD 1,000 in a EUR client: 2015-01-09 rate 1.1813 (EUR 846.53, served as 846),
+     * 2015-01-16 rate 1.1588 (EUR 862.96, served as 862). Before the fix the base value was
      * the unconverted USD 1,000.
      */
     @Test
@@ -39,15 +40,15 @@ public class SecurityControllerBaseCurrencyTest
         SecurityController.setHoldingValues(dto, usd(1000), new TestCurrencyConverter(CurrencyUnit.EUR),
                         new TestCurrencyConverter(CurrencyUnit.USD), LocalDate.parse("2015-01-09"));
 
-        assertThat(dto.getTotalHoldingValueBaseCurrency(), is(84653L));
-        assertThat(dto.getTotalHoldingValueSecurityCurrency(), is(100000L));
+        assertThat(dto.getTotalHoldingValueBaseCurrency(), is(846L));
+        assertThat(dto.getTotalHoldingValueSecurityCurrency(), is(1000L));
 
         var later = new SecurityDto();
         SecurityController.setHoldingValues(later, usd(1000), new TestCurrencyConverter(CurrencyUnit.EUR),
                         new TestCurrencyConverter(CurrencyUnit.USD), LocalDate.parse("2015-01-16"));
 
-        assertThat(later.getTotalHoldingValueBaseCurrency(), is(86296L));
-        assertThat(later.getTotalHoldingValueSecurityCurrency(), is(100000L));
+        assertThat(later.getTotalHoldingValueBaseCurrency(), is(862L));
+        assertThat(later.getTotalHoldingValueSecurityCurrency(), is(1000L));
     }
 
     @Test
@@ -58,7 +59,7 @@ public class SecurityControllerBaseCurrencyTest
                         Money.of(CurrencyUnit.EUR, Values.Amount.factorize(500)),
                         new TestCurrencyConverter(CurrencyUnit.EUR), new TestCurrencyConverter(CurrencyUnit.EUR),
                         LocalDate.parse("2015-01-09"));
-        assertThat(dto.getTotalHoldingValueBaseCurrency(), is(50000L));
+        assertThat(dto.getTotalHoldingValueBaseCurrency(), is(500L));
 
         var none = new SecurityDto();
         SecurityController.setHoldingValues(none, null, new TestCurrencyConverter(CurrencyUnit.EUR),
