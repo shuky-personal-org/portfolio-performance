@@ -73,14 +73,16 @@ import name.abuchen.portfolio.util.Interval;
  * buy), EUR 72.01 -> 27.00375. Applies to the API's avgPricePerShare and to
  * fifo/movingAverageCostPerSharesHeld.</li>
  * <li>INT-390 (the same fixes in the fork's own FIFO,
- * DailyCapitalGainsCalculation, after 92ee2d431): the daily unrealized gains
- * value the shares held, not the FIFO inventory. The lots that covered short
- * sales are no longer valued as if held: C (closed short, 2 x USD 40 = EUR
- * 69.04), E (2 of 5 covered, 2 x EUR 19 = EUR 38.00) and F (3 of 8 FIFO
- * shares held, 5 x USD 35 = EUR 151.02). daily.totalUnrealizedGains EUR
- * 117.97 -> -140.09; daily.totalRealizedGains is unchanged. The daily figures
- * now add up like the FIFO ClientPerformanceSnapshot (realized short proceeds
- * plus the cover lots at cost).</li>
+ * DailyCapitalGainsCalculation, after 92ee2d431): a purchase that covers a
+ * short sale adds no FIFO lot; the cost of the covering shares is booked
+ * against the realized gain of the short sale, and only the shares held are
+ * valued. C (closed short: cover USD 119 = EUR 100.81), E (2 of 5 covered:
+ * EUR 36.00) and F (5 of the 8 shares bought cover the short: 5/8 of USD 255
+ * = EUR 135.02) move from valued lots to realized. daily.totalRealizedGains
+ * EUR 911.81 -> 639.98, daily.totalUnrealizedGains EUR 117.97 -> 131.74. The
+ * old unrealized figure valued the cover lots at the quote (C 2 x USD 40, E
+ * 2 x EUR 19, F 5 x USD 35); the sum of realized and unrealized drops by
+ * that value (EUR 258.06) and is now the gain of the trades.</li>
  * </ul>
  */
 @SuppressWarnings("nls")
@@ -803,8 +805,8 @@ public class ForkApiPerformanceParityTest
                     movingAverage.REALIZED_CAPITAL_GAINS.F USD stock (short, then bought more than sold)=EUR 12674 forex=EUR 0
                     movingAverage.FINAL_VALUE=EUR 1940103
                     movingAverage.absoluteDelta=EUR 91797
-                    daily.totalRealizedGains=EUR 91181
-                    daily.totalUnrealizedGains=EUR -14009
+                    daily.totalRealizedGains=EUR 63998
+                    daily.totalUnrealizedGains=EUR 13174
                     """;
     // @formatter:on
 }

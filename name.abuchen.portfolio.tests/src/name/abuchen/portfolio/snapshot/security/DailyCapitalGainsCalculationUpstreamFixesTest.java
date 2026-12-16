@@ -131,10 +131,11 @@ public class DailyCapitalGainsCalculationUpstreamFixesTest
     /**
      * 92ee2d431 (shares held from the holdings, not from the FIFO inventory),
      * short option: sold to open for 500, bought to close for 100, and the
-     * quote moves on after the close. The closing purchase adds a FIFO lot,
-     * but nothing is held. Before, the lot was valued at the quote (100 x 3 -
-     * 100 = +200) and the trade showed +700 instead of +400, unlike
-     * ClientPerformanceSnapshot.
+     * quote moves on after the close. A covered short carries no unrealized
+     * gains: the cover cost is booked against the realized gain of the short
+     * sale (realized 500 - 100 = 400, unrealized 0). Before, the closing
+     * purchase added a FIFO lot valued at the quote (100 x 3 - 100 = +200)
+     * and the trade showed +700.
      */
     @Test
     public void closedShortOptionIsNotValuedAfterTheClose()
@@ -156,12 +157,13 @@ public class DailyCapitalGainsCalculationUpstreamFixesTest
                         Interval.of(LocalDate.parse("2020-12-31"), LocalDate.parse("2021-01-31")));
         calculation.calculate();
 
-        // the fork's short-selling gain: the proceeds are realized
-        assertThat(calculation.getTotalRealizedGains(), is(eur(500)));
+        // the fork's short-selling gain: the proceeds are realized at the sale
+        assertThat(calculation.getTotalRealizedGainsUpTo(LocalDate.parse("2021-01-10")), is(eur(500)));
 
-        // the closing lot is not held
-        assertThat(calculation.getTotalUnrealizedGains(), is(eur(-100)));
-        assertThat(calculation.getTotalRealizedGains().add(calculation.getTotalUnrealizedGains()), is(eur(400)));
+        // the cover cost is booked against it at the close
+        assertThat(calculation.getRealizedGains(LocalDate.parse("2021-01-11")), is(eur(-100)));
+        assertThat(calculation.getTotalRealizedGains(), is(eur(400)));
+        assertThat(calculation.getTotalUnrealizedGains(), is(eur(0)));
 
         // while the option was open, nothing was valued
         assertThat(calculation.getTotalUnrealizedGainsUpTo(LocalDate.parse("2021-01-10")), is(eur(0)));
@@ -169,10 +171,11 @@ public class DailyCapitalGainsCalculationUpstreamFixesTest
 
     /**
      * 92ee2d431 (shares held), short then net long: sold 5 short at 30, then
-     * bought 8 at 30 (5 cover the short, 3 are held). At 35 only the 3 held
-     * shares are valued: 3 x 35 - 240 = -135, and realized 150 plus
-     * unrealized -135 is the gain of the 3 shares (+15). Before, all 8 FIFO
-     * shares were valued (8 x 35 - 240 = +40).
+     * bought 8 at 30 (5 cover the short, 3 are held). The 5 covering shares
+     * (150) are booked against the short sale: realized 150 - 150 = 0. Only
+     * the 3 held shares form a lot: 3 x 35 - 90 = +15 unrealized. Before, all
+     * 8 shares were a FIFO lot and valued (8 x 35 - 240 = +40), and the short
+     * proceeds stayed realized (+150).
      */
     @Test
     public void onlyTheSharesHeldAreValuedAfterAShortSale()
@@ -193,8 +196,43 @@ public class DailyCapitalGainsCalculationUpstreamFixesTest
                         Interval.of(LocalDate.parse("2020-12-31"), LocalDate.parse("2021-01-31")));
         calculation.calculate();
 
-        assertThat(calculation.getTotalRealizedGains(), is(eur(150)));
-        assertThat(calculation.getTotalUnrealizedGains(), is(eur(-135)));
+        assertThat(calculation.getTotalRealizedGains(), is(eur(0)));
+        assertThat(calculation.getTotalUnrealizedGains(), is(eur(15)));
+    }
+
+    /**
+     * Reviewer nit F2: a closed short option in a foreign currency (USD
+     * option, EUR account and base currency, each trade with its own
+     * exchange rate) has no unrealized gains and no currency gains on
+     * holdings after the close, even though the exchange rate keeps moving.
+     * Realized: 400 - 90 = EUR 310. Before, the closing purchase added a lot
+     * of EUR 90 (USD 100) whose value and currency gain were counted until
+     * the end of the period.
+     */
+    @Test
+    public void closedForeignShortOptionHasNoGainsOnHoldings()
+    {
+        var client = new Client();
+        client.setBaseCurrency(CurrencyUnit.EUR);
+
+        var option = new SecurityBuilder(CurrencyUnit.USD) //
+                        .addPrice("2015-01-05", Values.Quote.factorize(500)) //
+                        .addPrice("2015-01-12", Values.Quote.factorize(100)) //
+                        .addPrice("2015-01-16", Values.Quote.factorize(300)) //
+                        .addTo(client);
+
+        Portfolio portfolio = new PortfolioBuilder(new AccountBuilder(CurrencyUnit.EUR).addTo(client)).addTo(client);
+        portfolio.addTransaction(tx(PortfolioTransaction.Type.SELL, option, "2015-01-05", 1, eur(400), usd(500), 0.8));
+        portfolio.addTransaction(tx(PortfolioTransaction.Type.BUY, option, "2015-01-12", 1, eur(90), usd(100), 0.9));
+
+        var calculation = new DailyCapitalGainsCalculation(client, new TestCurrencyConverter(CurrencyUnit.EUR),
+                        Interval.of(LocalDate.parse("2015-01-01"), LocalDate.parse("2015-01-16")));
+        calculation.calculate();
+
+        assertThat(calculation.getTotalRealizedGains(), is(eur(310)));
+        assertThat(calculation.getTotalUnrealizedGains(), is(eur(0)));
+        assertThat(sumOfUnrealizedForexGains(calculation, CurrencyUnit.EUR), is(eur(0)));
+        assertThat(calculation.getRealizedForexGains(LocalDate.parse("2015-01-12")), is(eur(0)));
     }
 
     /**

@@ -69,12 +69,20 @@ public class DailyCapitalGainsCalculation
          */
         private long sharesHeld;
 
+        /**
+         * Shares sold short and not covered yet. A purchase covers them first
+         * (FIFO): its cost for those shares is booked against the realized
+         * gain of the short sale and it adds no lot for them.
+         */
+        private long openShortShares;
+
         public SecurityCalculationData()
         {
             this.previousGain = 0;
             this.previousFxGain = 0;
             this.fifoQueue = new ArrayList<>();
             this.sharesHeld = 0;
+            this.openShortShares = 0;
         }
     }
 
@@ -229,9 +237,13 @@ public class DailyCapitalGainsCalculation
                 securityData.sharesHeld = currentShares;
 
                 // a short position at the start has no lot (its proceeds
-                // were booked before the interval)
+                // were booked before the interval); a purchase in the
+                // interval covers it
                 if (currentShares < 0)
+                {
+                    securityData.openShortShares = -currentShares;
                     continue;
+                }
 
                 // Create a FifoItem representing the current position
                 // We'll use the current market value as the basis for unrealized gains calculation
@@ -273,9 +285,7 @@ public class DailyCapitalGainsCalculation
         {
             case BUY:
             case DELIVERY_INBOUND:
-                // Add to FIFO queue with full transaction details
-                securityData.fifoQueue.add(new FifoItem(transactionDate, transaction.getShares(),
-                                convertedGrossValue.getAmount(), grossValueForex.getAmount(), transaction));
+                processPurchase(transaction, transactionDate, securityData, convertedGrossValue, grossValueForex);
                 securityData.sharesHeld += transaction.getShares();
                 break;
 
@@ -291,6 +301,41 @@ public class DailyCapitalGainsCalculation
                 // of the client
                 break;
         }
+    }
+
+    /**
+     * Process a purchase: it first covers open short shares, then the rest is
+     * added to the FIFO queue. The cost of the covering shares is booked as a
+     * realized loss on the day of the purchase, against the proceeds booked
+     * as realized gain at the short sale. A covered short therefore ends with
+     * realized = proceeds - cover cost and no unrealized gain (INT-390).
+     */
+    private void processPurchase(PortfolioTransaction transaction, LocalDate transactionDate,
+                    SecurityCalculationData securityData, Money convertedGrossValue, Money grossValueForex)
+    {
+        long shares = transaction.getShares();
+        long value = convertedGrossValue.getAmount();
+        long valueForex = grossValueForex.getAmount();
+
+        long covered = Math.min(shares, securityData.openShortShares);
+        if (covered > 0)
+        {
+            long coverCost = Math.round((double) covered / shares * value);
+            long coverCostForex = Math.round((double) covered / shares * valueForex);
+
+            realizedGainsPerDay
+                            .computeIfAbsent(transactionDate,
+                                            date -> new CapitalGainsRecord(transaction.getSecurity(), termCurrency))
+                            .addCapitalGains(Money.of(termCurrency, -coverCost));
+
+            securityData.openShortShares -= covered;
+            value -= coverCost;
+            valueForex -= coverCostForex;
+        }
+
+        long remaining = shares - covered;
+        if (remaining > 0)
+            securityData.fifoQueue.add(new FifoItem(transactionDate, remaining, value, valueForex, transaction));
     }
 
     /**
@@ -368,6 +413,9 @@ public class DailyCapitalGainsCalculation
             
             // Add to realized gains
             realizedGainsForDate.addCapitalGains(Money.of(termCurrency, shortSellingGain));
+
+            // a later purchase covers these shares
+            securityData.openShortShares += sharesToSell;
         }
     }
 
@@ -394,9 +442,10 @@ public class DailyCapitalGainsCalculation
     private long calculateCurrentGain(Security security, LocalDate currentDate, SecurityCalculationData securityData) {
         SecurityPrice currentPriceFx = security.getSecurityPrice(currentDate);
 
-        // value the shares actually held, not the FIFO inventory (see
-        // 92ee2d431): a lot that covered a short sale is not held. A short
-        // position has no market value (as ClientSnapshotIterator and
+        // value the shares actually held (see 92ee2d431). Purchases that
+        // cover a short sale add no lot, so the FIFO inventory holds the same
+        // shares; the shares held also guard the start-of-interval case. A
+        // short position has no market value (as ClientSnapshotIterator and
         // SecurityPosition#calculateValue)
         long shares = Math.max(0, securityData.sharesHeld);
 
