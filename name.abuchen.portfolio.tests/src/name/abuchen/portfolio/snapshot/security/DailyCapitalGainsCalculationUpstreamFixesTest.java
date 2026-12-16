@@ -264,4 +264,47 @@ public class DailyCapitalGainsCalculationUpstreamFixesTest
                         is(false));
         assertThat(calculation.getTotalUnrealizedGains(), is(eur(2)));
     }
+
+    /**
+     * INT-398: each day's unrealized gain of a USD holding in a EUR client is
+     * valued with the exchange rate of that day, not of the end of the window
+     * (as upstream's CapitalGainsCalculation / snapshot with the client's
+     * converter for the same day). USD 1,000 of stock at a constant price,
+     * bought on 2015-01-02 for EUR 830.33 (rate 1 / 1.2043); the USD/EUR rate
+     * moves from 1.2043 to 1.1813 (2015-01-09) to 1.1588 (2015-01-16). The
+     * cumulative unrealized gain on 2015-01-09 is 1,000 / 1.1813 - 830.33 =
+     * EUR 16.20 (before: valued at the rate of 2015-01-16, EUR 32.63).
+     */
+    @Test
+    public void unrealizedGainsUseTheExchangeRateOfEachDay()
+    {
+        var client = new Client();
+        client.setBaseCurrency(CurrencyUnit.EUR);
+
+        var security = new SecurityBuilder(CurrencyUnit.USD) //
+                        .addPrice("2015-01-02", Values.Quote.factorize(100)) //
+                        .addTo(client);
+
+        Portfolio portfolio = new PortfolioBuilder(new AccountBuilder(CurrencyUnit.EUR).addTo(client)).addTo(client);
+        portfolio.addTransaction(tx(PortfolioTransaction.Type.BUY, security, "2015-01-02", 10,
+                        Money.of(CurrencyUnit.EUR, 83033), usd(1000), 1 / 1.2043));
+
+        var converter = new TestCurrencyConverter(CurrencyUnit.EUR);
+        var calculation = new DailyCapitalGainsCalculation(client, converter,
+                        Interval.of(LocalDate.parse("2015-01-01"), LocalDate.parse("2015-01-16")));
+        calculation.calculate();
+
+        for (var day : new String[] { "2015-01-09", "2015-01-16" })
+        {
+            var date = LocalDate.parse(day);
+            long cumulative = calculation.getDatesWithUnrealizedGains().stream().filter(d -> !d.isAfter(date))
+                            .mapToLong(d -> calculation.getUnrealizedGains(d).getAmount()).sum();
+            long expected = converter.convert(date, usd(1000)).getAmount() - 83033;
+            assertThat(day, Math.abs(cumulative - expected) <= 2, is(true));
+        }
+        // 1,000 / 1.1813 - 830.33
+        long onJan9 = calculation.getDatesWithUnrealizedGains().stream().filter(d -> !d.isAfter(LocalDate.parse("2015-01-09")))
+                        .mapToLong(d -> calculation.getUnrealizedGains(d).getAmount()).sum();
+        assertThat(onJan9, is(1620L));
+    }
 }

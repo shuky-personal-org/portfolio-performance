@@ -226,12 +226,39 @@ public class CrossCheckScenariosTest
         for (CrossCheckRow row : withStatus(rows, CrossCheckRow.MISMATCH))
             assertThat(row.toString(), row.getForkValue() != null && row.getUpstreamValue() != null, is(true));
 
-        // a real fork difference (UPSTREAM-SYNC-NOTES "likely findings"): the
-        // served base-currency market value is in USD; it must not be waived
-        assertThat(describe(rows), status(rows, "USD stock", "marketValueBaseCurrency"), is(CrossCheckRow.MISMATCH));
+        // INT-398: the served base-currency market value is converted to the
+        // base currency, as upstream's engine does
+        assertThat(describe(rows), status(rows, "USD stock", "marketValueBaseCurrency"), is(CrossCheckRow.MATCH));
         // the cache-freshness rows compare like with like (both in USD)
         assertThat(describe(rows), status(rows, "USD stock", "cache.fifoCost"), is(CrossCheckRow.MATCH));
         assertThat(describe(rows), status(rows, "USD stock", "cache.fifoCostNet"), is(CrossCheckRow.MATCH));
+
+        // the whole scenario has no mismatch
+        var mismatches = withStatus(rows, CrossCheckRow.MISMATCH);
+        assertThat(describe(mismatches), mismatches.isEmpty(), is(true));
+
+        // N3 (#74): the enforceBaseCurrency deviation comes out as 'expected'
+        // with its documented reason
+        assertThat("ENFORCE_BASE_CURRENCY rows\n" + describe(withStatus(rows, CrossCheckRow.EXPECTED)),
+                        rows.stream().anyMatch(r -> CrossCheckRow.EXPECTED.equals(r.getStatus())
+                                        && r.getReason() != null && r.getReason()
+                                                        .startsWith(ExpectedDeviation.ENFORCE_BASE_CURRENCY.getReason())),
+                        is(true));
+
+        // N3 (#74), forex split: the rows the FOREX_SPLIT deviation applies to
+        // are compared, and are 'match' or 'expected', never 'mismatch'. In
+        // this scenario the fork's CAPITAL_GAINS / FOREX_CAPITAL_GAINS split
+        // equals upstream's own forex part, so the rows are 'match'; the
+        // deviation is only waived (and only then 'expected') when a part
+        // differs while the sum matches (RowCollectorTest, CrossCheckServiceTest).
+        var splitRows = rows.stream().filter(r -> r.getField() != null
+                        && (r.getField().endsWith("capitalGainsWithoutForex")
+                                        || r.getField().endsWith("forexCapitalGains")))
+                        .toList();
+        assertThat(describe(rows), splitRows.isEmpty(), is(false));
+        for (CrossCheckRow row : splitRows)
+            assertThat(row.toString(), row.getStatus(),
+                            org.hamcrest.CoreMatchers.anyOf(is(CrossCheckRow.MATCH), is(CrossCheckRow.EXPECTED)));
     }
 
     /**
