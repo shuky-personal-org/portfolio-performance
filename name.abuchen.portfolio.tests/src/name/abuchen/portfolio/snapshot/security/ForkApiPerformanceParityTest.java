@@ -92,7 +92,9 @@ import name.abuchen.portfolio.util.Interval;
  * 126.74 -> -8.28 and unrealized -125.42 -> 9.60 (forex 4.02 -> 1.51); in USD
  * 151.00 -> -8.38 and -150.00 -> 9.38. For E and F realized + unrealized
  * is unchanged; C gains its cover cost (-100.81), as the cover is inside the
- * interval and the short proceeds are not.</li>
+ * interval and the short proceeds are not. fifo.absoluteDelta (sum of the
+ * categories) follows: EUR 917.97 -> 817.16 (-100.81, only C); the moving
+ * average figure stays 917.97.</li>
  * </ul>
  */
 @SuppressWarnings("nls")
@@ -798,7 +800,7 @@ public class ForkApiPerformanceParityTest
                     fifo.REALIZED_CAPITAL_GAINS.E EUR short stock (partly covered)=EUR 6400 forex=EUR 0
                     fifo.REALIZED_CAPITAL_GAINS.F USD stock (short, then bought more than sold)=EUR -828 forex=EUR 0
                     fifo.FINAL_VALUE=EUR 1940103
-                    fifo.absoluteDelta=EUR 91797
+                    fifo.absoluteDelta=EUR 81716
                     movingAverage.CAPITAL_GAINS=EUR -3292
                     movingAverage.CAPITAL_GAINS.A USD stock=EUR 10252 forex=null
                     movingAverage.CAPITAL_GAINS.B EUR stock=EUR 3000 forex=null
