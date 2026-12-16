@@ -65,3 +65,12 @@ Observations outside these fixes (not changed, follow-up candidates):
 - `DailyCapitalGainsCalculation` starts from a `ClientSnapshot` at the interval start, which already includes that day's transactions, and then processes them again. `ClientIndex` intervals usually start on a day without transactions (the day before the period).
 
 Tests (each fails without the fix): `DailyCapitalGainsCalculationUpstreamFixesTest` (USD trade with its own rate reported in USD; currency gains from the trade rates; closed short option; short then net long; closed USD short option with a EUR base, no gains on holdings; no future dates), `OptionsControllerCurrencyTest`. Updated for the cover booking: `DailyCapitalGainsCalculationTest` short tests (`testBasicShortSelling`: realized 10000 -> 2000, unrealized stays 0; `testShortSellingWithPriceIncrease`: realized -3000; `testPartialShortSelling`: 4900 / 1700; `testShortSellingWithExistingLongPosition`: 1250) and the `ForkApiPerformanceParityTest` daily goldens (realized EUR 911.81 -> 639.98, unrealized EUR 117.97 -> 131.74, reason in its Javadoc).
+
+## Batch 2, step 3: lot-based trades, core only (INT-394)
+Cherry-picked with `-x`: 58690a075 (lot-based trades, `TradeGrouping`, `SnapshotCache`), 3b281287d (`Apportionment`), 8ca89514f (split trades with exact apportionment), 913b67143 (short-trade moving-average cost is `null`/NaN).
+- Skipped: da396b59c (REST API), `TradeCategory`/`TradeCategoryTest` (taxonomy grouping of trades, not in the fork), `TradeDetailsView` and its test, the trade-grouping menu in `TradesPane`, UI messages, the `PaymentsViewModel`/`AbstractTradesWidget` edits, the Finnish message files (the fork has none).
+- Reconciled: `Trade.getMovingAverageCost` keeps the fork's `createUncapped` (71404a8f0) inside the new `SnapshotCache` lookup.
+- Desktop only, to avoid NPEs on the now-null short moving-average values: `TradesTableViewer` (empty cells) and `TradesProfitLossWidget` (ignore nulls).
+- Default grouping is `COMBINED`, the previous behaviour; the fork's `TradeCollector(client, converter)` constructor still works.
+- The fork's API (`name.abuchen.portfolio.ui/.../api/**`) does not use `TradeCollector`, `Trade` or `TradeGrouping`: its output is unchanged.
+- What changes for the user: only the desktop (VNC) trades views. Shorts show no moving-average cost, return or profit. Split trades are now apportioned exactly (no rounding drift). No parity-page number changes.
