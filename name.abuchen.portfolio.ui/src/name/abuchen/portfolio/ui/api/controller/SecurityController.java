@@ -562,6 +562,25 @@ public class SecurityController extends BaseController {
     }
     
     /**
+     * Sets the market value of a holding in the security and in the base
+     * currency. The cached record is calculated with enforceBaseCurrency=false,
+     * i.e. its market value is in the security currency; the base-currency
+     * value is that value converted at the valuation date (the end of the
+     * snapshot interval), as upstream does for the client's base currency.
+     */
+    static void setHoldingValues(SecurityDto dto, Money marketValue, CurrencyConverter baseConverter,
+                    CurrencyConverter securityCurrencyConverter, LocalDate valuationDate)
+    {
+        if (marketValue == null)
+            return;
+
+        Money inSecurityCurrency = securityCurrencyConverter.convert(valuationDate, marketValue);
+        Money inBase = baseConverter.convert(valuationDate, marketValue);
+        dto.setTotalHoldingValueBaseCurrency(inBase.getAmount() / Values.Money.factor());
+        dto.setTotalHoldingValueSecurityCurrency(inSecurityCurrency.getAmount() / Values.Money.factor());
+    }
+
+    /**
      * Helper method to calculate and populate holdings data for a security.
      * Uses pre-created performance snapshots for efficiency.
      * Calculates:
@@ -605,16 +624,12 @@ public class SecurityController extends BaseController {
                     dto.setAvgPricePerShare(avgPrice.getAmount() / (double) Values.Quote.factor());
                 }
                 
-                // Set total holding value
-                // Market value from record is in base currency
-                Money marketValueInBase = record.getMarketValue();
-                if (marketValueInBase != null) {
-                    dto.setTotalHoldingValueBaseCurrency(marketValueInBase.getAmount() / Values.Money.factor());
-                    
-                    // Convert back to security currency
-                    Money marketValueInSecurityCurrency = securityCurrencyConverter.convert(today, marketValueInBase);
-                    dto.setTotalHoldingValueSecurityCurrency(marketValueInSecurityCurrency.getAmount() / Values.Money.factor());
-                }
+                // Set total holding value. The cached record is calculated
+                // with enforceBaseCurrency=false, i.e. in the security
+                // currency; the base-currency value is that value converted
+                // at the valuation date (today, the end of the snapshot
+                // interval), as upstream does for the client's base currency.
+                setHoldingValues(dto, record.getMarketValue(), baseConverter, securityCurrencyConverter, today);
                 
                 // Set total earnings (dividends)
                 Money sumOfDividends = record.getSumOfDividends();

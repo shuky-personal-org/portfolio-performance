@@ -473,8 +473,10 @@ public class DailyCapitalGainsCalculation
         // Calculate the initial market value of the FIFO queue
         long initialMarketValue = securityData.fifoQueue.stream().mapToLong(item -> item.getRemainingValue()).sum();
 
-        // Calculate the current market value of the FIFO queue in intervalEnd's termCurrency
-        long currentMarketValue = converter.convert(interval.getEnd(), calculatePositionValue(security, currentPriceFx, shares)).getAmount();
+        // Calculate the current market value of the FIFO queue in termCurrency
+        // at the exchange rate of the day that is valued (not of the interval
+        // end), as upstream values holdings with the rate of each valuation date
+        long currentMarketValue = converter.convert(currentDate, calculatePositionValue(security, currentPriceFx, shares)).getAmount();
 
         // Calculate the current gain
         return currentMarketValue - initialMarketValue;

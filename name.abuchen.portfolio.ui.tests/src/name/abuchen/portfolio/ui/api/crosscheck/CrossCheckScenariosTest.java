@@ -226,12 +226,25 @@ public class CrossCheckScenariosTest
         for (CrossCheckRow row : withStatus(rows, CrossCheckRow.MISMATCH))
             assertThat(row.toString(), row.getForkValue() != null && row.getUpstreamValue() != null, is(true));
 
-        // a real fork difference (UPSTREAM-SYNC-NOTES "likely findings"): the
-        // served base-currency market value is in USD; it must not be waived
-        assertThat(describe(rows), status(rows, "USD stock", "marketValueBaseCurrency"), is(CrossCheckRow.MISMATCH));
+        // INT-398: the served base-currency market value is converted to the
+        // base currency, as upstream's engine does
+        assertThat(describe(rows), status(rows, "USD stock", "marketValueBaseCurrency"), is(CrossCheckRow.MATCH));
         // the cache-freshness rows compare like with like (both in USD)
         assertThat(describe(rows), status(rows, "USD stock", "cache.fifoCost"), is(CrossCheckRow.MATCH));
         assertThat(describe(rows), status(rows, "USD stock", "cache.fifoCostNet"), is(CrossCheckRow.MATCH));
+
+        // the whole scenario has no mismatch
+        var mismatches = withStatus(rows, CrossCheckRow.MISMATCH);
+        assertThat(describe(mismatches), mismatches.isEmpty(), is(true));
+
+        // N3 (#74): the documented enforceBaseCurrency / forex-split
+        // deviations come out as 'expected' (with their documented reason)
+        for (var deviation : new ExpectedDeviation[] { ExpectedDeviation.ENFORCE_BASE_CURRENCY,
+                        ExpectedDeviation.FOREX_SPLIT })
+            assertThat(deviation.name() + " rows\n" + describe(withStatus(rows, CrossCheckRow.EXPECTED)),
+                            rows.stream().anyMatch(r -> CrossCheckRow.EXPECTED.equals(r.getStatus())
+                                            && r.getReason() != null && r.getReason().startsWith(deviation.getReason())),
+                            is(true));
     }
 
     /**
