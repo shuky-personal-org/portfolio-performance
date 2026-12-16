@@ -75,6 +75,15 @@ public interface TrailRecord
         return new ArithmeticTrail(ArithmeticTrail.Operation.SUBTRACTION, Messages.LabelDifference, this, trail);
     }
 
+    /**
+     * Wraps this trail as a negative contribution, e.g. a cost that is booked
+     * as a loss. The result carries the given (negated) value.
+     */
+    default TrailRecord negate(Money negatedValue)
+    {
+        return new DefaultTrail(null, "- " + getLabel(), getShares(), negatedValue, this); //$NON-NLS-1$
+    }
+
     default TrailRecord fraction(Money value, long numerator, long denominator)
     {
         if (numerator == denominator || numerator == 0L)
