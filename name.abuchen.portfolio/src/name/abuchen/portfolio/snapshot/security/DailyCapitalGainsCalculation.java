@@ -36,6 +36,13 @@ public class DailyCapitalGainsCalculation
 {
     private final Map<LocalDate, CapitalGainsRecord> realizedGainsPerDay = new HashMap<>();
     private final Map<LocalDate, CapitalGainsRecord> unrealizedGainsPerDay = new HashMap<>();
+
+    /**
+     * Totals per security over the interval (realized, realized forex,
+     * unrealized, unrealized forex), read by the cross-check endpoint (EP-11
+     * R11). Only bookkeeping: the daily figures do not depend on it.
+     */
+    private final Map<Security, long[]> totalsBySecurity = new HashMap<>();
     private final Client client;
     private final CurrencyConverter converter;
     private final Interval interval;
@@ -327,6 +334,7 @@ public class DailyCapitalGainsCalculation
                             .computeIfAbsent(transactionDate,
                                             date -> new CapitalGainsRecord(transaction.getSecurity(), termCurrency))
                             .addCapitalGains(Money.of(termCurrency, -coverCost));
+            totalsOf(transaction.getSecurity())[0] -= coverCost;
 
             securityData.openShortShares -= covered;
             value -= coverCost;
@@ -396,6 +404,8 @@ public class DailyCapitalGainsCalculation
             // Add to realized gains
             realizedGainsForDate.addCapitalGains(Money.of(termCurrency, end - start));
             realizedGainsForDate.addForexCaptialGains(Money.of(termCurrency, forexGain));
+            totalsOf(security)[0] += end - start;
+            totalsOf(security)[1] += forexGain;
 
             // Update FIFO item
             fifoItem.reduceShares(sharesFromThisItem);
@@ -413,6 +423,7 @@ public class DailyCapitalGainsCalculation
             
             // Add to realized gains
             realizedGainsForDate.addCapitalGains(Money.of(termCurrency, shortSellingGain));
+            totalsOf(security)[0] += shortSellingGain;
 
             // a later purchase covers these shares
             securityData.openShortShares += sharesToSell;
@@ -437,6 +448,10 @@ public class DailyCapitalGainsCalculation
             date -> new CapitalGainsRecord(security, termCurrency));
         unrealizedGainsForDate.addCapitalGains(Money.of(termCurrency, gainDiff));
         unrealizedGainsForDate.addForexCaptialGains(Money.of(termCurrency, fxGainDiff));  
+
+        long[] totals = totalsOf(security);
+        totals[2] += gainDiff;
+        totals[3] += fxGainDiff;
     }
 
     private long calculateCurrentGain(Security security, LocalDate currentDate, SecurityCalculationData securityData) {
@@ -609,6 +624,32 @@ public class DailyCapitalGainsCalculation
         return Money.of(termCurrency, total);
     }
 
+    private long[] totalsOf(Security security)
+    {
+        return totalsBySecurity.computeIfAbsent(security, s -> new long[4]);
+    }
+
+    /**
+     * Totals of one security over the interval, in the term currency.
+     * Unrealized is the change of the unrealized gain over the interval (the
+     * sum of the daily changes). Forex amounts are part of the gains, as in
+     * {@link CapitalGainsRecord}.
+     */
+    public record SecurityTotals(Money realized, Money realizedForex, Money unrealized, Money unrealizedForex)
+    {
+    }
+
+    /**
+     * Fork (cross-check endpoint, EP-11 R11): the totals of the given
+     * security over the interval, or zero if it had no activity.
+     */
+    public SecurityTotals getTotals(Security security)
+    {
+        long[] t = totalsBySecurity.getOrDefault(security, new long[4]);
+        return new SecurityTotals(Money.of(termCurrency, t[0]), Money.of(termCurrency, t[1]),
+                        Money.of(termCurrency, t[2]), Money.of(termCurrency, t[3]));
+    }
+
     /**
      * Clear all calculated gains.
      */
@@ -616,5 +657,6 @@ public class DailyCapitalGainsCalculation
     {
         realizedGainsPerDay.clear();
         unrealizedGainsPerDay.clear();
+        totalsBySecurity.clear();
     }
 } 

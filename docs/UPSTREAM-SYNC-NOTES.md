@@ -65,3 +65,41 @@ Observations outside these fixes (not changed, follow-up candidates):
 - `DailyCapitalGainsCalculation` starts from a `ClientSnapshot` at the interval start, which already includes that day's transactions, and then processes them again. `ClientIndex` intervals usually start on a day without transactions (the day before the period).
 
 Tests (each fails without the fix): `DailyCapitalGainsCalculationUpstreamFixesTest` (USD trade with its own rate reported in USD; currency gains from the trade rates; closed short option; short then net long; closed USD short option with a EUR base, no gains on holdings; no future dates), `OptionsControllerCurrencyTest`. Updated for the cover booking: `DailyCapitalGainsCalculationTest` short tests (`testBasicShortSelling`: realized 10000 -> 2000, unrealized stays 0; `testShortSellingWithPriceIncrease`: realized -3000; `testPartialShortSelling`: 4900 / 1700; `testShortSellingWithExistingLongPosition`: 1250) and the `ForkApiPerformanceParityTest` daily goldens (realized EUR 911.81 -> 639.98, unrealized EUR 117.97 -> 131.74, reason in its Javadoc).
+
+## Cross-check endpoint (INT-395, EP-11 R11, canary only)
+
+`GET /api/v1/portfolios/{id}/crosscheck` computes each number twice in one request: via the fork's own path (what the fork's controllers, the API snapshot cache, `DailyCapitalGainsCalculation` and the `*WidgetData` classes serve) and via upstream's engine (`LazySecurityPerformanceSnapshot`, `CapitalGainsCalculation`, `CostCalculation`, `ClientPerformanceSnapshot`, `PerformanceIndex`, `TaxonomyModel`, `GroupByTaxonomy`). Read-only; no CI comparison job (user decision 2026-12-16).
+
+- **Switch:** off unless `PP_CROSSCHECK=on` (also `true`/`1`; tests use the system property `pp.crosscheck`). Without it the path answers 404. Enable it on `pp-api-canary` only (investment-ops, `envs/prod/compose.canary.yml`, environment of `pp-api-canary`: `PP_CROSSCHECK: "on"`).
+- **Parameters:** `periods` (comma-separated; default `1D,YTD,1Y,3Y,SINCE_INCEPTION,PAST_YEAR_1,PAST_YEAR_2`; custom `YYYY-MM-DD_YYYY-MM-DD`, start exclusive; at most 12), `areas` (`securities,performance,daily,widgets,options,earnings,accounts,taxonomies`, default all), `dailySamples` (default 120, max 400: the last 90 days, then month-ends), `timeoutSeconds` (default 60, max 180), `widgetPeriod` (reporting period of widgets without one; default `L1Y0`).
+- **Work limits:** runs on the request thread without global locks, reads the API snapshot cache read-only, and stops at the deadline (`timedOut`, `skipped` list what was not checked). Widgets go through the fork's widget service, which hops to the UI thread per widget like every widget request; at most 200 widgets.
+- **Rows:** `area`, `itemUuid`, `itemName`, `field`, `period`, `forkValue`, `upstreamValue`, `delta`, `status`, `reason`. Status: `match`, `expected`, `mismatch`, `no_upstream_equivalent` (the fork serves a value upstream has no calculation for, e.g. the TTWROR split, options contracts), `error` (one path failed).
+- **Matching:** `|fork - upstream| <= 1e-6 * max(|fork|, |upstream|) + rounding unit`. The unit is 0.01 for money read as exact amounts, 1 for fork DTO money fields that are served in whole currency units (`SecurityDto` amounts, `/performanceCalculation` raw values and `/totalValue` use integer division), 0 for ratios and shares.
+- **"Upstream's engine"** is the core of this branch, which carries the fork's core patches (short-selling gains in `CapitalGainsCalculation`, the FOREX split in `ClientPerformanceSnapshot`). Where the fork patched `ClientPerformanceSnapshot`, the cross-check sums the lazy records itself.
+
+What each area compares:
+
+| Area | Fork path | Upstream engine |
+|---|---|---|
+| securities | `SecurityController` (shares held, average price, market value, unrealized all-time/YTD/daily, dividends), the snapshot cache (FIFO cost), `DailyCapitalGainsCalculation` since inception per security (realized, unrealized, forex) | `LazySecurityPerformanceSnapshot` in the base currency (and in the security currency for the `enforceBaseCurrency` rows), same intervals as the cache |
+| performance | `/performanceCalculation` FIFO and moving average; `ClientIndex` daily series (sum over the period); IRR as the IRR widget gets it | lazy records summed per cost method; `ClientPerformanceSnapshot` (initial/final value, earnings, fees, taxes, currency gains, transfers, IRR); `PerformanceIndex` TTWROR |
+| daily | one `DailyCapitalGainsCalculation` over the sampled window, value of day D | FIFO over (window start, D] minus (window start, D-1] (same cost basis) |
+| widgets | every dashboard widget via the fork's widget service | the desktop's formulas: `DataSeriesSet`/`DataSeriesCache` (indicators, charts), `ClientPerformanceSnapshot` + lazy records (calculation), `TaxonomyModel` (taxonomy and rebalancing charts) |
+| options | `/options/earnings` totals | the same transactions converted the upstream way (`getMonetaryAmount(converter)`, account transactions at the day rate); option contracts have no upstream equivalent |
+| earnings | `/earnings` dividends and interest | `ClientIndex` dividends and interest arrays |
+| accounts | `/accounts`, `/securityaccounts`, `/totalValue` | `AccountSnapshot`, `ClientSnapshot`, `PerformanceIndex` totals |
+| taxonomies | `/taxonomies/{id}/dca` total | `GroupByTaxonomy` without the unassigned category |
+
+### Expected deviations (the only list; code: `ui/api/crosscheck/ExpectedDeviation.java`)
+
+| Id | Reason | When a row is 'expected' |
+|---|---|---|
+| `FOREX_SPLIT` | Fork forex split (`d1b3d19ef`, `09067d216`): unrealized forex gains are a separate `FOREX_CAPITAL_GAINS` line; upstream has one `CAPITAL_GAINS` line. | The sum `CAPITAL_GAINS + FOREX_CAPITAL_GAINS` is compared; a single part only when the sum matches. |
+| `SHORT_SELLING_SPLIT` | Fork short-selling semantics (`00fb09180`, PR #71/#72): a cover is booked against realized, unrealized is 0 for a closed short. | The realized/unrealized split differs for a security or period with a short, and realized + unrealized matches. |
+| `ENFORCE_BASE_CURRENCY` | Fork `enforceBaseCurrency=false` (`11b07e083`, `c217a3c1c`): per-security figures in the security currency, base-currency figures converted at today's rate. | The fork value differs from upstream in the base currency but matches upstream's engine run in the security currency (converted at today's rate). |
+| `SHORT_CROSS_PORTFOLIO` | Fork-internal (PR #72, DECISIONS 2026-12-16 18:13): a short in one portfolio covered by a buy in another; FIFO matches shorts per portfolio, the daily calculation nets per security. | A portfolio was short while another held the security. |
+| `SHORT_COVER_MOVING_AVERAGE` | Fork-internal (PR #72 addendum): moving average books a cover as a lot, FIFO and the daily series book the cover cost; split and total differ by the cover cost (ForkApiPerformanceParityTest case C: 817.16 vs 917.97 EUR). | Only the row comparing the FIFO-like daily series with the moving-average total, when a short was covered inside the period. Documented for a short open at the period start; the cross-check's test showed the same difference for a short opened and covered inside the period. |
+
+Likely findings, from reading the code (not intended deviations, so not on the list; to be confirmed on the canary): `SecurityController` serves `totalHoldingValueBaseCurrency` from the cached record, which is in the security currency, so it should show as `mismatch` for foreign-currency securities (the row's reason says so when the value equals the security-currency market value); the daily series values holdings at the rate of the window end (observation above), so per-day unrealized gains of foreign-currency holdings differ.
+
+Fork core change: `DailyCapitalGainsCalculation#getTotals(Security)` (bookkeeping only; the daily figures are unchanged, `DailyCapitalGainsCalculationTest` and `ForkApiPerformanceParityTest` pass unchanged). Tests: `DailyCapitalGainsCalculationTotalsTest`, `ui/api/crosscheck/*Test` (`CrossCheckServiceTest` runs all areas but widgets end to end on a test portfolio and requires 0 mismatches).
