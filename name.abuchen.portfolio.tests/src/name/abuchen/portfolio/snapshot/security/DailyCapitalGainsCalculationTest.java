@@ -492,12 +492,16 @@ public class DailyCapitalGainsCalculationTest
         DailyCapitalGainsCalculation calculation = new DailyCapitalGainsCalculation(client, new TestCurrencyConverter(), interval);
         calculation.calculate();
 
-        // Test total realized gains after covering short position
-        // Short sell: 100 shares at 100 = 10000 (proceeds) - this creates realized gains (permanent)
-        // Cover: 100 shares at 80 = 8000 (cost) - this only affects unrealized gains, not realized gains
-        // Realized gains remain: 10000 (from short sell)
+        // Short sell: 100 shares at 100 = 10000 (proceeds) - booked as realized gain at the sale
+        Money realizedBeforeCover = calculation.getTotalRealizedGainsUpTo(LocalDate.parse("2021-01-31"));
+        assertThat(realizedBeforeCover, is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(10000))));
+
+        // Cover: 100 shares at 80 = 8000 (cost). INT-390: a covered short
+        // carries no unrealized gains; the cover cost is booked against the
+        // realized gain of the short sale on the day of the cover, so
+        // realized = 10000 - 8000 = 2000 (the gain of the short trade)
         Money totalRealizedGains = calculation.getTotalRealizedGainsUpTo(LocalDate.parse("2021-02-01"));
-        Money expectedTotalRealizedGains = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(10000));
+        Money expectedTotalRealizedGains = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(2000));
         assertThat(totalRealizedGains, is(expectedTotalRealizedGains));
 
         // Test total realized gains
@@ -510,7 +514,11 @@ public class DailyCapitalGainsCalculationTest
         Money expectedTotalUnrealizedGains = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(0));
         assertThat(totalUnrealizedGains, is(expectedTotalUnrealizedGains));
 
-        // Test total unrealized gains after covering (should be zero)
+        // Test total unrealized gains after covering: zero, the cover
+        // purchase adds no lot because nothing is held afterwards (INT-390).
+        // Total realized + unrealized = 2000, the gain of the short trade.
+        // Before INT-390 the cover lot was valued as if held, and the trade
+        // showed 10000 realized + 0 unrealized.
         Money totalUnrealizedGainsFinal = calculation.getTotalUnrealizedGains();
         Money expectedTotalUnrealizedGainsFinal = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(0));
         assertThat(totalUnrealizedGainsFinal, is(expectedTotalUnrealizedGainsFinal));
@@ -540,11 +548,11 @@ public class DailyCapitalGainsCalculationTest
         calculation.calculate();
 
         // Test total realized gains after covering short position (loss)
-        // Short sell: 100 shares at 100 = 10000 (proceeds) - this creates realized gains (permanent)
-        // Cover: 100 shares at 130 = 13000 (cost) - this only affects unrealized gains, not realized gains
-        // Realized gains remain: 10000 (from short sell)
+        // Short sell: 100 shares at 100 = 10000 (proceeds) - booked as realized gain at the sale
+        // Cover: 100 shares at 130 = 13000 (cost) - booked against it (INT-390)
+        // Realized: 10000 - 13000 = -3000 (the loss of the short trade)
         Money totalRealizedGains = calculation.getTotalRealizedGainsUpTo(LocalDate.parse("2021-02-01"));
-        Money expectedTotalRealizedGains = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(10000));
+        Money expectedTotalRealizedGains = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(-3000));
         assertThat(totalRealizedGains, is(expectedTotalRealizedGains));
 
         // Test total realized gains
@@ -585,22 +593,22 @@ public class DailyCapitalGainsCalculationTest
 
         // Test total realized gains after first partial cover
         // Short sell: 100 shares at 100 = 10000 (proceeds) - this creates realized gains (permanent)
-        // First cover: 60 shares at 85 = 5100 (cost) - this only affects unrealized gains, not realized gains
-        // Realized gains remain: 10000 (from short sell)
+        // First cover: 60 shares at 85 = 5100 (cost) - booked against the realized gain (INT-390)
+        // Realized gains: 10000 - 5100 = 4900
         Money totalRealizedGainsAfterFirstCover = calculation.getTotalRealizedGainsUpTo(LocalDate.parse("2021-02-01"));
-        Money expectedTotalRealizedGainsAfterFirstCover = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(10000));
+        Money expectedTotalRealizedGainsAfterFirstCover = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(4900));
         assertThat(totalRealizedGainsAfterFirstCover, is(expectedTotalRealizedGainsAfterFirstCover));
 
         // Test total realized gains after full cover
-        // Second cover: 40 shares at 80 = 3200 (cost) - this only affects unrealized gains, not realized gains
-        // Realized gains remain: 10000 (from short sell)
+        // Second cover: 40 shares at 80 = 3200 (cost) - booked against the realized gain (INT-390)
+        // Realized gains: 4900 - 3200 = 1700 (the gain of the short trade)
         Money totalRealizedGainsAfterFullCover = calculation.getTotalRealizedGainsUpTo(LocalDate.parse("2021-02-15"));
-        Money expectedTotalRealizedGainsAfterFullCover = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(10000));
+        Money expectedTotalRealizedGainsAfterFullCover = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(1700));
         assertThat(totalRealizedGainsAfterFullCover, is(expectedTotalRealizedGainsAfterFullCover));
 
         // Test total realized gains
         Money totalRealizedGainsFinal = calculation.getTotalRealizedGains();
-        Money expectedTotalRealizedGainsFinal = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(10000));
+        Money expectedTotalRealizedGainsFinal = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(1700));
         assertThat(totalRealizedGainsFinal, is(expectedTotalRealizedGainsFinal));
 
         // Test total unrealized gains (should be zero as no long positions exist after covering)
@@ -647,10 +655,10 @@ public class DailyCapitalGainsCalculationTest
 
         // Test total realized gains after partial cover
         // Cover: 50 shares at 95 = 4750 cost
-        // According to current implementation, covering doesn't create additional realized gains
-        // Total remains: 6000 EUR
+        // The cover cost is booked against the realized gain of the short sale (INT-390)
+        // Total: 6000 - 4750 = 1250 EUR
         Money totalRealizedGainsAfterCover = calculation.getTotalRealizedGainsUpTo(LocalDate.parse("2021-03-01"));
-        Money expectedTotalRealizedGainsAfterCover = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(6000));
+        Money expectedTotalRealizedGainsAfterCover = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(1250));
         assertThat(totalRealizedGainsAfterCover, is(expectedTotalRealizedGainsAfterCover));
 
         // Test total realized gains

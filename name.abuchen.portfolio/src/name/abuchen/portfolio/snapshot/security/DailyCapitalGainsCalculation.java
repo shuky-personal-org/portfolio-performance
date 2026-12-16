@@ -45,7 +45,10 @@ public class DailyCapitalGainsCalculation
     {
         this.client = client;
         this.converter = converter;
-        this.interval = interval;
+        // the actual interval should not extend into the future (#463, as
+        // ClientIndex, ClientPerformanceSnapshot and
+        // LazySecurityPerformanceSnapshot do)
+        this.interval = interval.capEnd(LocalDate.now());
         this.termCurrency = converter.getTermCurrency();
     }
 
@@ -58,11 +61,28 @@ public class DailyCapitalGainsCalculation
         private long previousFxGain;
         private List<FifoItem> fifoQueue;
 
+        /**
+         * Shares actually held (across all portfolios), which can be negative
+         * for short positions. The FIFO inventory can differ from it: a short
+         * sale books its proceeds without a lot, and the purchase that covers
+         * it adds a lot without shares being held (see 92ee2d431).
+         */
+        private long sharesHeld;
+
+        /**
+         * Shares sold short and not covered yet. A purchase covers them first
+         * (FIFO): its cost for those shares is booked against the realized
+         * gain of the short sale and it adds no lot for them.
+         */
+        private long openShortShares;
+
         public SecurityCalculationData()
         {
             this.previousGain = 0;
             this.previousFxGain = 0;
             this.fifoQueue = new ArrayList<>();
+            this.sharesHeld = 0;
+            this.openShortShares = 0;
         }
     }
 
@@ -74,13 +94,22 @@ public class DailyCapitalGainsCalculation
         private final LocalDate date;
         private long remainingShares;
         private long remainingValue;
+
+        /**
+         * Lot cost basis in the security's currency, derived from the exchange
+         * rate recorded on the transaction (as CapitalGainsCalculation does
+         * since 2566fd355).
+         */
+        private long remainingValueForex;
         private final PortfolioTransaction transaction;
 
-        public FifoItem(LocalDate date, long shares, long convertedGrossValueAmount, PortfolioTransaction transaction)
+        public FifoItem(LocalDate date, long shares, long convertedGrossValueAmount, long grossValueForexAmount,
+                        PortfolioTransaction transaction)
         {
             this.date = date;
             this.remainingShares = shares;
             this.remainingValue = convertedGrossValueAmount;
+            this.remainingValueForex = grossValueForexAmount;
             this.transaction = transaction;
         }
 
@@ -102,6 +131,16 @@ public class DailyCapitalGainsCalculation
         public void reduceValue(long valueToReduce)
         {
             this.remainingValue -= valueToReduce;
+        }
+
+        public long getRemainingValueForex()
+        {
+            return remainingValueForex;
+        }
+
+        public void reduceValueForex(long valueToReduce)
+        {
+            this.remainingValueForex -= valueToReduce;
         }
 
         public boolean isFullyUsed()
@@ -194,11 +233,23 @@ public class DailyCapitalGainsCalculation
             
             if (position != null && position.getShares() != 0)
             {
+                long currentShares = position.getShares();
+                securityData.sharesHeld = currentShares;
+
+                // a short position at the start has no lot (its proceeds
+                // were booked before the interval); a purchase in the
+                // interval covers it
+                if (currentShares < 0)
+                {
+                    securityData.openShortShares = -currentShares;
+                    continue;
+                }
+
                 // Create a FifoItem representing the current position
                 // We'll use the current market value as the basis for unrealized gains calculation
-                long currentShares = position.getShares();
-                
+
                 // Calculate the current value using the position's price
+                // (in the security's currency)
                 Money currentValue = position.calculateValue();
                 Money convertedValue = converter.convert(oneDayBeforeInterval, currentValue);
                 long currentValueAmount = convertedValue.getAmount();
@@ -208,6 +259,7 @@ public class DailyCapitalGainsCalculation
                     oneDayBeforeInterval,    // buy date (one day before interval)
                     currentShares,           // original shares
                     currentValueAmount,      // original value
+                    currentValue.getAmount(), // original value in the security's currency
                     null);                   // no specific transaction for starting position
                 
                 securityData.fifoQueue.add(currentPosition);
@@ -220,30 +272,82 @@ public class DailyCapitalGainsCalculation
      */
     private void processTransaction(PortfolioTransaction transaction, LocalDate transactionDate, SecurityCalculationData securityData)
     {
-        Money grossValue = transaction.getGrossValue();
-        Money convertedGrossValue = grossValue.with(converter.at(transaction.getDateTime()));
+        // prefer the exchange rate recorded on the transaction (via
+        // getGrossValue(converter)) over the historic day rate of the
+        // exchange-rate provider, in both the term and the security currency
+        // (as CapitalGainsCalculation does since 2566fd355)
+        Money convertedGrossValue = transaction.getGrossValue(converter);
+        String securityCurrency = transaction.getSecurity().getCurrencyCode();
+        Money grossValueForex = termCurrency.equals(securityCurrency) ? convertedGrossValue
+                        : transaction.getGrossValue(converter.with(securityCurrency));
 
         switch (transaction.getType())
         {
             case BUY:
             case DELIVERY_INBOUND:
-                // Add to FIFO queue with full transaction details
-                securityData.fifoQueue.add(new FifoItem(transactionDate, transaction.getShares(), convertedGrossValue.getAmount(), transaction));
+                processPurchase(transaction, transactionDate, securityData, convertedGrossValue, grossValueForex);
+                securityData.sharesHeld += transaction.getShares();
                 break;
 
             case SELL:
             case DELIVERY_OUTBOUND:
-                processRealizedGains(transaction, transactionDate, securityData, convertedGrossValue);
+                processRealizedGains(transaction, transactionDate, securityData, convertedGrossValue,
+                                grossValueForex);
+                securityData.sharesHeld -= transaction.getShares();
+                break;
+
+            default:
+                // transfers between portfolios do not change the holdings
+                // of the client
                 break;
         }
+    }
+
+    /**
+     * Process a purchase: it first covers open short shares, then the rest is
+     * added to the FIFO queue. The cost of the covering shares is booked as a
+     * realized loss on the day of the purchase, against the proceeds booked
+     * as realized gain at the short sale. A covered short therefore ends with
+     * realized = proceeds - cover cost and no unrealized gain (INT-390).
+     */
+    private void processPurchase(PortfolioTransaction transaction, LocalDate transactionDate,
+                    SecurityCalculationData securityData, Money convertedGrossValue, Money grossValueForex)
+    {
+        long shares = transaction.getShares();
+        long value = convertedGrossValue.getAmount();
+        long valueForex = grossValueForex.getAmount();
+
+        long covered = Math.min(shares, securityData.openShortShares);
+        if (covered > 0)
+        {
+            long coverCost = Math.round((double) covered / shares * value);
+            long coverCostForex = Math.round((double) covered / shares * valueForex);
+
+            realizedGainsPerDay
+                            .computeIfAbsent(transactionDate,
+                                            date -> new CapitalGainsRecord(transaction.getSecurity(), termCurrency))
+                            .addCapitalGains(Money.of(termCurrency, -coverCost));
+
+            securityData.openShortShares -= covered;
+            value -= coverCost;
+            valueForex -= coverCostForex;
+        }
+
+        long remaining = shares - covered;
+        if (remaining > 0)
+            securityData.fifoQueue.add(new FifoItem(transactionDate, remaining, value, valueForex, transaction));
     }
 
     /**
      * Process a sell transaction and calculate realized gains using FIFO logic.
      */
     private void processRealizedGains(PortfolioTransaction transaction, LocalDate transactionDate, 
-                                      SecurityCalculationData securityData, Money convertedGrossValue)
+                                      SecurityCalculationData securityData, Money convertedGrossValue,
+                                      Money grossValueForex)
     {
+        long value = convertedGrossValue.getAmount();
+        long valueForex = grossValueForex.getAmount();
+
         Security security = transaction.getSecurity();
         long shares = transaction.getShares();
         long sharesToSell = shares;
@@ -265,21 +369,28 @@ public class DailyCapitalGainsCalculation
             
             // Calculate buy value for these shares using the same fraction logic as CapitalGainsCalculation
             long start = Math.round((double) sharesFromThisItem / fifoItem.remainingShares * fifoItem.remainingValue);
+            long startForex = Math.round(
+                            (double) sharesFromThisItem / fifoItem.remainingShares * fifoItem.remainingValueForex);
             
             // Calculate sell value for these shares using the same fraction logic
-            long end = Math.round((double) sharesFromThisItem / shares * convertedGrossValue.getAmount());
+            long end = Math.round((double) sharesFromThisItem / shares * value);
             
             // Calculate forex gains for realized gains
             long forexGain = 0L;
 
-            if (!termCurrency.equals(transaction.getSecurity().getCurrencyCode()))
+            // valueForex can be zero because an outbound delivery can be zero
+            // value
+            if (!termCurrency.equals(transaction.getSecurity().getCurrencyCode()) && valueForex != 0)
             {
-                // Calculate currency gains by converting the start value to forex and converting it back
-                CurrencyConverter convert2forex = converter.with(transaction.getSecurity().getCurrencyCode());
-
-                Money forex = convert2forex.convert(fifoItem.date, Money.of(termCurrency, start));
-                Money back = forex.with(converter.at(transaction.getDateTime()));
-                forexGain = back.getAmount() - start;
+                // the relieved cost basis in the security's currency, valued
+                // at the exchange rate recorded on the sale, less the relieved
+                // cost basis in the term currency (as CapitalGainsCalculation
+                // does since 2566fd355)
+                BigDecimal exchangeRate = BigDecimal.valueOf(value).divide(BigDecimal.valueOf(valueForex),
+                                Values.MC);
+                long relievedForexInTerm = BigDecimal.valueOf(startForex).multiply(exchangeRate)
+                                .setScale(0, RoundingMode.HALF_DOWN).longValue();
+                forexGain = relievedForexInTerm - start;
             }
             
             // Add to realized gains
@@ -289,6 +400,7 @@ public class DailyCapitalGainsCalculation
             // Update FIFO item
             fifoItem.reduceShares(sharesFromThisItem);
             fifoItem.reduceValue(start);
+            fifoItem.reduceValueForex(startForex);
 
             sharesToSell -= sharesFromThisItem;
         }
@@ -297,10 +409,13 @@ public class DailyCapitalGainsCalculation
         if (sharesToSell > 0)
         {
             // Calculate short selling gain
-            long shortSellingGain = Math.round((double) sharesToSell / shares * convertedGrossValue.getAmount());
+            long shortSellingGain = Math.round((double) sharesToSell / shares * value);
             
             // Add to realized gains
             realizedGainsForDate.addCapitalGains(Money.of(termCurrency, shortSellingGain));
+
+            // a later purchase covers these shares
+            securityData.openShortShares += sharesToSell;
         }
     }
 
@@ -326,7 +441,13 @@ public class DailyCapitalGainsCalculation
 
     private long calculateCurrentGain(Security security, LocalDate currentDate, SecurityCalculationData securityData) {
         SecurityPrice currentPriceFx = security.getSecurityPrice(currentDate);
-        long shares = securityData.fifoQueue.stream().mapToLong(item -> item.getRemainingShares()).sum();
+
+        // value the shares actually held (see 92ee2d431). Purchases that
+        // cover a short sale add no lot, so the FIFO inventory holds the same
+        // shares; the shares held also guard the start-of-interval case. A
+        // short position has no market value (as ClientSnapshotIterator and
+        // SecurityPosition#calculateValue)
+        long shares = Math.max(0, securityData.sharesHeld);
 
         // Calculate the initial market value of the FIFO queue
         long initialMarketValue = securityData.fifoQueue.stream().mapToLong(item -> item.getRemainingValue()).sum();
@@ -339,10 +460,15 @@ public class DailyCapitalGainsCalculation
     }
 
     private long calculateCurrentFxGain(Security security, LocalDate currentDate, SecurityCalculationData securityData) {
-        CurrencyConverter convert2forex = converter.with(security.getCurrencyCode());
+        // without a holding there is no currency gain on holdings (as
+        // CapitalGainsCalculation, which needs a holding value at the end)
+        if (termCurrency.equals(security.getCurrencyCode()) || securityData.sharesHeld <= 0)
+            return 0;
 
-        // Calculate the initial market value of the FIFO queue in the security's currency
-        long initialMarketValueFX = securityData.fifoQueue.stream().mapToLong(item -> convert2forex.convert(item.date, Money.of(termCurrency, item.getRemainingValue())).getAmount()).sum();
+        // The cost basis of the FIFO queue in the security's currency, from
+        // the exchange rate recorded on each transaction (as
+        // CapitalGainsCalculation does since 2566fd355)
+        long initialMarketValueFX = securityData.fifoQueue.stream().mapToLong(FifoItem::getRemainingValueForex).sum();
 
         // Calculate the initial value of the FIFO queue in termCurrency
         long initialValueAtInitialConversion = securityData.fifoQueue.stream().mapToLong(item -> item.getRemainingValue()).sum();
