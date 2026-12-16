@@ -1,5 +1,7 @@
 package name.abuchen.portfolio.ui.api.controller;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.ZoneId;
@@ -7,6 +9,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import javax.ws.rs.Consumes;
 import javax.ws.rs.DELETE;
@@ -27,6 +30,7 @@ import name.abuchen.portfolio.model.Portfolio;
 import name.abuchen.portfolio.model.PortfolioTransaction;
 import name.abuchen.portfolio.model.Security;
 import name.abuchen.portfolio.model.SecurityPrice;
+import name.abuchen.portfolio.model.Transaction.Unit;
 import name.abuchen.portfolio.money.CurrencyConverter;
 import name.abuchen.portfolio.money.CurrencyConverterImpl;
 import name.abuchen.portfolio.money.ExchangeRateProviderFactory;
@@ -198,7 +202,9 @@ public class OptionsController extends BaseController {
                     // Converted amounts in base currency
                     dto.setBaseCurrency(client.getBaseCurrency());
                     
-                    Money totalAmountMoney = Money.of(tx.getCurrencyCode(), tx.getAmount()).with(converter.at(tx.getDateTime()));
+                    // the exchange rate recorded on the transaction wins over
+                    // the day rate (as upstream's 29734ee58 for trades)
+                    Money totalAmountMoney = toBaseCurrency(tx, Money.of(tx.getCurrencyCode(), tx.getAmount()), converter);
                     double convertedTotal = totalAmountMoney.getAmount() / Values.Amount.divider();
                     // For BUY transactions, make negative
                     if (tx.getType() == PortfolioTransaction.Type.BUY) {
@@ -206,11 +212,11 @@ public class OptionsController extends BaseController {
                     }
                     dto.setTotalAmountInBaseCurrency(convertedTotal);
                     
-                    Money feesConverted = feesMoney.with(converter.at(tx.getDateTime()));
+                    Money feesConverted = toBaseCurrency(tx, feesMoney, converter);
                     dto.setFeesInBaseCurrency(feesConverted.getAmount() / Values.Amount.divider());
                     
-                    Money pricePerContractMoney = Money.of(tx.getCurrencyCode(), 
-                        (long)(pricePerContract * Values.Amount.divider())).with(converter.at(tx.getDateTime()));
+                    Money pricePerContractMoney = toBaseCurrency(tx, Money.of(tx.getCurrencyCode(), 
+                        (long)(pricePerContract * Values.Amount.divider())), converter);
                     dto.setPricePerContractInBaseCurrency(pricePerContractMoney.getAmount() / Values.Amount.divider());
                     
                     optionsEarnings.add(dto);
@@ -383,6 +389,39 @@ public class OptionsController extends BaseController {
             "Options transaction deletion not yet implemented");
     }
     
+    /**
+     * Converts an amount of an option trade (in the currency of the
+     * transaction) into the base currency. If the option is traded in the base
+     * currency and the transaction records its own exchange rate (gross value
+     * unit), that rate is used, as {@code PortfolioTransaction#getGrossValue(CurrencyConverter)}
+     * and the trades (upstream 29734ee58) do. Otherwise the amount is
+     * converted with the exchange rate of the day, as before.
+     */
+    /* package */ static Money toBaseCurrency(PortfolioTransaction tx, Money amount, CurrencyConverter converter)
+    {
+        String termCurrency = converter.getTermCurrency();
+        if (amount.getCurrencyCode().equals(termCurrency))
+            return amount;
+
+        if (amount.getCurrencyCode().equals(tx.getCurrencyCode()) && tx.getSecurity() != null
+                        && termCurrency.equals(tx.getSecurity().getCurrencyCode()))
+        {
+            Optional<Unit> grossValue = tx.getUnit(Unit.Type.GROSS_VALUE);
+            if (grossValue.isPresent() && grossValue.get().getExchangeRate() != null
+                            && grossValue.get().getExchangeRate().signum() != 0)
+            {
+                // the unit's rate converts the security currency into the
+                // transaction currency
+                BigDecimal rate = BigDecimal.ONE.divide(grossValue.get().getExchangeRate(), 10,
+                                RoundingMode.HALF_DOWN);
+                return Money.of(termCurrency, rate.multiply(BigDecimal.valueOf(amount.getAmount()))
+                                .setScale(0, RoundingMode.HALF_DOWN).longValue());
+            }
+        }
+
+        return amount.with(converter.at(tx.getDateTime()));
+    }
+
     /**
      * Helper method to parse option security name.
      * Format: "SPXW 13OCT25 6025 P" or variations

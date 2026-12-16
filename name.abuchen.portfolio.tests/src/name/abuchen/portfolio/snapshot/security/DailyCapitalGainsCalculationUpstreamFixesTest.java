@@ -1,0 +1,229 @@
+package name.abuchen.portfolio.snapshot.security;
+
+import static org.hamcrest.CoreMatchers.is;
+import static org.hamcrest.MatcherAssert.assertThat;
+
+import java.math.BigDecimal;
+import java.time.LocalDate;
+
+import org.junit.Test;
+
+import name.abuchen.portfolio.junit.AccountBuilder;
+import name.abuchen.portfolio.junit.PortfolioBuilder;
+import name.abuchen.portfolio.junit.SecurityBuilder;
+import name.abuchen.portfolio.junit.TestCurrencyConverter;
+import name.abuchen.portfolio.model.Client;
+import name.abuchen.portfolio.model.Portfolio;
+import name.abuchen.portfolio.model.PortfolioTransaction;
+import name.abuchen.portfolio.model.Security;
+import name.abuchen.portfolio.model.Transaction.Unit;
+import name.abuchen.portfolio.money.CurrencyUnit;
+import name.abuchen.portfolio.money.Money;
+import name.abuchen.portfolio.money.Values;
+import name.abuchen.portfolio.util.Interval;
+
+/**
+ * The fork's own FIFO ({@link DailyCapitalGainsCalculation}, used by the
+ * ClientIndex capital gains series of the charts) gets the fixes that upstream
+ * made to {@link CapitalGainsCalculation} (EP-11 R10.2b, INT-390). Each test
+ * fails without the fix.
+ */
+@SuppressWarnings("nls")
+public class DailyCapitalGainsCalculationUpstreamFixesTest
+{
+    private static PortfolioTransaction tx(PortfolioTransaction.Type type, Security security, String date,
+                    double shares, Money amount, Money forex, double exchangeRate)
+    {
+        var tx = new PortfolioTransaction(LocalDate.parse(date).atStartOfDay(), amount.getCurrencyCode(),
+                        amount.getAmount(), security, Values.Share.factorize(shares), type, 0, 0);
+        tx.addUnit(new Unit(Unit.Type.GROSS_VALUE, amount, forex, BigDecimal.valueOf(exchangeRate)));
+        return tx;
+    }
+
+    private static Money eur(double amount)
+    {
+        return Money.of(CurrencyUnit.EUR, Values.Amount.factorize(amount));
+    }
+
+    private static Money usd(double amount)
+    {
+        return Money.of(CurrencyUnit.USD, Values.Amount.factorize(amount));
+    }
+
+    private static Money sumOfUnrealizedForexGains(DailyCapitalGainsCalculation calculation, String currency)
+    {
+        long sum = calculation.getDatesWithUnrealizedGains().stream()
+                        .mapToLong(date -> calculation.getUnrealizedForexGains(date).getAmount()).sum();
+        return Money.of(currency, sum);
+    }
+
+    /**
+     * 2566fd355 (FIFO uses the transaction exchange rate): a USD security
+     * bought and sold from a EUR account, each trade with its own exchange
+     * rate, reported in USD. The cost and the proceeds are the USD amounts of
+     * the trades, not the EUR amounts converted with the rate of the day.
+     * Before: 1,100 EUR x 1.1813 - 1,000 EUR x 1.2043 = USD 95.13.
+     */
+    @Test
+    public void realizedGainsUseTheExchangeRateOfTheTrades()
+    {
+        var client = new Client();
+        client.setBaseCurrency(CurrencyUnit.USD);
+
+        var security = new SecurityBuilder(CurrencyUnit.USD) //
+                        .addPrice("2015-01-02", Values.Quote.factorize(125)) //
+                        .addPrice("2015-01-09", Values.Quote.factorize(137.5)) //
+                        .addTo(client);
+
+        Portfolio portfolio = new PortfolioBuilder(new AccountBuilder(CurrencyUnit.EUR).addTo(client)).addTo(client);
+        portfolio.addTransaction(tx(PortfolioTransaction.Type.BUY, security, "2015-01-02", 10, eur(1000), usd(1250),
+                        0.8));
+        portfolio.addTransaction(tx(PortfolioTransaction.Type.SELL, security, "2015-01-09", 10, eur(1100),
+                        usd(1375), 0.8));
+
+        var calculation = new DailyCapitalGainsCalculation(client, new TestCurrencyConverter(CurrencyUnit.USD),
+                        Interval.of(LocalDate.parse("2015-01-01"), LocalDate.parse("2015-01-16")));
+        calculation.calculate();
+
+        // 1,375 - 1,250
+        assertThat(calculation.getTotalRealizedGains(), is(usd(125)));
+        assertThat(calculation.getTotalUnrealizedGains(), is(usd(0)));
+    }
+
+    /**
+     * 2566fd355 (FIFO uses the transaction exchange rate): the currency gains
+     * of a USD security bought from a EUR account (reported in EUR) start from
+     * the USD amount of the purchase, not from the EUR cost converted back
+     * with the rate of the day. Realized: the sold half cost USD 500 = EUR 400
+     * and is sold at the rate of the sale (0.9): 450 - 400 = EUR 50 (before:
+     * EUR 7.79). Unrealized: the other half (USD 500) at the rate of
+     * 2015-01-16 (1 / 1.1588): 431.48 - 400 = EUR 31.48 (before: EUR 15.71).
+     */
+    @Test
+    public void forexGainsUseTheExchangeRateOfTheTrades()
+    {
+        var client = new Client();
+        client.setBaseCurrency(CurrencyUnit.EUR);
+
+        var security = new SecurityBuilder(CurrencyUnit.USD) //
+                        .addPrice("2015-01-02", Values.Quote.factorize(100)) //
+                        .addPrice("2015-01-09", Values.Quote.factorize(110)) //
+                        .addPrice("2015-01-16", Values.Quote.factorize(112)) //
+                        .addTo(client);
+
+        Portfolio portfolio = new PortfolioBuilder(new AccountBuilder(CurrencyUnit.EUR).addTo(client)).addTo(client);
+        portfolio.addTransaction(tx(PortfolioTransaction.Type.BUY, security, "2015-01-02", 10, eur(800), usd(1000),
+                        0.8));
+        portfolio.addTransaction(tx(PortfolioTransaction.Type.SELL, security, "2015-01-09", 5, eur(495), usd(550),
+                        0.9));
+
+        var calculation = new DailyCapitalGainsCalculation(client, new TestCurrencyConverter(CurrencyUnit.EUR),
+                        Interval.of(LocalDate.parse("2015-01-01"), LocalDate.parse("2015-01-16")));
+        calculation.calculate();
+
+        // the EUR amounts are unchanged: 495 - 800 / 2
+        assertThat(calculation.getTotalRealizedGains(), is(eur(95)));
+
+        assertThat(calculation.getRealizedForexGains(LocalDate.parse("2015-01-09")), is(eur(50)));
+        assertThat(sumOfUnrealizedForexGains(calculation, CurrencyUnit.EUR), is(eur(31.48)));
+    }
+
+    /**
+     * 92ee2d431 (shares held from the holdings, not from the FIFO inventory),
+     * short option: sold to open for 500, bought to close for 100, and the
+     * quote moves on after the close. The closing purchase adds a FIFO lot,
+     * but nothing is held. Before, the lot was valued at the quote (100 x 3 -
+     * 100 = +200) and the trade showed +700 instead of +400, unlike
+     * ClientPerformanceSnapshot.
+     */
+    @Test
+    public void closedShortOptionIsNotValuedAfterTheClose()
+    {
+        var client = new Client();
+
+        var option = new SecurityBuilder() //
+                        .addPrice("2021-01-04", Values.Quote.factorize(5)) //
+                        .addPrice("2021-01-11", Values.Quote.factorize(1)) //
+                        .addPrice("2021-01-18", Values.Quote.factorize(3)) //
+                        .addTo(client);
+
+        new PortfolioBuilder() //
+                        .sell(option, "2021-01-04", Values.Share.factorize(100), Values.Amount.factorize(500)) //
+                        .buy(option, "2021-01-11", Values.Share.factorize(100), Values.Amount.factorize(100)) //
+                        .addTo(client);
+
+        var calculation = new DailyCapitalGainsCalculation(client, new TestCurrencyConverter(),
+                        Interval.of(LocalDate.parse("2020-12-31"), LocalDate.parse("2021-01-31")));
+        calculation.calculate();
+
+        // the fork's short-selling gain: the proceeds are realized
+        assertThat(calculation.getTotalRealizedGains(), is(eur(500)));
+
+        // the closing lot is not held
+        assertThat(calculation.getTotalUnrealizedGains(), is(eur(-100)));
+        assertThat(calculation.getTotalRealizedGains().add(calculation.getTotalUnrealizedGains()), is(eur(400)));
+
+        // while the option was open, nothing was valued
+        assertThat(calculation.getTotalUnrealizedGainsUpTo(LocalDate.parse("2021-01-10")), is(eur(0)));
+    }
+
+    /**
+     * 92ee2d431 (shares held), short then net long: sold 5 short at 30, then
+     * bought 8 at 30 (5 cover the short, 3 are held). At 35 only the 3 held
+     * shares are valued: 3 x 35 - 240 = -135, and realized 150 plus
+     * unrealized -135 is the gain of the 3 shares (+15). Before, all 8 FIFO
+     * shares were valued (8 x 35 - 240 = +40).
+     */
+    @Test
+    public void onlyTheSharesHeldAreValuedAfterAShortSale()
+    {
+        var client = new Client();
+
+        var security = new SecurityBuilder() //
+                        .addPrice("2021-01-04", Values.Quote.factorize(30)) //
+                        .addPrice("2021-01-18", Values.Quote.factorize(35)) //
+                        .addTo(client);
+
+        new PortfolioBuilder() //
+                        .sell(security, "2021-01-04", Values.Share.factorize(5), Values.Amount.factorize(150)) //
+                        .buy(security, "2021-01-11", Values.Share.factorize(8), Values.Amount.factorize(240)) //
+                        .addTo(client);
+
+        var calculation = new DailyCapitalGainsCalculation(client, new TestCurrencyConverter(),
+                        Interval.of(LocalDate.parse("2020-12-31"), LocalDate.parse("2021-01-31")));
+        calculation.calculate();
+
+        assertThat(calculation.getTotalRealizedGains(), is(eur(150)));
+        assertThat(calculation.getTotalUnrealizedGains(), is(eur(-135)));
+    }
+
+    /**
+     * 32f7cd872 (Interval#capEnd): no daily gains are dated after today, even
+     * if the interval ends in the future (as ClientIndex, which caps the
+     * interval it passes in).
+     */
+    @Test
+    public void noGainsAreDatedInTheFuture()
+    {
+        var today = LocalDate.now();
+        var client = new Client();
+
+        var security = new SecurityBuilder() //
+                        .addPrice(today.minusDays(10).toString(), Values.Quote.factorize(10)) //
+                        .addTo(client);
+
+        new PortfolioBuilder() //
+                        .buy(security, today.minusDays(5).toString(), Values.Share.factorize(1),
+                                        Values.Amount.factorize(8)) //
+                        .addTo(client);
+
+        var calculation = new DailyCapitalGainsCalculation(client, new TestCurrencyConverter(),
+                        Interval.of(today.minusDays(7), today.plusDays(30)));
+        calculation.calculate();
+
+        assertThat(calculation.getDatesWithUnrealizedGains().contains(today), is(true));
+        assertThat(calculation.getDatesWithUnrealizedGains().stream().anyMatch(date -> date.isAfter(today)),
+                        is(false));
+        assertThat(calculation.getTotalUnrealizedGains(), is(eur(2)));
+    }
+}

@@ -72,6 +72,15 @@ import name.abuchen.portfolio.util.Interval;
  * 8-share buy / 3 shares held) -> USD 31.875 (the actual price of the 8-share
  * buy), EUR 72.01 -> 27.00375. Applies to the API's avgPricePerShare and to
  * fifo/movingAverageCostPerSharesHeld.</li>
+ * <li>INT-390 (the same fixes in the fork's own FIFO,
+ * DailyCapitalGainsCalculation, after 92ee2d431): the daily unrealized gains
+ * value the shares held, not the FIFO inventory. The lots that covered short
+ * sales are no longer valued as if held: C (closed short, 2 x USD 40 = EUR
+ * 69.04), E (2 of 5 covered, 2 x EUR 19 = EUR 38.00) and F (3 of 8 FIFO
+ * shares held, 5 x USD 35 = EUR 151.02). daily.totalUnrealizedGains EUR
+ * 117.97 -> -140.09; daily.totalRealizedGains is unchanged. The daily figures
+ * now add up like the FIFO ClientPerformanceSnapshot (realized short proceeds
+ * plus the cover lots at cost).</li>
  * </ul>
  */
 @SuppressWarnings("nls")
@@ -795,7 +804,7 @@ public class ForkApiPerformanceParityTest
                     movingAverage.FINAL_VALUE=EUR 1940103
                     movingAverage.absoluteDelta=EUR 91797
                     daily.totalRealizedGains=EUR 91181
-                    daily.totalUnrealizedGains=EUR 11797
+                    daily.totalUnrealizedGains=EUR -14009
                     """;
     // @formatter:on
 }

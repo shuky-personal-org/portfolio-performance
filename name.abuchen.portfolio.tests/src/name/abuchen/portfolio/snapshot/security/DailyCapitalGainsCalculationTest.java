@@ -510,9 +510,14 @@ public class DailyCapitalGainsCalculationTest
         Money expectedTotalUnrealizedGains = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(0));
         assertThat(totalUnrealizedGains, is(expectedTotalUnrealizedGains));
 
-        // Test total unrealized gains after covering (should be zero)
+        // Test total unrealized gains after covering (INT-390, as 92ee2d431
+        // for the shares held): the cover purchase adds a FIFO lot of 8000,
+        // but no shares are held afterwards, so it is not valued: -8000.
+        // Realized 10000 plus unrealized -8000 is the gain of the short trade
+        // (2000), as in ClientPerformanceSnapshot. Before, the lot was valued
+        // as if held (100 x 80 - 8000 = 0) and the trade showed 10000.
         Money totalUnrealizedGainsFinal = calculation.getTotalUnrealizedGains();
-        Money expectedTotalUnrealizedGainsFinal = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(0));
+        Money expectedTotalUnrealizedGainsFinal = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(-8000));
         assertThat(totalUnrealizedGainsFinal, is(expectedTotalUnrealizedGainsFinal));
     }
 
