@@ -1,5 +1,6 @@
 package name.abuchen.portfolio.snapshot.security;
 
+import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -13,6 +14,7 @@ import name.abuchen.portfolio.util.Interval;
 
 public class LazySecurityPerformanceSnapshot
 {
+    /** Caps the interval at today, leaving out later transactions (#463). */
     public static LazySecurityPerformanceSnapshot create(Client client, CurrencyConverter converter, Interval interval)
     {
         return create(client, converter, interval, true);
@@ -21,9 +23,25 @@ public class LazySecurityPerformanceSnapshot
     /**
      * Fork: with {@code enforceBaseCurrency == false} each record is
      * calculated in the currency of its security (used by the fork's API).
+     * Caps the interval at today like {@link #create(Client, CurrencyConverter, Interval)}.
      */
     public static LazySecurityPerformanceSnapshot create(Client client, CurrencyConverter converter, Interval interval,
                     boolean enforceBaseCurrency)
+    {
+        return createUncapped(client, converter, interval.capEnd(LocalDate.now()), enforceBaseCurrency);
+    }
+
+    public static LazySecurityPerformanceSnapshot createUncapped(Client client, CurrencyConverter converter,
+                    Interval interval)
+    {
+        return createUncapped(client, converter, interval, true);
+    }
+
+    /**
+     * Fork: see {@link #create(Client, CurrencyConverter, Interval, boolean)}.
+     */
+    public static LazySecurityPerformanceSnapshot createUncapped(Client client, CurrencyConverter converter,
+                    Interval interval, boolean enforceBaseCurrency)
     {
         var records = new SecurityPerformanceSnapshotBuilder<LazySecurityPerformanceRecord>(client, converter, interval,
                         enforceBaseCurrency).create(LazySecurityPerformanceRecord.class);
@@ -31,6 +49,7 @@ public class LazySecurityPerformanceSnapshot
         return new LazySecurityPerformanceSnapshot(records);
     }
 
+    /** Does not cap the interval: it must match the given valuations. */
     public static LazySecurityPerformanceSnapshot create(Client client, CurrencyConverter converter, Interval interval,
                     ClientSnapshot valuationAtStart, ClientSnapshot valuationAtEnd)
     {

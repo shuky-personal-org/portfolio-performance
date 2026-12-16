@@ -9,6 +9,9 @@ name: Upstream stability tests
 # (scenarios/*TestCase, upstream's pinned values for the lazy records), the
 # golden parity test of the API figures (ForkApiPerformanceParityTest, part of
 # snapshot/**) and the fork's API tests (ui/api/**).
+# Since the number-changing calculation fixes (INT-376) it also runs the
+# upstream tests that came with them outside snapshot/**: IntervalTest
+# (Interval#capEnd) and StockSplitModelTest (reverse-split rounding).
 on:
   pull_request:
     paths:
@@ -27,6 +30,8 @@ on:
       - 'name.abuchen.portfolio.ui.tests/src/name/abuchen/portfolio/ui/views/IssuePerformanceIndicatorsWithPartialAssignmentTest.java'
       - 'name.abuchen.portfolio.ui/src/name/abuchen/portfolio/ui/jobs/**'
       - 'name.abuchen.portfolio.ui.tests/src/name/abuchen/portfolio/ui/jobs/**'
+      - 'name.abuchen.portfolio.ui/src/name/abuchen/portfolio/ui/wizards/splits/**'
+      - 'name.abuchen.portfolio.ui.tests/src/name/abuchen/portfolio/ui/wizards/splits/**'
       - '.github/workflows/upstream-stability-tests.yml'
   workflow_dispatch:
 
@@ -50,7 +55,7 @@ jobs:
           xvfb-run -a mvn -B -f portfolio-app/pom.xml verify -Plocal-dev \
             -pl :portfolio-target-definition,:name.abuchen.portfolio.pdfbox1,:name.abuchen.portfolio.pdfbox3,:name.abuchen.portfolio,:name.abuchen.portfolio.junit,:name.abuchen.portfolio.tests,:name.abuchen.portfolio.bootstrap,:name.abuchen.portfolio.ui,:name.abuchen.portfolio.ui.tests \
             -am \
-            -Dtest='ECBExchangeRateProviderTest,WebAccessTest,TradeCalendarTest,ClientFactoryTest,CalculationLineItemTest,ClientSnapshotIteratorTest,RecalculationThrottleTest,name/abuchen/portfolio/snapshot/**/*Test,issues/*Test,scenarios/*TestCase,name/abuchen/portfolio/ui/api/**/*Test,IssuePerformanceIndicatorsWithPartialAssignmentTest' \
+            -Dtest='ECBExchangeRateProviderTest,WebAccessTest,TradeCalendarTest,ClientFactoryTest,CalculationLineItemTest,ClientSnapshotIteratorTest,RecalculationThrottleTest,name/abuchen/portfolio/snapshot/**/*Test,issues/*Test,scenarios/*TestCase,name/abuchen/portfolio/ui/api/**/*Test,IssuePerformanceIndicatorsWithPartialAssignmentTest,IntervalTest,StockSplitModelTest' \
             -Dsurefire.failIfNoSpecifiedTests=false \
             -DfailIfNoTests=false \
             -Dtycho.p2.transport.min-cache-minutes=1800 \
