@@ -6,7 +6,9 @@ import java.text.MessageFormat;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
@@ -82,9 +84,11 @@ import name.abuchen.portfolio.snapshot.trail.TrailRecord;
      * (FIFO): the cost for those shares is booked against the realized gain
      * of the short sale and no lot is created for them, as in
      * {@link DailyCapitalGainsCalculation} (INT-393). Covered shares carry
-     * no forex gain.
+     * no forex gain. Kept per portfolio, because lots are matched per
+     * portfolio: a purchase in one portfolio does not cover a short of
+     * another.
      */
-    private long openShortShares = 0;
+    private final Map<TransactionOwner<?>, Long> openShortShares = new HashMap<>();
 
     @Override
     public void visit(CurrencyConverter converter, CalculationLineItem.ValuationAtStart valuation)
@@ -109,7 +113,7 @@ import name.abuchen.portfolio.snapshot.trail.TrailRecord;
         // before the interval); a purchase in the interval covers it
         if (position.getShares() < 0)
         {
-            openShortShares += -position.getShares();
+            openShortShares.merge(valuation.getOwner(), -position.getShares(), Long::sum);
             return;
         }
 
@@ -149,7 +153,7 @@ import name.abuchen.portfolio.snapshot.trail.TrailRecord;
                 long buyValue = termBasis.getAmount();
                 long buyValueForex = forexBasis.getAmount();
 
-                long covered = Math.min(buyShares, openShortShares);
+                long covered = Math.min(buyShares, openShortShares.getOrDefault(transactionItem.getOwner(), 0L));
                 if (covered > 0)
                 {
                     // book the cover cost against the realized gain of the
@@ -158,8 +162,11 @@ import name.abuchen.portfolio.snapshot.trail.TrailRecord;
                     long coverCostForex = Math.round((double) covered / buyShares * buyValueForex);
 
                     realizedCapitalGains.addCapitalGains(Money.of(termCurrency, -coverCost));
+                    realizedCapitalGains.addCapitalGainsTrail(txTrail
+                                    .fraction(Money.of(termCurrency, coverCost), covered, buyShares)
+                                    .negate(Money.of(termCurrency, -coverCost)));
 
-                    openShortShares -= covered;
+                    openShortShares.merge(transactionItem.getOwner(), -covered, Long::sum);
                     buyValue -= coverCost;
                     buyValueForex -= coverCostForex;
                 }
@@ -263,7 +270,7 @@ import name.abuchen.portfolio.snapshot.trail.TrailRecord;
                                     .fraction(Money.of(termCurrency, shortSellingValue), sold, t.getShares()));
 
                     // a later purchase covers these shares
-                    openShortShares += sold;
+                    openShortShares.merge(transactionItem.getOwner(), sold, Long::sum);
                 }
 
                 break;

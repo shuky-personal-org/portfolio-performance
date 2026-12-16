@@ -141,4 +141,78 @@ public class CapitalGainsCalculationShortCoverTest
                         interval).getRecord(option).orElseThrow(IllegalArgumentException::new);
         assertThat(record.getUnrealizedCapitalGains(CostMethod.FIFO).getForexCaptialGains(), is(eur(0)));
     }
+
+    @Test
+    public void coverLargerThanForeignCurrencyShortFlipsToLong()
+    {
+        var client = new Client();
+        client.setBaseCurrency(CurrencyUnit.EUR);
+
+        var option = new SecurityBuilder(CurrencyUnit.USD) //
+                        .addPrice("2015-01-05", Values.Quote.factorize(500)) //
+                        .addPrice("2015-01-12", Values.Quote.factorize(100)) //
+                        .addPrice("2015-01-16", Values.Quote.factorize(300)) //
+                        .addTo(client);
+
+        var portfolio = new PortfolioBuilder(new AccountBuilder(CurrencyUnit.EUR).addTo(client)).addTo(client);
+        portfolio.addTransaction(tx(PortfolioTransaction.Type.SELL, option, "2015-01-05", 1, eur(400),
+                        Money.of(CurrencyUnit.USD, Values.Amount.factorize(500)), 0.8));
+        portfolio.addTransaction(tx(PortfolioTransaction.Type.BUY, option, "2015-01-12", 2, eur(180),
+                        Money.of(CurrencyUnit.USD, Values.Amount.factorize(200)), 0.9));
+
+        // cover 1 of 2: realized 400 - 90; the other lot costs EUR 90 / USD 100
+        // and is worth USD 300 = EUR 258.89 (30000 / 1.1588); the currency
+        // gain is only on that lot: 100 * (25889 / 30000) - 90 = -3.70
+        var interval = Interval.of(LocalDate.parse("2015-01-01"), LocalDate.parse("2015-01-16"));
+        assertSplit(client, option, interval, eur(310), eur(168.89));
+
+        var record = LazySecurityPerformanceSnapshot.create(client, new TestCurrencyConverter(CurrencyUnit.EUR),
+                        interval).getRecord(option).orElseThrow(IllegalArgumentException::new);
+        assertThat(record.getRealizedCapitalGains(CostMethod.FIFO).getForexCaptialGains(), is(eur(0)));
+        assertThat(record.getUnrealizedCapitalGains(CostMethod.FIFO).getForexCaptialGains(), is(eur(-3.70)));
+    }
+
+    @Test
+    public void shortOpenAtIntervalStartIsCovered()
+    {
+        var client = new Client();
+        var security = new SecurityBuilder().addPrice("2021-01-01", Values.Quote.factorize(100))
+                        .addPrice("2021-03-01", Values.Quote.factorize(80)).addTo(client);
+
+        new PortfolioBuilder() //
+                        .sell(security, "2021-01-01", Values.Share.factorize(100), Values.Amount.factorize(10000)) //
+                        .buy(security, "2021-02-01", Values.Share.factorize(100), Values.Amount.factorize(8000)) //
+                        .addTo(client);
+
+        // the proceeds fall before the interval: only the cover cost is booked
+        assertSplit(client, security, Interval.of(LocalDate.parse("2021-01-15"), LocalDate.parse("2021-03-01")),
+                        eur(-8000), eur(0));
+    }
+
+    @Test
+    public void purchaseInAnotherPortfolioDoesNotCoverTheShort()
+    {
+        var client = new Client();
+        var security = new SecurityBuilder().addPrice("2021-01-01", Values.Quote.factorize(100))
+                        .addPrice("2021-03-01", Values.Quote.factorize(90)).addTo(client);
+
+        var account = new AccountBuilder().addTo(client);
+        new PortfolioBuilder(account) //
+                        .sell(security, "2021-01-01", Values.Share.factorize(10), Values.Amount.factorize(1000)) //
+                        .addTo(client);
+        new PortfolioBuilder(account) //
+                        .buy(security, "2021-02-01", Values.Share.factorize(10), Values.Amount.factorize(800)) //
+                        .addTo(client);
+
+        var converter = new TestCurrencyConverter(CurrencyUnit.EUR);
+        var record = LazySecurityPerformanceSnapshot
+                        .create(client, converter,
+                                        Interval.of(LocalDate.parse("2020-12-31"), LocalDate.parse("2021-03-01")))
+                        .getRecord(security).orElseThrow(IllegalArgumentException::new);
+
+        // the short's proceeds stay realized; the long lot keeps its cost
+        // basis: 10 x 90 - 800 = 100
+        assertThat(record.getRealizedCapitalGains(CostMethod.FIFO).getCapitalGains(), is(eur(1000)));
+        assertThat(record.getUnrealizedCapitalGains(CostMethod.FIFO).getCapitalGains(), is(eur(100)));
+    }
 }
