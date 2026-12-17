@@ -1,6 +1,6 @@
 {
   "schema": "corner-cases/v1",
-  "description": "Corner cases imported from upstream by fork PRs #65, #69, #70 and #73 into upstream-sync, with the fork calculation functions that must handle them the way upstream's engine does. See docs/CORNER-CASES.md for the matrix and the gap list. 'fork_functions_to_check' refers to the ids of 'fork_functions'. 'status' per function: delegates | ported | not_applicable | gap.",
+  "description": "Corner cases imported from upstream by fork PRs #65, #69, #70 and #73 into upstream-sync, with the fork calculation functions that must handle them the way upstream's engine does. See docs/CORNER-CASES.md for the matrix and the gap list. 'fork_functions_to_check' refers to the ids of 'fork_functions'. 'status' per function: delegates | ported | not_applicable | gap. A gap that has been fixed keeps its entry and status and gets 'fixed_in' (the fork PR, e.g. '#78').",
   "branch": "upstream-sync",
   "upstream_base": "2cb81b1f8",
   "tolerance": {
@@ -568,7 +568,8 @@
           "function": "F-DAILY",
           "status": "gap",
           "code": "DailyCapitalGainsCalculation.java L194 sorts by date-time only",
-          "gap": "G-C3"
+          "gap": "G-C3",
+          "fixed_in": "#78"
         },
         {
           "function": "F-FIFO",
@@ -1073,7 +1074,8 @@
           "function": "F-DAILY",
           "status": "gap",
           "code": "DailyCapitalGainsCalculation.java L186-198, L313-316: one queue per security",
-          "gap": "G-C2"
+          "gap": "G-C2",
+          "fixed_in": "#78"
         },
         {
           "function": "F-FIFO",
@@ -1095,7 +1097,8 @@
           "function": "F-W-CHART",
           "status": "delegates",
           "code": "PerformanceIndex.forPortfolio/forClassification (PerformanceIndex.java L94-115) -> ClientIndex on a filtered client; capital-gains series via F-DAILY",
-          "gap": "G-C2"
+          "gap": "G-C2",
+          "fixed_in": "#78"
         }
       ],
       "scenario": {
@@ -3130,7 +3133,8 @@
           "function": "F-DAILY",
           "status": "gap",
           "code": "DailyCapitalGainsCalculation.java L194 (totals agree; ordering only)",
-          "gap": "G-C3"
+          "gap": "G-C3",
+          "fixed_in": "#78"
         },
         {
           "function": "F-FIFO",
@@ -3362,7 +3366,8 @@
           "function": "F-DAILY",
           "status": "gap",
           "code": "no per-portfolio lots",
-          "gap": "G-C2"
+          "gap": "G-C2",
+          "fixed_in": "#78"
         },
         {
           "function": "F-FIFO",
@@ -3722,6 +3727,7 @@
         "notes": "/securities unrealizedGainsYTD uses today as end and cannot be pinned to a past date; the same case is compared through the explicit interval above."
       },
       "fix_idea": "Filter transactions with isAfter(interval.getStart()).",
+      "fixed_in": "#78",
       "periods": [
         {
           "id": "ytd",
@@ -3996,9 +4002,9 @@
         "hand",
         "upstream-engine"
       ],
+      "intendedForkDeviation": "Moving-average oversold sale follows the fork short rule (realized 700, same as FIFO); upstream master zeroes the cost and books no gain.",
       "useJsonValueInsteadOfCrosscheck": true,
-      "valuesProvedBy": "CornerCaseExpectedValuesTest",
-      "intendedForkDeviation": "Moving-average oversold sale follows the fork short rule (realized 700, same as FIFO); upstream master zeroes the cost and books no gain."
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "G-C2",
@@ -4024,6 +4030,7 @@
         "notes": null
       },
       "fix_idea": "Key FIFO queue by (security, portfolio); move lots on TRANSFER_IN.",
+      "fixed_in": "#78",
       "periods": [
         {
           "id": "all",
@@ -4108,6 +4115,7 @@
         "notes": "The totals agree with and without the ordering (low severity); the sale is listed first in the file so that portfolio-list order differs from updatedAt order."
       },
       "fix_idea": "Sort like CalculationLineItem.BY_DATE.",
+      "fixed_in": "#78",
       "periods": [
         {
           "id": "all",
