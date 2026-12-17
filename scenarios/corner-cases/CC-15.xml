@@ -1,0 +1,86 @@
+<client id="1">
+  <version>66</version>
+  <baseCurrency>EUR</baseCurrency>
+  <securities>
+    <security id="2">
+      <uuid>582cb6e4-b68a-579e-978a-a143055cf605</uuid>
+      <name>EURUSD</name>
+      <currencyCode>EUR</currencyCode>
+      <targetCurrencyCode>USD</targetCurrencyCode>
+      <feed>MANUAL</feed>
+      <prices>
+        <price t="2025-01-01" v="125000000"/>
+        <price t="2025-01-31" v="125000000"/>
+      </prices>
+      <attributes>
+        <map/>
+      </attributes>
+      <events/>
+      <isRetired>false</isRetired>
+    </security>
+  </securities>
+  <watchlists/>
+  <accounts>
+    <account id="3">
+      <uuid>c43b03bd-14d4-50f3-b392-e89b03aebce6</uuid>
+      <name>A</name>
+      <currencyCode>EUR</currencyCode>
+      <isRetired>false</isRetired>
+      <transactions>
+        <account-transaction id="4">
+          <uuid>1c45061d-a7c9-5aee-a1c1-12b7c29abe4b</uuid>
+          <date>2025-01-02T00:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>100000</amount>
+          <shares>0</shares>
+          <type>DEPOSIT</type>
+        </account-transaction>
+        <account-transaction id="5">
+          <uuid>f1c2332c-463f-516b-85d0-8007294a28f4</uuid>
+          <date>2025-01-10T00:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>100000</amount>
+          <shares>0</shares>
+          <units>
+            <unit type="GROSS_VALUE"><amount currency="EUR" amount="100000"/><forex currency="USD" amount="125000"/><exchangeRate>0.8000000000</exchangeRate></unit>
+          </units>
+          <type>TRANSFER_OUT</type>
+          <crossEntry class="account-transfer" id="6">
+            <accountFrom reference="3"/>
+            <transactionFrom reference="5"/>
+            <accountTo id="7">
+              <uuid>18f126b6-93c2-5451-888b-456e65fbc618</uuid>
+              <name>B</name>
+              <currencyCode>USD</currencyCode>
+              <isRetired>false</isRetired>
+              <transactions>
+                <account-transaction id="8">
+                  <uuid>d5aa6634-484f-5c10-9592-b8526181541e</uuid>
+                  <date>2025-01-10T00:00</date>
+                  <currencyCode>USD</currencyCode>
+                  <amount>125000</amount>
+                  <shares>0</shares>
+                  <type>TRANSFER_IN</type>
+                  <crossEntry class="account-transfer" reference="6"/>
+                </account-transaction>
+              </transactions>
+              <attributes>
+                <map/>
+              </attributes>
+            </accountTo>
+            <transactionTo reference="8"/>
+          </crossEntry>
+        </account-transaction>
+      </transactions>
+      <attributes>
+        <map/>
+      </attributes>
+    </account>
+    <account reference="7"/>
+  </accounts>
+  <portfolios/>
+  <plans/>
+  <taxonomies/>
+  <dashboards/>
+  <properties/>
+</client>

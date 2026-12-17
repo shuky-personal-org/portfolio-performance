@@ -296,3 +296,7 @@ Observations, not gaps:
 - The fixtures are in `tests/issues/` and `tests/scenarios/`. Cases marked "built in code" need the client from the test's builder code (`PortfolioBuilder`, `SecurityBuilder`, `AccountBuilder`).
 - Expected deviations are not gaps: `FOREX_SPLIT`, `SHORT_SELLING_SPLIT`, `ENFORCE_BASE_CURRENCY`, `SHORT_CROSS_PORTFOLIO`, `SHORT_COVER_MOVING_AVERAGE` (`api/crosscheck/ExpectedDeviation.java`). A scenario must compare under the same rule: sum `CAPITAL_GAINS + FOREX_CAPITAL_GAINS`, and compare in the security currency for `enforceBaseCurrency=false`.
 - G-C1 and G-C7 are not visible to the current cross-check. Its upstream side reads the same `getCapitalGainsOnHoldings` (G-C1), and its daily windows are built from the same interval start (G-C7). A scenario needs an independent oracle: the upstream test's expected values, or hand-computed numbers.
+
+## 6. Scenario files and expected values (INT-401)
+
+`scenarios/corner-cases/<id>.xml` holds one deterministic portfolio per corner case and gap. `docs/corner-cases.json` lists per case the scenario, periods, endpoints and fields to compare, the expected value and its oracle (`upstream-test`, `upstream-engine`, `hand`). `CornerCaseExpectedValuesTest` proves the values with upstream's engine. For G-C1 and G-C7 (and every `hand` entry) a runner must use the JSON value, not `/crosscheck`.
