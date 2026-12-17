@@ -1025,7 +1025,9 @@ public class PortfolioFileService {
             }
 
             @Override
-            public java.nio.file.FileVisitResult visitFileFailed(Path file, IOException e) {
+            public java.nio.file.FileVisitResult visitFileFailed(Path file, IOException e) throws IOException {
+                if (file.equals(portfolioDirectory))
+                    throw e;
                 logger.debug("Skipping unreadable entry while scanning: {}", file);
                 return java.nio.file.FileVisitResult.CONTINUE;
             }
