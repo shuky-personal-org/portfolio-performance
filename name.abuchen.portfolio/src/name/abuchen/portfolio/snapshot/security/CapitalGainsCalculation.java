@@ -46,6 +46,13 @@ import name.abuchen.portfolio.snapshot.trail.TrailRecord;
          */
         private long valueForex;
 
+        /**
+         * Fees and taxes embedded in the purchase of the lot (term
+         * currency), relieved pro rata. Not part of {@link #value}; used only
+         * to serve the unrealized gains with fees in the cost (INT-403).
+         */
+        private long feesAndTaxes;
+
         private final TrailRecord trail;
 
         /**
@@ -78,6 +85,14 @@ import name.abuchen.portfolio.snapshot.trail.TrailRecord;
     }
 
     private List<LineItem> fifo = new ArrayList<>();
+
+    /** Fees and taxes of the lots still open at the end (INT-403). */
+    private long openLotFeesAndTaxes = 0;
+
+    public long getOpenLotFeesAndTaxes()
+    {
+        return openLotFeesAndTaxes;
+    }
 
     /**
      * Shares sold short and not covered yet. A purchase covers them first
@@ -186,12 +201,17 @@ import name.abuchen.portfolio.snapshot.trail.TrailRecord;
                 long remaining = buyShares - covered;
                 if (remaining > 0)
                 {
-                    fifo.add(new LineItem(remaining, t.getDateTime().toLocalDate(), buyValue, buyValueForex,
+                    long buyFeesAndTaxes = t.getMonetaryAmount(converter).getAmount() - termBasis.getAmount();
+                    if (covered > 0)
+                        buyFeesAndTaxes = Math.round((double) remaining / buyShares * buyFeesAndTaxes);
+                    var lot = new LineItem(remaining, t.getDateTime().toLocalDate(), buyValue, buyValueForex,
                                     covered > 0 ? txTrail.fraction(Money.of(termCurrency, buyValue), remaining,
                                                     buyShares) : txTrail,
                                     covered > 0 ? forexTxTrail.fraction(Money.of(securityCurrency, buyValueForex),
                                                     remaining, buyShares) : forexTxTrail,
-                                    transactionItem));
+                                    transactionItem);
+                    lot.feesAndTaxes = buyFeesAndTaxes;
+                    fifo.add(lot);
                 }
                 break;
 
@@ -263,6 +283,7 @@ import name.abuchen.portfolio.snapshot.trail.TrailRecord;
                     realizedCapitalGains.addForexCaptialGains(Money.of(termCurrency, forexGain));
                     realizedCapitalGains.addForexCapitalGainsTrail(forexGainTrail);
 
+                    item.feesAndTaxes -= Math.round((double) soldShares / item.shares * item.feesAndTaxes);
                     item.shares -= soldShares;
                     item.value -= start;
                     item.valueForex -= startForex;
@@ -325,6 +346,8 @@ import name.abuchen.portfolio.snapshot.trail.TrailRecord;
                                                     transactionItem.getOwner()),
                                     transactionItem);
 
+                    transfer.feesAndTaxes = Math.round((double) n / entry.shares * entry.feesAndTaxes);
+
                     if (n == entry.shares)
                     {
                         fifo.add(fifo.indexOf(entry) + 1, transfer);
@@ -332,6 +355,7 @@ import name.abuchen.portfolio.snapshot.trail.TrailRecord;
                     }
                     else
                     {
+                        entry.feesAndTaxes -= transfer.feesAndTaxes;
                         entry.value -= transferredValue;
                         entry.valueForex -= transferredValueForex;
                         entry.shares -= n;
@@ -466,6 +490,8 @@ import name.abuchen.portfolio.snapshot.trail.TrailRecord;
         unrealizedCapitalGains.addCapitalGainsTrail(endTrail.subtract(startTrail));
         unrealizedCapitalGains.addForexCaptialGains(Money.of(termCurrency, forexGain));
         unrealizedCapitalGains.addForexCapitalGainsTrail(forexGainTrail);
+
+        openLotFeesAndTaxes = fifo.stream().mapToLong(item -> item.feesAndTaxes).sum();
 
         fifo.clear();
     }

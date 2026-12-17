@@ -261,13 +261,20 @@ public final class LazySecurityPerformanceRecord extends BaseSecurityPerformance
      * with a short position: there the cover of a short is booked against the
      * realized gain (no lot), so a closed short has no unrealized gain and a
      * partly covered one only on the open part (INT-403, as INT-390/INT-393).
-     * Without a short, fees stay part of the cost as before.
+     * Fees and taxes of the open lots stay part of the cost, as in
+     * {@link #getCapitalGainsOnHoldings(CostMethod)}.
      */
     public Money getUnrealizedGainsOnHoldingsFifo()
     {
         var calculation = capitalGains.get();
         if (calculation.hasShortActivity())
-            return calculation.getUnrealizedCapitalGains().getCapitalGains();
+        {
+            // the lots of the calculation carry the gross value; add the fees
+            // and taxes of the open lots to the cost, as the cost of
+            // getCapitalGainsOnHoldings does
+            var gains = calculation.getUnrealizedCapitalGains().getCapitalGains();
+            return gains.subtract(Money.of(gains.getCurrencyCode(), calculation.getOpenLotFeesAndTaxes()));
+        }
         return getCapitalGainsOnHoldings(CostMethod.FIFO);
     }
 
