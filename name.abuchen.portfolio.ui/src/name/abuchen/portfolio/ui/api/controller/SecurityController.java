@@ -576,8 +576,8 @@ public class SecurityController extends BaseController {
 
         Money inSecurityCurrency = securityCurrencyConverter.convert(valuationDate, marketValue);
         Money inBase = baseConverter.convert(valuationDate, marketValue);
-        dto.setTotalHoldingValueBaseCurrency(inBase.getAmount() / Values.Money.factor());
-        dto.setTotalHoldingValueSecurityCurrency(inSecurityCurrency.getAmount() / Values.Money.factor());
+        dto.setTotalHoldingValueBaseCurrency(inBase.getAmount() / Values.Money.divider());
+        dto.setTotalHoldingValueSecurityCurrency(inSecurityCurrency.getAmount() / Values.Money.divider());
     }
 
     /**
@@ -636,15 +636,15 @@ public class SecurityController extends BaseController {
                 if (sumOfDividends != null) {
                     // Convert to base currency
                     Money dividendsInBase = baseConverter.convert(today, sumOfDividends);
-                    dto.setTotalEarnings(dividendsInBase.getAmount() / Values.Money.factor());
+                    dto.setTotalEarnings(dividendsInBase.getAmount() / Values.Money.divider());
                 }
                 
                 // Set all-time unrealized gains
                 Money capitalGainsSecurityCurrency = record.getUnrealizedGainsOnHoldingsFifo();
                 Money capitalGainsBaseCurrency = baseConverter.convert(today, capitalGainsSecurityCurrency);
                 dto.setUnrealizedGainsAllTimeSecurityCurrency(
-                                capitalGainsSecurityCurrency.getAmount() / Values.Money.factor());
-                dto.setUnrealizedGainsAllTime(capitalGainsBaseCurrency.getAmount() / Values.Money.factor());
+                                capitalGainsSecurityCurrency.getAmount() / Values.Money.divider());
+                dto.setUnrealizedGainsAllTime(capitalGainsBaseCurrency.getAmount() / Values.Money.divider());
                 
             } else {
                 logger.warn("No All-Time performance record found for security: {}", security.getName());
@@ -658,8 +658,8 @@ public class SecurityController extends BaseController {
                 Money capitalGainsSecurityCurrency = ytdRecord.getUnrealizedGainsOnHoldingsFifo();
                 Money capitalGainsBaseCurrency = baseConverter.convert(today, capitalGainsSecurityCurrency);
                 dto.setUnrealizedGainsYTDSecurityCurrency(
-                                capitalGainsSecurityCurrency.getAmount() / Values.Money.factor());
-                dto.setUnrealizedGainsYTD(capitalGainsBaseCurrency.getAmount() / Values.Money.factor());
+                                capitalGainsSecurityCurrency.getAmount() / Values.Money.divider());
+                dto.setUnrealizedGainsYTD(capitalGainsBaseCurrency.getAmount() / Values.Money.divider());
             } else {
                 logger.warn("No YTD performance record found for security: {}", security.getName());
             }
@@ -671,8 +671,8 @@ public class SecurityController extends BaseController {
                 Money capitalGainsSecurityCurrency = dailyRecord.getUnrealizedGainsOnHoldingsFifo();
                 Money capitalGainsBaseCurrency = baseConverter.convert(today, capitalGainsSecurityCurrency);
                 dto.setUnrealizedGainsDailySecurityCurrency(
-                                capitalGainsSecurityCurrency.getAmount() / Values.Money.factor());
-                dto.setUnrealizedGainsDaily(capitalGainsBaseCurrency.getAmount() / Values.Money.factor());
+                                capitalGainsSecurityCurrency.getAmount() / Values.Money.divider());
+                dto.setUnrealizedGainsDaily(capitalGainsBaseCurrency.getAmount() / Values.Money.divider());
 
                 double dailyReturn = dailyRecord.getTrueTimeWeightedRateOfReturn();
                 if (Double.isFinite(dailyReturn)) {

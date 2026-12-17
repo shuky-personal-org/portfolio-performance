@@ -182,6 +182,29 @@ public class PerformanceCalculationWidgetData {
         return TableLayout.FULL;
     }
     
+    static final List<CategoryType> REDUCED_FIRST = List.of(CategoryType.INITIAL_VALUE, CategoryType.CAPITAL_GAINS,
+                    CategoryType.FOREX_CAPITAL_GAINS, CategoryType.REALIZED_CAPITAL_GAINS);
+    static final List<CategoryType> REDUCED_OTHER = List.of(CategoryType.EARNINGS, CategoryType.FEES,
+                    CategoryType.TAXES, CategoryType.CURRENCY_GAINS);
+    static final List<CategoryType> REDUCED_LAST = List.of(CategoryType.TRANSFERS, CategoryType.FINAL_VALUE);
+    static final List<CategoryType> RELEVANT = List.of(CategoryType.CAPITAL_GAINS, CategoryType.FOREX_CAPITAL_GAINS,
+                    CategoryType.REALIZED_CAPITAL_GAINS, CategoryType.EARNINGS, CategoryType.FEES,
+                    CategoryType.TAXES, CategoryType.CURRENCY_GAINS);
+
+    /** The snapshot's categories are in CategoryType order, one per type. */
+    static Category byType(List<Category> all, CategoryType type)
+    {
+        return all.get(type.ordinal());
+    }
+
+    static List<Category> byTypes(List<Category> all, List<CategoryType> types)
+    {
+        List<Category> answer = new ArrayList<>();
+        for (CategoryType type : types)
+            answer.add(byType(all, type));
+        return answer;
+    }
+
     private List<Map<String, Object>> createFullCategories(ClientPerformanceSnapshot snapshot) {
         List<Map<String, Object>> categories = new ArrayList<>();
         
@@ -196,19 +219,14 @@ public class PerformanceCalculationWidgetData {
         List<Map<String, Object>> categories = new ArrayList<>();
         List<Category> allCategories = snapshot.getCategories();
         
-        int showFirstXItems = 3;
-        int showLastXItems = 2;
-        int count = CategoryType.values().length;
-        
-        // Add first 3 items
-        for (int i = 0; i < showFirstXItems; i++) {
-            categories.add(createCategoryData(allCategories.get(i), snapshot));
-        }
+        // select by CategoryType, not by position: FOREX_CAPITAL_GAINS shifts the lines (G-F1)
+        for (CategoryType type : REDUCED_FIRST)
+            categories.add(createCategoryData(byType(allCategories, type), snapshot));
         
         // Calculate and add "Other Movements" category
         Money misc = sumCategoryValuations(
                 snapshot.getValue(CategoryType.INITIAL_VALUE).getCurrencyCode(),
-                allCategories.subList(showFirstXItems, count - showLastXItems));
+                byTypes(allCategories, REDUCED_OTHER));
         
         Map<String, Object> miscCategory = new HashMap<>();
         miscCategory.put("sign", "+");
@@ -218,10 +236,8 @@ public class PerformanceCalculationWidgetData {
         miscCategory.put("currency", misc.getCurrencyCode());
         categories.add(miscCategory);
         
-        // Add last 2 items
-        for (int i = count - showLastXItems; i < count; i++) {
-            categories.add(createCategoryData(allCategories.get(i), snapshot));
-        }
+        for (CategoryType type : REDUCED_LAST)
+            categories.add(createCategoryData(byType(allCategories, type), snapshot));
         
         return categories;
     }
@@ -240,15 +256,14 @@ public class PerformanceCalculationWidgetData {
         categories.add(header);
         
         // Categories 1-6 (relevant transactions)
-        for (int i = 1; i < 7; i++) {
-            categories.add(createCategoryData(allCategories.get(i), snapshot));
-        }
+        for (CategoryType type : RELEVANT)
+            categories.add(createCategoryData(byType(allCategories, type), snapshot));
         
         // Footer
         LocalDate endDate = snapshot.getEndClientSnapshot().getTime();
         Money totalRelevantTransactions = sumCategoryValuations(
                 snapshot.getValue(CategoryType.INITIAL_VALUE).getCurrencyCode(),
-                allCategories.subList(1, 7));
+                byTypes(allCategories, RELEVANT));
         
         Map<String, Object> footer = new HashMap<>();
         footer.put("sign", "=");
@@ -311,7 +326,7 @@ public class PerformanceCalculationWidgetData {
         return positionsData;
     }
     
-    private Money sumCategoryValuations(String currencyCode, List<Category> categories) {
+    static Money sumCategoryValuations(String currencyCode, List<Category> categories) {
         MutableMoney totalMoney = MutableMoney.of(currencyCode);
         
         for (Category category : categories) {

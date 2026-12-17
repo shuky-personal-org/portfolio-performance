@@ -112,7 +112,9 @@ import java.util.stream.Collectors;
 
             // Calculate accumulated percentages for unrealized capital gains
             // Use portfolio value (adjusted for transfers) as the base for return calculation
-            long unrealizedGainsChange = unrealizedCapitalGains[index];
+            // the unrealized and realized gains include the currency part, which is
+            // reported by its own series: subtract it so the series do not add up twice
+            long unrealizedGainsChange = unrealizedCapitalGains[index] - unrealizedForexGains[index];
             long baseValueUnrealized = valuation + inboundTransferals[index];
             if (baseValueUnrealized > 0)
             {
@@ -125,7 +127,7 @@ import java.util.stream.Collectors;
             }
 
             // Calculate accumulated percentages for realized capital gains
-            long realizedGainsChange = realizedCapitalGains[index];
+            long realizedGainsChange = realizedCapitalGains[index] - realizedForexGains[index];
             long baseValueRealized = valuation + inboundTransferals[index];
             if (baseValueRealized > 0)
             {

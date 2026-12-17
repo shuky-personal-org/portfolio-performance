@@ -186,13 +186,11 @@ public class EarningController extends BaseController {
             // Sort by date (most recent first)
             earnings.sort((a, b) -> b.getDateTime().compareTo(a.getDateTime()));
             
-            // Calculate totals in base currency (for consistent aggregation across currencies)
-            double totalAmountInBaseCurrency = earnings.stream()
-                .mapToDouble(EarningsTransactionDto::getAmountInBaseCurrency)
-                .sum();
-            double totalGrossValueInBaseCurrency = earnings.stream()
-                .mapToDouble(EarningsTransactionDto::getGrossValueInBaseCurrency)
-                .sum();
+            // Calculate totals in base currency (for consistent aggregation across currencies).
+            // An interest charge reduces the earnings (G-F2).
+            double totalAmountInBaseCurrency = netTotal(earnings, EarningsTransactionDto::getAmountInBaseCurrency);
+            double totalGrossValueInBaseCurrency = netTotal(earnings,
+                EarningsTransactionDto::getGrossValueInBaseCurrency);
             double totalTaxesInBaseCurrency = earnings.stream()
                 .mapToDouble(EarningsTransactionDto::getTaxesInBaseCurrency)
                 .sum();
@@ -289,5 +287,17 @@ public class EarningController extends BaseController {
             "Not implemented", 
             "Earnings transaction deletion not yet implemented");
     }
-}
 
+    /** Sum of a value over the earnings; an interest charge is subtracted (G-F2). */
+    static double netTotal(List<EarningsTransactionDto> list,
+                    java.util.function.ToDoubleFunction<EarningsTransactionDto> value)
+    {
+        return list.stream().mapToDouble(e -> earningsSign(e) * value.applyAsDouble(e)).sum();
+    }
+
+    /** -1 for an interest charge (it reduces earnings), +1 otherwise. */
+    static int earningsSign(EarningsTransactionDto dto)
+    {
+        return AccountTransaction.Type.INTEREST_CHARGE.name().equals(dto.getType()) ? -1 : 1;
+    }
+}

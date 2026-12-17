@@ -225,10 +225,8 @@ public class AccountsController extends BaseController {
             
             while (!currentDate.isAfter(end)) {
                 AccountSnapshot snapshot = AccountSnapshot.create(account, converter, currentDate);
-                Money funds = snapshot.getFunds();
-                
-                // Convert to double value
-                double value = funds.getAmount() / Values.Amount.divider();
+                // the series is labelled with the account currency, so use the unconverted funds (G-F5)
+                double value = accountValue(snapshot);
                 
                 valuePoints.add(new ValueDataPointDto(currentDate, value));
                 currentDate = currentDate.plusDays(1);
@@ -612,5 +610,10 @@ public class AccountsController extends BaseController {
 
         return dto;
     }
-}
 
+    /** Funds in the account's own currency, matching the series label (G-F5). */
+    static double accountValue(AccountSnapshot snapshot)
+    {
+        return snapshot.getUnconvertedFunds().getAmount() / Values.Amount.divider();
+    }
+}

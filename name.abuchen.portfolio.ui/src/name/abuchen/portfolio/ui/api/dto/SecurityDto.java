@@ -29,15 +29,15 @@ public class SecurityDto {
     // Holdings information
     private Double sharesHeld;
     private Double avgPricePerShare;
-    private Long totalHoldingValueSecurityCurrency;
-    private Long totalHoldingValueBaseCurrency;
-    private Long unrealizedGainsAllTime;
-    private Long unrealizedGainsAllTimeSecurityCurrency;
-    private Long unrealizedGainsYTD;
-    private Long unrealizedGainsYTDSecurityCurrency;
-    private Long unrealizedGainsDaily;
-    private Long unrealizedGainsDailySecurityCurrency;
-    private Long totalEarnings;
+    private Double totalHoldingValueSecurityCurrency;
+    private Double totalHoldingValueBaseCurrency;
+    private Double unrealizedGainsAllTime;
+    private Double unrealizedGainsAllTimeSecurityCurrency;
+    private Double unrealizedGainsYTD;
+    private Double unrealizedGainsYTDSecurityCurrency;
+    private Double unrealizedGainsDaily;
+    private Double unrealizedGainsDailySecurityCurrency;
+    private Double totalEarnings;
     
     // Constructors
     public SecurityDto() {}
@@ -200,75 +200,75 @@ public class SecurityDto {
         this.avgPricePerShare = avgPricePerShare;
     }
     
-    public Long getTotalHoldingValueSecurityCurrency() {
+    public Double getTotalHoldingValueSecurityCurrency() {
         return totalHoldingValueSecurityCurrency;
     }
     
-    public void setTotalHoldingValueSecurityCurrency(Long totalHoldingValueSecurityCurrency) {
+    public void setTotalHoldingValueSecurityCurrency(Double totalHoldingValueSecurityCurrency) {
         this.totalHoldingValueSecurityCurrency = totalHoldingValueSecurityCurrency;
     }
     
-    public Long getTotalHoldingValueBaseCurrency() {
+    public Double getTotalHoldingValueBaseCurrency() {
         return totalHoldingValueBaseCurrency;
     }
     
-    public void setTotalHoldingValueBaseCurrency(Long totalHoldingValueBaseCurrency) {
+    public void setTotalHoldingValueBaseCurrency(Double totalHoldingValueBaseCurrency) {
         this.totalHoldingValueBaseCurrency = totalHoldingValueBaseCurrency;
     }
     
-    public Long getUnrealizedGainsAllTime() {
+    public Double getUnrealizedGainsAllTime() {
         return unrealizedGainsAllTime;
     }
     
-    public void setUnrealizedGainsAllTime(Long unrealizedGainsAllTime) {
+    public void setUnrealizedGainsAllTime(Double unrealizedGainsAllTime) {
         this.unrealizedGainsAllTime = unrealizedGainsAllTime;
     }
 
-    public Long getUnrealizedGainsAllTimeSecurityCurrency() {
+    public Double getUnrealizedGainsAllTimeSecurityCurrency() {
         return unrealizedGainsAllTimeSecurityCurrency;
     }
 
-    public void setUnrealizedGainsAllTimeSecurityCurrency(Long unrealizedGainsAllTimeSecurityCurrency) {
+    public void setUnrealizedGainsAllTimeSecurityCurrency(Double unrealizedGainsAllTimeSecurityCurrency) {
         this.unrealizedGainsAllTimeSecurityCurrency = unrealizedGainsAllTimeSecurityCurrency;
     }
     
-    public Long getUnrealizedGainsYTD() {
+    public Double getUnrealizedGainsYTD() {
         return unrealizedGainsYTD;
     }
     
-    public void setUnrealizedGainsYTD(Long unrealizedGainsYTD) {
+    public void setUnrealizedGainsYTD(Double unrealizedGainsYTD) {
         this.unrealizedGainsYTD = unrealizedGainsYTD;
     }
 
-    public Long getUnrealizedGainsYTDSecurityCurrency() {
+    public Double getUnrealizedGainsYTDSecurityCurrency() {
         return unrealizedGainsYTDSecurityCurrency;
     }
 
-    public void setUnrealizedGainsYTDSecurityCurrency(Long unrealizedGainsYTDSecurityCurrency) {
+    public void setUnrealizedGainsYTDSecurityCurrency(Double unrealizedGainsYTDSecurityCurrency) {
         this.unrealizedGainsYTDSecurityCurrency = unrealizedGainsYTDSecurityCurrency;
     }
     
-    public Long getUnrealizedGainsDaily() {
+    public Double getUnrealizedGainsDaily() {
         return unrealizedGainsDaily;
     }
     
-    public void setUnrealizedGainsDaily(Long unrealizedGainsDaily) {
+    public void setUnrealizedGainsDaily(Double unrealizedGainsDaily) {
         this.unrealizedGainsDaily = unrealizedGainsDaily;
     }
 
-    public Long getUnrealizedGainsDailySecurityCurrency() {
+    public Double getUnrealizedGainsDailySecurityCurrency() {
         return unrealizedGainsDailySecurityCurrency;
     }
 
-    public void setUnrealizedGainsDailySecurityCurrency(Long unrealizedGainsDailySecurityCurrency) {
+    public void setUnrealizedGainsDailySecurityCurrency(Double unrealizedGainsDailySecurityCurrency) {
         this.unrealizedGainsDailySecurityCurrency = unrealizedGainsDailySecurityCurrency;
     }
     
-    public Long getTotalEarnings() {
+    public Double getTotalEarnings() {
         return totalEarnings;
     }
     
-    public void setTotalEarnings(Long totalEarnings) {
+    public void setTotalEarnings(Double totalEarnings) {
         this.totalEarnings = totalEarnings;
     }
 }
