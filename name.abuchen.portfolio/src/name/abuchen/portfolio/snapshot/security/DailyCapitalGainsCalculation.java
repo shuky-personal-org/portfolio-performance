@@ -4,27 +4,26 @@ import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.Iterator;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.stream.Collectors;
+import java.util.Set;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 
 import name.abuchen.portfolio.model.Client;
+import name.abuchen.portfolio.model.CrossEntry;
 import name.abuchen.portfolio.model.Portfolio;
 import name.abuchen.portfolio.model.PortfolioTransaction;
 import name.abuchen.portfolio.model.Security;
 import name.abuchen.portfolio.model.SecurityPrice;
-import name.abuchen.portfolio.model.TransactionOwner;
 import name.abuchen.portfolio.money.CurrencyConverter;
 import name.abuchen.portfolio.money.Money;
-import name.abuchen.portfolio.money.MoneyCollectors;
 import name.abuchen.portfolio.money.Values;
-import name.abuchen.portfolio.PortfolioLog;
-import name.abuchen.portfolio.snapshot.trail.TrailRecord;
 import name.abuchen.portfolio.util.Interval;
 import name.abuchen.portfolio.snapshot.ClientSnapshot;
+import name.abuchen.portfolio.snapshot.PortfolioSnapshot;
 import name.abuchen.portfolio.snapshot.SecurityPosition;
 
 
@@ -73,30 +72,41 @@ public class DailyCapitalGainsCalculation
     {
         private long previousGain;
         private long previousFxGain;
-        private List<FifoItem> fifoQueue;
 
         /**
-         * Shares actually held (across all portfolios), which can be negative
-         * for short positions. The FIFO inventory can differ from it: a short
-         * sale books its proceeds without a lot, and the purchase that covers
-         * it adds a lot without shares being held (see 92ee2d431).
+         * The lots of all portfolios in FIFO order, each tagged with the
+         * portfolio that holds it (as CapitalGainsCalculation keeps one list
+         * with the owner of each line item): a sale consumes the oldest lots
+         * of its own portfolio, a transfer moves lots to the target portfolio
+         * and keeps their place in the list (G-C2).
          */
-        private long sharesHeld;
+        private final List<FifoItem> fifoQueue = new ArrayList<>();
 
         /**
-         * Shares sold short and not covered yet. A purchase covers them first
-         * (FIFO): its cost for those shares is booked against the realized
-         * gain of the short sale and it adds no lot for them.
+         * Shares actually held per portfolio, which can be negative for short
+         * positions. The FIFO inventory can differ from it: a short sale books
+         * its proceeds without a lot, and the purchase that covers it adds a
+         * lot without shares being held (see 92ee2d431).
          */
-        private long openShortShares;
+        private final Map<Portfolio, Long> sharesHeld = new HashMap<>();
 
-        public SecurityCalculationData()
+        /**
+         * Shares sold short and not covered yet, per portfolio (as
+         * CapitalGainsCalculation since INT-393). A purchase in the same
+         * portfolio covers them first (FIFO): its cost for those shares is
+         * booked against the realized gain of the short sale and it adds no
+         * lot for them.
+         */
+        private final Map<Portfolio, Long> openShortShares = new HashMap<>();
+
+        /**
+         * The shares that are valued: the long positions of the portfolios
+         * (a short position has no market value, as upstream values only the
+         * positions with shares > 0 at the end of the interval).
+         */
+        private long valuedShares()
         {
-            this.previousGain = 0;
-            this.previousFxGain = 0;
-            this.fifoQueue = new ArrayList<>();
-            this.sharesHeld = 0;
-            this.openShortShares = 0;
+            return sharesHeld.values().stream().mapToLong(shares -> Math.max(0, shares)).sum();
         }
     }
 
@@ -105,6 +115,8 @@ public class DailyCapitalGainsCalculation
      */
     private static class FifoItem
     {
+        /** the portfolio that holds the lot */
+        private final Portfolio owner;
         private final LocalDate date;
         private long remainingShares;
         private long remainingValue;
@@ -117,9 +129,10 @@ public class DailyCapitalGainsCalculation
         private long remainingValueForex;
         private final PortfolioTransaction transaction;
 
-        public FifoItem(LocalDate date, long shares, long convertedGrossValueAmount, long grossValueForexAmount,
-                        PortfolioTransaction transaction)
+        public FifoItem(Portfolio owner, LocalDate date, long shares, long convertedGrossValueAmount,
+                        long grossValueForexAmount, PortfolioTransaction transaction)
         {
+            this.owner = owner;
             this.date = date;
             this.remainingShares = shares;
             this.remainingValue = convertedGrossValueAmount;
@@ -182,30 +195,44 @@ public class DailyCapitalGainsCalculation
         // Initialize current positions at interval start
         initializeCurrentPositions(securities, securitiesCalculationData);
 
-        // Group transactions across all portfolios date range, sorted by date
-        Map<LocalDate, List<PortfolioTransaction>> transactionsByDate = client.getPortfolios().stream()
-            .flatMap(portfolio -> portfolio.getTransactions().stream())
-            .filter(transaction -> transaction.getSecurity() != null)
-            .filter(transaction -> securities.contains(transaction.getSecurity()))
-            .filter(transaction -> {
-                LocalDate transactionDate = transaction.getDateTime().toLocalDate();
-                return !transactionDate.isBefore(interval.getStart()) && !transactionDate.isAfter(interval.getEnd());
-            })
-            .sorted((t1, t2) -> t1.getDateTime().compareTo(t2.getDateTime()))
-            .collect(Collectors.groupingBy(
-                transaction -> transaction.getDateTime().toLocalDate(),
-                Collectors.toList()
-            ));
+        // Group the transactions of all portfolios by day and security, in
+        // portfolio order (as SecurityPerformanceSnapshotBuilder collects the
+        // line items). The interval is half-open, (start, end], as in
+        // Interval#contains: the transactions dated on the start day are
+        // already in the start snapshot (G-C7).
+        Set<Security> securitySet = new HashSet<>(securities);
+        Map<LocalDate, Map<Security, List<DayItem>>> transactionsByDate = new HashMap<>();
+        for (Portfolio portfolio : client.getPortfolios())
+        {
+            for (PortfolioTransaction transaction : portfolio.getTransactions())
+            {
+                if (transaction.getSecurity() == null || !securitySet.contains(transaction.getSecurity()))
+                    continue;
+                if (!interval.contains(transaction.getDateTime()))
+                    continue;
+
+                transactionsByDate
+                                .computeIfAbsent(transaction.getDateTime().toLocalDate(),
+                                                d -> new LinkedHashMap<>())
+                                .computeIfAbsent(transaction.getSecurity(), s -> new ArrayList<>())
+                                .add(new DayItem(portfolio, transaction,
+                                                CalculationLineItem.of(portfolio, transaction)));
+            }
+        }
+
+        // the same order within a day as upstream (G-C3): by time if both
+        // transactions have one, otherwise inbound, transfers, outbound; the
+        // sort is stable, so portfolio order breaks ties
+        CalculationLineItemComparator order = new CalculationLineItemComparator();
 
         // Iterate through each day in the interval
         LocalDate currentDate = interval.getStart();
         
         while (!currentDate.isAfter(interval.getEnd()))
         {
-            // 1. Get all transactions for this day and group by security
-            List<PortfolioTransaction> dayTransactions = transactionsByDate.getOrDefault(currentDate, new ArrayList<>());
-            Map<Security, List<PortfolioTransaction>> transactionsBySecurity = dayTransactions.stream()
-                .collect(Collectors.groupingBy(PortfolioTransaction::getSecurity));
+            // 1. Get all transactions for this day, grouped by security
+            Map<Security, List<DayItem>> transactionsBySecurity = transactionsByDate.getOrDefault(currentDate,
+                            Map.of());
 
             // 2. Process each security: transactions first, then unrealized gains
             for (Security security : securities)
@@ -213,9 +240,12 @@ public class DailyCapitalGainsCalculation
                 SecurityCalculationData securityData = securitiesCalculationData.computeIfAbsent(security, s -> new SecurityCalculationData());
                 
                 // Process all transactions for this security on this day
-                for (PortfolioTransaction transaction : transactionsBySecurity.getOrDefault(security, new ArrayList<>()))
+                List<DayItem> items = transactionsBySecurity.get(security);
+                if (items != null)
                 {
-                    processTransaction(transaction, currentDate, securityData);
+                    items.sort((i1, i2) -> order.compare(i1.lineItem(), i2.lineItem()));
+                    for (DayItem item : items)
+                        processTransaction(item.portfolio(), item.transaction(), currentDate, securityData);
                 }
                 
                 // Calculate unrealized gains for this security on this day
@@ -227,56 +257,56 @@ public class DailyCapitalGainsCalculation
     }
 
     /**
-     * Initialize FIFO queues with existing positions from one day before the interval start date.
-     * This ensures we have the correct starting point for unrealized gains calculation.
+     * A transaction of one day with its portfolio and the line item upstream
+     * sorts by.
+     */
+    private record DayItem(Portfolio portfolio, PortfolioTransaction transaction, CalculationLineItem lineItem)
+    {
+    }
+
+    /**
+     * Initialize the FIFO queues with the positions of each portfolio at the
+     * interval start (the snapshot includes the transactions dated on the
+     * start day), as upstream adds one valuation at start per portfolio.
      */
     private void initializeCurrentPositions(List<Security> securities, Map<Security, SecurityCalculationData> securitiesCalculationData)
     {
-        LocalDate oneDayBeforeInterval = interval.getStart();
-        
-        // Get client snapshot for the day before interval starts
-        ClientSnapshot snapshot = ClientSnapshot.create(client, converter, oneDayBeforeInterval);
-        
-        for (Security security : securities)
+        LocalDate intervalStart = interval.getStart();
+        Set<Security> securitySet = new HashSet<>(securities);
+
+        ClientSnapshot snapshot = ClientSnapshot.create(client, converter, intervalStart);
+
+        for (PortfolioSnapshot portfolioSnapshot : snapshot.getPortfolios())
         {
-            SecurityCalculationData securityData = securitiesCalculationData.computeIfAbsent(security, s -> new SecurityCalculationData());
-            
-            // Get current position for this security from the snapshot
-            // Use the joint portfolio to get positions by security
-            SecurityPosition position = snapshot.getJointPortfolio().getPositionsBySecurity().get(security);
-            
-            if (position != null && position.getShares() != 0)
+            Portfolio portfolio = portfolioSnapshot.getPortfolio();
+
+            for (SecurityPosition position : portfolioSnapshot.getPositions())
             {
+                Security security = position.getSecurity();
                 long currentShares = position.getShares();
-                securityData.sharesHeld = currentShares;
+                if (!securitySet.contains(security) || currentShares == 0)
+                    continue;
+
+                SecurityCalculationData securityData = securitiesCalculationData.computeIfAbsent(security,
+                                s -> new SecurityCalculationData());
+                securityData.sharesHeld.merge(portfolio, currentShares, Long::sum);
 
                 // a short position at the start has no lot (its proceeds
                 // were booked before the interval); a purchase in the
                 // interval covers it
                 if (currentShares < 0)
                 {
-                    securityData.openShortShares = -currentShares;
+                    securityData.openShortShares.merge(portfolio, -currentShares, Long::sum);
                     continue;
                 }
 
-                // Create a FifoItem representing the current position
-                // We'll use the current market value as the basis for unrealized gains calculation
-
-                // Calculate the current value using the position's price
-                // (in the security's currency)
+                // the position valued at the start (in the security's
+                // currency) is the cost basis of the lot
                 Money currentValue = position.calculateValue();
-                Money convertedValue = converter.convert(oneDayBeforeInterval, currentValue);
-                long currentValueAmount = convertedValue.getAmount();
-                
-                // Create FifoItem for the current position
-                FifoItem currentPosition = new FifoItem(
-                    oneDayBeforeInterval,    // buy date (one day before interval)
-                    currentShares,           // original shares
-                    currentValueAmount,      // original value
-                    currentValue.getAmount(), // original value in the security's currency
-                    null);                   // no specific transaction for starting position
-                
-                securityData.fifoQueue.add(currentPosition);
+                Money convertedValue = converter.convert(intervalStart, currentValue);
+
+                securityData.fifoQueue.add(new FifoItem(portfolio, intervalStart, currentShares,
+                                convertedValue.getAmount(), currentValue.getAmount(), null));
             }
         }
     }
@@ -284,36 +314,107 @@ public class DailyCapitalGainsCalculation
     /**
      * Process a single transaction and update the FIFO queue for its security.
      */
-    private void processTransaction(PortfolioTransaction transaction, LocalDate transactionDate, SecurityCalculationData securityData)
+    private void processTransaction(Portfolio portfolio, PortfolioTransaction transaction, LocalDate transactionDate,
+                    SecurityCalculationData securityData)
     {
-        // prefer the exchange rate recorded on the transaction (via
-        // getGrossValue(converter)) over the historic day rate of the
-        // exchange-rate provider, in both the term and the security currency
-        // (as CapitalGainsCalculation does since 2566fd355)
-        Money convertedGrossValue = transaction.getGrossValue(converter);
-        String securityCurrency = transaction.getSecurity().getCurrencyCode();
-        Money grossValueForex = termCurrency.equals(securityCurrency) ? convertedGrossValue
-                        : transaction.getGrossValue(converter.with(securityCurrency));
-
         switch (transaction.getType())
         {
             case BUY:
             case DELIVERY_INBOUND:
-                processPurchase(transaction, transactionDate, securityData, convertedGrossValue, grossValueForex);
-                securityData.sharesHeld += transaction.getShares();
+                processPurchase(portfolio, transaction, transactionDate, securityData, grossValue(transaction),
+                                grossValueForex(transaction));
+                securityData.sharesHeld.merge(portfolio, transaction.getShares(), Long::sum);
                 break;
 
             case SELL:
             case DELIVERY_OUTBOUND:
-                processRealizedGains(transaction, transactionDate, securityData, convertedGrossValue,
-                                grossValueForex);
-                securityData.sharesHeld -= transaction.getShares();
+                processRealizedGains(portfolio, transaction, transactionDate, securityData, grossValue(transaction),
+                                grossValueForex(transaction));
+                securityData.sharesHeld.merge(portfolio, -transaction.getShares(), Long::sum);
+                break;
+
+            case TRANSFER_IN:
+                processTransferIn(portfolio, transaction, transactionDate, securityData);
+                securityData.sharesHeld.merge(portfolio, transaction.getShares(), Long::sum);
+                break;
+
+            case TRANSFER_OUT:
+                // the lots move with the TRANSFER_IN (as upstream)
+                securityData.sharesHeld.merge(portfolio, -transaction.getShares(), Long::sum);
                 break;
 
             default:
-                // transfers between portfolios do not change the holdings
-                // of the client
                 break;
+        }
+    }
+
+    /**
+     * The gross value in the term currency. Prefers the exchange rate recorded
+     * on the transaction (via getGrossValue(converter)) over the historic day
+     * rate of the exchange-rate provider (as CapitalGainsCalculation does
+     * since 2566fd355).
+     */
+    private Money grossValue(PortfolioTransaction transaction)
+    {
+        return transaction.getGrossValue(converter);
+    }
+
+    /** The gross value in the security's currency (see {@link #grossValue}). */
+    private Money grossValueForex(PortfolioTransaction transaction)
+    {
+        String securityCurrency = transaction.getSecurity().getCurrencyCode();
+        return termCurrency.equals(securityCurrency) ? transaction.getGrossValue(converter)
+                        : transaction.getGrossValue(converter.with(securityCurrency));
+    }
+
+    /**
+     * Moves the oldest lots of the source portfolio to the target portfolio,
+     * as CapitalGainsCalculation does for TRANSFER_IN: the moved part keeps
+     * its cost basis and its place in the FIFO order (G-C2). Open short
+     * shares do not move (as upstream).
+     */
+    private void processTransferIn(Portfolio target, PortfolioTransaction transaction, LocalDate transactionDate,
+                    SecurityCalculationData securityData)
+    {
+        CrossEntry crossEntry = transaction.getCrossEntry();
+        if (crossEntry == null)
+            return;
+        Object source = crossEntry.getCrossOwner(transaction);
+
+        long moved = transaction.getShares();
+
+        // iterate on a copy because the list is changed
+        for (FifoItem entry : new ArrayList<>(securityData.fifoQueue))
+        {
+            if (moved <= 0)
+                break;
+
+            if (entry.getRemainingShares() <= 0 || !entry.owner.equals(source))
+                continue;
+
+            long n = Math.min(moved, entry.getRemainingShares());
+            long transferredValue = Math.round(n / (double) entry.getRemainingShares() * entry.getRemainingValue());
+            long transferredValueForex = Math
+                            .round(n / (double) entry.getRemainingShares() * entry.getRemainingValueForex());
+
+            FifoItem transfer = new FifoItem(target, transactionDate, n, transferredValue, transferredValueForex,
+                            transaction);
+
+            int index = securityData.fifoQueue.indexOf(entry);
+            securityData.fifoQueue.add(index + 1, transfer);
+
+            if (n == entry.getRemainingShares())
+            {
+                securityData.fifoQueue.remove(index);
+            }
+            else
+            {
+                entry.reduceShares(n);
+                entry.reduceValue(transferredValue);
+                entry.reduceValueForex(transferredValueForex);
+            }
+
+            moved -= n;
         }
     }
 
@@ -324,14 +425,14 @@ public class DailyCapitalGainsCalculation
      * as realized gain at the short sale. A covered short therefore ends with
      * realized = proceeds - cover cost and no unrealized gain (INT-390).
      */
-    private void processPurchase(PortfolioTransaction transaction, LocalDate transactionDate,
+    private void processPurchase(Portfolio portfolio, PortfolioTransaction transaction, LocalDate transactionDate,
                     SecurityCalculationData securityData, Money convertedGrossValue, Money grossValueForex)
     {
         long shares = transaction.getShares();
         long value = convertedGrossValue.getAmount();
         long valueForex = grossValueForex.getAmount();
 
-        long covered = Math.min(shares, securityData.openShortShares);
+        long covered = Math.min(shares, securityData.openShortShares.getOrDefault(portfolio, 0L));
         if (covered > 0)
         {
             long coverCost = Math.round((double) covered / shares * value);
@@ -343,20 +444,21 @@ public class DailyCapitalGainsCalculation
                             .addCapitalGains(Money.of(termCurrency, -coverCost));
             book(transaction.getSecurity(), transactionDate, 0, -coverCost);
 
-            securityData.openShortShares -= covered;
+            securityData.openShortShares.merge(portfolio, -covered, Long::sum);
             value -= coverCost;
             valueForex -= coverCostForex;
         }
 
         long remaining = shares - covered;
         if (remaining > 0)
-            securityData.fifoQueue.add(new FifoItem(transactionDate, remaining, value, valueForex, transaction));
+            securityData.fifoQueue
+                            .add(new FifoItem(portfolio, transactionDate, remaining, value, valueForex, transaction));
     }
 
     /**
      * Process a sell transaction and calculate realized gains using FIFO logic.
      */
-    private void processRealizedGains(PortfolioTransaction transaction, LocalDate transactionDate, 
+    private void processRealizedGains(Portfolio portfolio, PortfolioTransaction transaction, LocalDate transactionDate,
                                       SecurityCalculationData securityData, Money convertedGrossValue,
                                       Money grossValueForex)
     {
@@ -371,13 +473,14 @@ public class DailyCapitalGainsCalculation
         CapitalGainsRecord realizedGainsForDate = realizedGainsPerDay.computeIfAbsent(transactionDate, 
             date -> new CapitalGainsRecord(security, termCurrency));
 
-        // First, try to match against existing FIFO items
+        // First, try to match against the existing FIFO items of the same
+        // portfolio
         for (FifoItem fifoItem : securityData.fifoQueue)
         {
             if (sharesToSell <= 0)
                 break;
 
-            if (fifoItem.getRemainingShares() == 0)
+            if (fifoItem.getRemainingShares() == 0 || !fifoItem.owner.equals(portfolio))
                 continue;
 
             long sharesFromThisItem = Math.min(sharesToSell, fifoItem.getRemainingShares());
@@ -433,7 +536,7 @@ public class DailyCapitalGainsCalculation
             book(security, transactionDate, 0, shortSellingGain);
 
             // a later purchase covers these shares
-            securityData.openShortShares += sharesToSell;
+            securityData.openShortShares.merge(portfolio, sharesToSell, Long::sum);
         }
     }
 
@@ -467,8 +570,9 @@ public class DailyCapitalGainsCalculation
         // cover a short sale add no lot, so the FIFO inventory holds the same
         // shares; the shares held also guard the start-of-interval case. A
         // short position has no market value (as ClientSnapshotIterator and
-        // SecurityPosition#calculateValue)
-        long shares = Math.max(0, securityData.sharesHeld);
+        // SecurityPosition#calculateValue); the long positions are summed per
+        // portfolio, as upstream values each portfolio's position at the end
+        long shares = securityData.valuedShares();
 
         // Calculate the initial market value of the FIFO queue
         long initialMarketValue = securityData.fifoQueue.stream().mapToLong(item -> item.getRemainingValue()).sum();
@@ -485,7 +589,7 @@ public class DailyCapitalGainsCalculation
     private long calculateCurrentFxGain(Security security, LocalDate currentDate, SecurityCalculationData securityData) {
         // without a holding there is no currency gain on holdings (as
         // CapitalGainsCalculation, which needs a holding value at the end)
-        if (termCurrency.equals(security.getCurrencyCode()) || securityData.sharesHeld <= 0)
+        if (termCurrency.equals(security.getCurrencyCode()) || securityData.valuedShares() <= 0)
             return 0;
 
         // The cost basis of the FIFO queue in the security's currency, from
