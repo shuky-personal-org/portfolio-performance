@@ -558,7 +558,7 @@ public class PortfolioFileService {
             return files;
         }
         
-        try (Stream<Path> paths = Files.walk(portfolioDirectory)) {
+        try (Stream<Path> paths = walkPortfolioDirectory().stream()) {
             paths.filter(Files::isRegularFile)
                  .filter(path -> !isInDeletedDirectory(path))
                  .filter(this::isPortfolioFile)
@@ -1010,6 +1010,37 @@ public class PortfolioFileService {
     }
     
     /**
+     * Collect all files below the portfolio directory. Entries that vanish or
+     * cannot be read while scanning (e.g. temp files and the .previous copy
+     * being replaced by a concurrent atomic save) are skipped instead of
+     * failing the whole scan, as {@link Files#walk} would.
+     */
+    List<Path> walkPortfolioDirectory() throws IOException {
+        List<Path> result = new ArrayList<>();
+        Files.walkFileTree(portfolioDirectory, new java.nio.file.SimpleFileVisitor<Path>() {
+            @Override
+            public java.nio.file.FileVisitResult visitFile(Path file, java.nio.file.attribute.BasicFileAttributes attrs) {
+                result.add(file);
+                return java.nio.file.FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public java.nio.file.FileVisitResult visitFileFailed(Path file, IOException e) throws IOException {
+                if (file.equals(portfolioDirectory))
+                    throw e;
+                logger.debug("Skipping unreadable entry while scanning: {}", file);
+                return java.nio.file.FileVisitResult.CONTINUE;
+            }
+
+            @Override
+            public java.nio.file.FileVisitResult postVisitDirectory(Path dir, IOException e) {
+                return java.nio.file.FileVisitResult.CONTINUE;
+            }
+        });
+        return result;
+    }
+
+    /**
      * Find a file by its ID by scanning the portfolio directory.
      * 
      * @param fileId The file ID to search for
@@ -1027,7 +1058,7 @@ public class PortfolioFileService {
             throw new FileNotFoundException("Portfolio directory does not exist: " + portfolioDirectory);
         }
         
-        try (Stream<Path> paths = Files.walk(portfolioDirectory)) {
+        try (Stream<Path> paths = walkPortfolioDirectory().stream()) {
             return paths.filter(Files::isRegularFile)
                        .filter(path -> !isInDeletedDirectory(path))
                        .filter(this::isPortfolioFile)
