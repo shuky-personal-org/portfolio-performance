@@ -20,24 +20,18 @@ import name.abuchen.portfolio.snapshot.SecurityPosition;
 
 /* package */class CapitalGainsCalculationMovingAverage extends AbstractCapitalGainsCalculation
 {
+    private long heldShares = 0;
+    private long movingAverageNetCost = 0;
+    private long movingAverageNetCostForex = 0;
+
     /**
-     * Shares and average cost held in one portfolio. The moving average is
-     * kept per portfolio, like the FIFO: a sale in one portfolio never relieves
-     * the cost of another portfolio (INT-411, G-C8).
+     * Shares held per portfolio. Only the limit of a sale uses it (INT-411,
+     * G-C8): a sale larger than the holding of its own portfolio realizes the
+     * excess as short gain and relieves no more cost than that portfolio's
+     * shares, like the FIFO. The average cost stays pooled across portfolios
+     * (as upstream and {@code CostCalculation}).
      */
-    private static final class Holding
-    {
-        private long shares = 0;
-        private long cost = 0;
-        private long costForex = 0;
-    }
-
-    private final Map<TransactionOwner<?>, Holding> holdings = new HashMap<>();
-
-    private Holding holding(TransactionOwner<?> owner)
-    {
-        return holdings.computeIfAbsent(owner, o -> new Holding());
-    }
+    private final Map<TransactionOwner<?>, Long> sharesPerOwner = new HashMap<>();
 
     /**
      * Shares sold short and not covered yet. A purchase covers them first: the
@@ -66,10 +60,10 @@ import name.abuchen.portfolio.snapshot.SecurityPosition;
         Money value = valuation.getValue();
         Money converted = value.with(converter.at(valuation.getDateTime()));
 
-        var holding = holding(valuation.getOwner());
-        holding.cost += converted.getAmount();
-        holding.costForex += value.getAmount();
-        holding.shares += position.getShares();
+        movingAverageNetCost += converted.getAmount();
+        movingAverageNetCostForex += value.getAmount();
+        heldShares += position.getShares();
+        sharesPerOwner.merge(valuation.getOwner(), position.getShares(), Long::sum);
     }
 
     @Override
@@ -81,8 +75,6 @@ import name.abuchen.portfolio.snapshot.SecurityPosition;
 
         long netAmountForex = t.getGrossValue(converter.with(securityCurrency)).getAmount();
         long netAmount = t.getGrossValue(converter).getAmount();
-
-        var holding = holding(transactionItem.getOwner());
 
         switch (t.getType())
         {
@@ -108,15 +100,17 @@ import name.abuchen.portfolio.snapshot.SecurityPosition;
                     lotAmountForex -= coverCostForex;
                 }
 
-                holding.cost += lotAmount;
-                holding.costForex += lotAmountForex;
-                holding.shares += buyShares - covered;
+                movingAverageNetCost += lotAmount;
+                movingAverageNetCostForex += lotAmountForex;
+                heldShares += buyShares - covered;
+                sharesPerOwner.merge(transactionItem.getOwner(), buyShares - covered, Long::sum);
                 break;
 
             case SELL, DELIVERY_OUTBOUND:
                 long sold = t.getShares();
-                long relieved = Math.max(0, Math.min(sold, holding.shares));
-                long remaining = holding.shares - relieved;
+                long ownShares = sharesPerOwner.getOrDefault(transactionItem.getOwner(), 0L);
+                long relieved = Math.max(0, Math.min(sold, Math.min(ownShares, heldShares)));
+                long remaining = heldShares - relieved;
 
                 // a sale larger than the holding: the held shares relieve the
                 // average cost, the excess is a short sale whose proceeds are
@@ -132,10 +126,10 @@ import name.abuchen.portfolio.snapshot.SecurityPosition;
 
                 if (relieved > 0)
                 {
-                    averageCosts = relieved == holding.shares ? holding.cost
-                                    : Math.round(holding.cost / (double) holding.shares * relieved);
-                    averageCostsForex = relieved == holding.shares ? holding.costForex
-                                    : Math.round(holding.costForex / (double) holding.shares * relieved);
+                    averageCosts = relieved == heldShares ? movingAverageNetCost
+                                    : Math.round(movingAverageNetCost / (double) heldShares * relieved);
+                    averageCostsForex = relieved == heldShares ? movingAverageNetCostForex
+                                    : Math.round(movingAverageNetCostForex / (double) heldShares * relieved);
 
                     gain += relievedAmount - averageCosts;
 
@@ -175,9 +169,11 @@ import name.abuchen.portfolio.snapshot.SecurityPosition;
                 realizedCapitalGains.addCapitalGains(Money.of(termCurrency, gain));
                 realizedCapitalGains.addForexCaptialGains(Money.of(termCurrency, gainForex));
 
-                holding.cost -= averageCosts;
-                holding.costForex -= averageCostsForex;
-                holding.shares = remaining;
+                movingAverageNetCost -= averageCosts;
+                movingAverageNetCostForex -= averageCostsForex;
+                heldShares = remaining;
+                if (relieved > 0)
+                    sharesPerOwner.merge(transactionItem.getOwner(), -relieved, Long::sum);
 
                 // the excess of the sale is a short position that a later
                 // purchase covers
@@ -185,25 +181,16 @@ import name.abuchen.portfolio.snapshot.SecurityPosition;
                     openShortShares.merge(transactionItem.getOwner(), sold - relieved, Long::sum);
                 break;
             case TRANSFER_IN:
-                // the shares keep their average cost: move it from the source
-                // portfolio to the receiving one (cost and forex cost pro rata)
+                // the pooled average cost does not change; only the shares
+                // move between the portfolios (limit of later sales)
                 TransactionOwner<?> source = t.getCrossEntry() != null ? t.getCrossEntry().getCrossOwner(t) : null;
                 if (source != null && !source.equals(transactionItem.getOwner()))
                 {
-                    var from = holding(source);
-                    long moved = Math.max(0, Math.min(t.getShares(), from.shares));
+                    long moved = Math.max(0, Math.min(t.getShares(), sharesPerOwner.getOrDefault(source, 0L)));
                     if (moved > 0)
                     {
-                        long movedCost = moved == from.shares ? from.cost
-                                        : Math.round(from.cost / (double) from.shares * moved);
-                        long movedCostForex = moved == from.shares ? from.costForex
-                                        : Math.round(from.costForex / (double) from.shares * moved);
-                        from.cost -= movedCost;
-                        from.costForex -= movedCostForex;
-                        from.shares -= moved;
-                        holding.cost += movedCost;
-                        holding.costForex += movedCostForex;
-                        holding.shares += moved;
+                        sharesPerOwner.merge(source, -moved, Long::sum);
+                        sharesPerOwner.merge(transactionItem.getOwner(), moved, Long::sum);
                     }
                 }
                 break;
@@ -248,9 +235,6 @@ import name.abuchen.portfolio.snapshot.SecurityPosition;
 
         var netAmount = convertedEndValue.getAmount();
         var netAmountForex = endValue.getAmount();
-
-        long movingAverageNetCost = holdings.values().stream().mapToLong(h -> h.cost).sum();
-        long movingAverageNetCostForex = holdings.values().stream().mapToLong(h -> h.costForex).sum();
 
         long gain = netAmount - movingAverageNetCost;
         long gainForex = 0L;

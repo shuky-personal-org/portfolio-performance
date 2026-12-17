@@ -4279,7 +4279,7 @@
         "noFileReason": null,
         "notes": "Fixed in INT-411: the moving average applies the oversell rule (G-C5) per portfolio. Portfolio PB holds 10 @100, portfolio PA short-sells 4 @120 (PA holds nothing). The moving-average values are hand oracles (intended fork deviation); the FIFO values are the upstream-engine reference."
       },
-      "fix_idea": "Keep shares and average cost per portfolio in the moving average (as FIFO); a sale larger than the holding of its own portfolio realizes the excess as short gain.",
+      "fix_idea": "Count shares per portfolio for the oversell limit (average cost stays pooled); a sale larger than the holding of its own portfolio realizes the excess as short gain.",
       "periods": [
         {
           "id": "all",

@@ -238,7 +238,7 @@ public class MovingAverageShortCoverTest
      * realized 480 - 400 = 80, B's cost 600, unrealized 1100 - 600 = 500 (B's
      * unrealized grew by 400). Now: A has no holding, so the whole sale is a
      * short gain (realized 480) and B's cost stays 1000 (unrealized 100), as in
-     * the FIFO.
+     * the FIFO. Long-only holdings across portfolios keep the pooled average.
      */
     @Test
     public void shortSaleInOnePortfolioDoesNotRelieveCostOfAnother()
@@ -256,6 +256,58 @@ public class MovingAverageShortCoverTest
         var r = record(client, security);
         assertThat(r.getRealizedCapitalGains(CostMethod.MOVING_AVERAGE).getCapitalGains(), is(eur(480)));
         assertThat(r.getUnrealizedCapitalGains(CostMethod.MOVING_AVERAGE).getCapitalGains(), is(eur(100)));
+        assertSameAsFifo(r);
+    }
+
+    /**
+     * Pooled average cost, per-portfolio limit: buy 10 @100 in A, 10 @120 in
+     * B (pooled average 110), sell 5 @130 in A. Realized 5 x 130 - 5 x 110 =
+     * 100, as before INT-411 (the cost is not split per portfolio).
+     */
+    @Test
+    public void longOnlyAcrossPortfoliosKeepsPooledAverageCost()
+    {
+        var client = new Client();
+        var security = security(client);
+        new PortfolioBuilder(new AccountBuilder().addTo(client)) //
+                        .buy(security, "2021-01-01", sh(10), amt(1000)) //
+                        .sell(security, "2021-02-01", sh(5), amt(650)) //
+                        .addTo(client);
+        new PortfolioBuilder(new AccountBuilder().addTo(client)) //
+                        .buy(security, "2021-01-01", sh(10), amt(1200)) //
+                        .addTo(client);
+
+        var r = record(client, security);
+        assertThat(r.getRealizedCapitalGains(CostMethod.MOVING_AVERAGE).getCapitalGains(), is(eur(100)));
+    }
+
+    /**
+     * Transfer moves the shares: buy 10 in A, transfer 4 to B, sell 6 in B.
+     * B holds 4 only, so 4 shares relieve the cost and 2 are a short sale.
+     * Buy 10 @100 (1000), sell 6 @120 (720): relieved 4 -> proceeds 480 -
+     * cost 400 = 80, short 2 x 120 = 240; realized 320 (= FIFO).
+     */
+    @Test
+    public void transferMovesTheSharesForTheLimit()
+    {
+        var client = new Client();
+        var security = security(client);
+        var a = new PortfolioBuilder(new AccountBuilder().addTo(client)) //
+                        .buy(security, "2021-01-01", sh(10), amt(1000)) //
+                        .addTo(client);
+        var b = new PortfolioBuilder(new AccountBuilder().addTo(client)) //
+                        .sell(security, "2021-02-01", sh(6), amt(720)) //
+                        .addTo(client);
+        var entry = new name.abuchen.portfolio.model.PortfolioTransferEntry(a, b);
+        entry.setDate(LocalDate.parse("2021-01-15").atStartOfDay());
+        entry.setSecurity(security);
+        entry.setShares(sh(4));
+        entry.setAmount(amt(400));
+        entry.setCurrencyCode(CurrencyUnit.EUR);
+        entry.insert();
+
+        var r = record(client, security);
+        assertThat(r.getRealizedCapitalGains(CostMethod.MOVING_AVERAGE).getCapitalGains(), is(eur(320)));
         assertSameAsFifo(r);
     }
 
