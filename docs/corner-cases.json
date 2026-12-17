@@ -4324,7 +4324,8 @@
         "upstream-engine"
       ],
       "useJsonValueInsteadOfCrosscheck": true,
-      "valuesProvedBy": "CornerCaseExpectedValuesTest"
+      "valuesProvedBy": "CornerCaseExpectedValuesTest",
+      "status": "fixed in INT-406"
     },
     {
       "id": "G-F2",
@@ -4390,7 +4391,8 @@
         "upstream-engine"
       ],
       "useJsonValueInsteadOfCrosscheck": false,
-      "valuesProvedBy": "CornerCaseExpectedValuesTest"
+      "valuesProvedBy": "CornerCaseExpectedValuesTest",
+      "status": "fixed in INT-406"
     },
     {
       "id": "G-F3",
@@ -4484,7 +4486,8 @@
         "upstream-engine"
       ],
       "useJsonValueInsteadOfCrosscheck": false,
-      "valuesProvedBy": "CornerCaseExpectedValuesTest"
+      "valuesProvedBy": "CornerCaseExpectedValuesTest",
+      "status": "fixed in INT-406"
     },
     {
       "id": "G-F5",
@@ -4532,12 +4535,12 @@
         },
         {
           "endpoint": "/api/v1/portfolios/{id}/accounts/{accountId}/values",
-          "field": "values[2025-01-31] with the series currency label",
+          "field": "values[2025-01-31] with the series currency label (label field: valueCurrencyCode = base currency; currencyCode stays the account currency)",
           "period": "p",
           "expected": 1000.0,
           "unit": "USD",
           "oracle": "hand",
-          "derivation": "Accepted pairs: (800, label EUR) or (1000, label USD). The served pair is (800, label USD): value converted, label of the account. A compare passes if value and label belong together.",
+          "derivation": "Accepted pairs: (800, label EUR) or (1000, label USD). The served pair is (800, label USD): value converted, label of the account. A compare passes if value and label belong together. After INT-406 the served pair is (800, valueCurrencyCode EUR): read the label from valueCurrencyCode, not currencyCode.",
           "engineCheck": null
         }
       ],
@@ -4546,7 +4549,8 @@
         "upstream-engine"
       ],
       "useJsonValueInsteadOfCrosscheck": true,
-      "valuesProvedBy": "CornerCaseExpectedValuesTest"
+      "valuesProvedBy": "CornerCaseExpectedValuesTest",
+      "status": "fixed in INT-406"
     },
     {
       "id": "G-F6",
@@ -4885,7 +4889,8 @@
         "hand"
       ],
       "useJsonValueInsteadOfCrosscheck": true,
-      "valuesProvedBy": "CornerCaseExpectedValuesTest"
+      "valuesProvedBy": "CornerCaseExpectedValuesTest",
+      "status": "fixed in INT-406"
     }
   ],
   "oracles": {

@@ -653,7 +653,7 @@ public class PortfolioController extends BaseController {
             Money totalValue = snapshot.getMonetaryAssets();
             
             // Convert from internal representation (multiplied by 100) to decimal
-            double totalValueDecimal = totalValue.getAmount() / Values.Money.factor();
+            double totalValueDecimal = totalValue.getAmount() / Values.Money.divider();
             
             // Create response
             Map<String, Object> response = new HashMap<>();
@@ -1004,8 +1004,8 @@ public class PortfolioController extends BaseController {
     /**
      * Helper method to create MoneyValueDto from Money.
      */
-    private MoneyValueDto createMoneyValueDto(Money money, String baseCurrency) {
-        double rawValue = money.getAmount() / Values.Money.factor();
+    static MoneyValueDto createMoneyValueDto(Money money, String baseCurrency) {
+        double rawValue = money.getAmount() / Values.Money.divider();
         String formatted = Values.Money.format(money, baseCurrency);
         return new MoneyValueDto(formatted, rawValue);
     }
