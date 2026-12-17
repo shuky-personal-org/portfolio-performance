@@ -87,6 +87,8 @@ public class ApiNumberGapsTest
                         LocalDate.parse("2015-01-09"));
 
         assertThat(AccountsController.accountValue(snapshot), closeTo(846.53, 0.00001));
-        assertThat(snapshot.getUnconvertedFunds().getCurrencyCode(), is("USD"));
+        // the label of the series: base currency EUR next to the account currency USD
+        assertThat(account.getCurrencyCode(), is("USD"));
+        assertThat(AccountsController.valueCurrencyCode(client), is("EUR"));
     }
 }

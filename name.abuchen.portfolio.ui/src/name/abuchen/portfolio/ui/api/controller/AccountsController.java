@@ -239,7 +239,7 @@ public class AccountsController extends BaseController {
             response.put("currencyCode", account.getCurrencyCode());
             // G-F5: the values are converted to the base currency (pp-web's interest
             // projection relies on that), so label them explicitly
-            response.put("valueCurrencyCode", client.getBaseCurrency());
+            response.put("valueCurrencyCode", valueCurrencyCode(client));
             response.put("startDate", start);
             response.put("endDate", end);
             response.put("dataPointsCount", valuePoints.size());
@@ -611,6 +611,12 @@ public class AccountsController extends BaseController {
         dto.setUpdatedAt(transaction.getUpdatedAt());
 
         return dto;
+    }
+
+    /** Currency of the served values: the client's base currency, not the account's (G-F5). */
+    static String valueCurrencyCode(Client client)
+    {
+        return client.getBaseCurrency();
     }
 
     /** Funds converted to the client's base currency, as served in the series (G-F5). */
