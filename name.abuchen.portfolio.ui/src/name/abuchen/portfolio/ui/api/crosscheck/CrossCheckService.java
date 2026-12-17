@@ -638,12 +638,12 @@ public final class CrossCheckService
                         baseNote);
 
         compareCurrencyAware(ctx, key.withField("unrealizedGainAllTime"), toDouble(dto.getUnrealizedGainsAllTime()),
-                        rec.getUnrealizedGainsOnHoldingsFifo(),
-                        sec != null ? sec.getUnrealizedGainsOnHoldingsFifo() : null, sameCurrency,
+                        rec.getCapitalGainsOnHoldings(CostMethod.FIFO),
+                        sec != null ? sec.getCapitalGainsOnHoldings(CostMethod.FIFO) : null, sameCurrency,
                         RowCollector.WHOLE);
         ctx.rows.compare(key.withField("unrealizedGainAllTimeSecurityCurrency"),
                         toDouble(dto.getUnrealizedGainsAllTimeSecurityCurrency()),
-                        sec != null ? amount(sec.getUnrealizedGainsOnHoldingsFifo()) : null,
+                        sec != null ? amount(sec.getCapitalGainsOnHoldings(CostMethod.FIFO)) : null,
                         RowCollector.WHOLE);
 
         compareCurrencyAware(ctx, key.withField("dividends"), toDouble(dto.getTotalEarnings()),
@@ -675,11 +675,11 @@ public final class CrossCheckService
             return;
         }
         compareCurrencyAware(ctx, key.withField("unrealizedGain"), servedBase,
-                        base.get().getUnrealizedGainsOnHoldingsFifo(),
-                        sec.map(r -> r.getUnrealizedGainsOnHoldingsFifo()).orElse(null), sameCurrency,
+                        base.get().getCapitalGainsOnHoldings(CostMethod.FIFO),
+                        sec.map(r -> r.getCapitalGainsOnHoldings(CostMethod.FIFO)).orElse(null), sameCurrency,
                         RowCollector.WHOLE);
         ctx.rows.compare(key.withField("unrealizedGainSecurityCurrency"), servedSecurity,
-                        sec.map(r -> amount(r.getUnrealizedGainsOnHoldingsFifo())).orElse(null),
+                        sec.map(r -> amount(r.getCapitalGainsOnHoldings(CostMethod.FIFO))).orElse(null),
                         RowCollector.WHOLE);
     }
 
