@@ -173,6 +173,30 @@ public class PortfolioFileServiceSaveSafetyTest
     }
 
     @Test
+    public void scanSkipsEntriesThatCannotBeReadInsteadOfFailing() throws Exception
+    {
+        // Deterministic stand-in for an entry vanishing mid-scan (the cause of
+        // the intermittent NoSuchFileException on .previous): a scan error on
+        // one entry must not fail the lookup of another file.
+        var service = new PortfolioFileService(folder.getRoot().getAbsolutePath());
+        var fileInfo = service.createPortfolioFile("Scan");
+        var locked = folder.newFolder("locked");
+        Files.writeString(locked.toPath().resolve("x.portfolio"), "x");
+        org.junit.Assume.assumeTrue(locked.setReadable(false) && locked.setExecutable(false)
+                        && !Files.isReadable(locked.toPath()));
+        try
+        {
+            assertThat(service.findFileById(fileInfo.getId()), is("Scan.portfolio"));
+            assertThat(service.listPortfolioFiles().size(), is(1));
+        }
+        finally
+        {
+            locked.setReadable(true);
+            locked.setExecutable(true);
+        }
+    }
+
+    @Test
     public void listingIgnoresTemporaryAndPreviousFiles() throws Exception
     {
         var service = new PortfolioFileService(folder.getRoot().getAbsolutePath());
