@@ -581,6 +581,12 @@ public class TaxonomiesController extends BaseController {
         }
     }
     
+    /** Caps a requested date at today: no valuation in the future (G-F9). */
+    static LocalDate capDate(LocalDate requested, LocalDate today)
+    {
+        return requested.isAfter(today) ? today : requested;
+    }
+
     /**
      * Get taxonomy DCA (Dollar Cost Averaging) data for a specific date.
      * 
@@ -640,6 +646,9 @@ public class TaxonomiesController extends BaseController {
                 targetDate = LocalDate.now();
             }
             
+            // Never value at a future date (G-F9, Interval#capEnd semantics)
+            targetDate = capDate(targetDate, LocalDate.now());
+
             // Convert taxonomy to DTO using the shared conversion method
             TaxonomyDto taxonomyDto = convertTaxonomyToDto(taxonomy, client, targetDate);
             

@@ -5,7 +5,10 @@ import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.CoreMatchers.sameInstance;
 import static org.hamcrest.MatcherAssert.assertThat;
 
+import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.List;
 import java.util.UUID;
 
@@ -45,6 +48,7 @@ public class SecurityPerformanceSnapshotCacheServiceTest
     public void clearCache()
     {
         service.handlePortfolioUpdate(portfolioId);
+        service.setClock(null);
     }
 
     private static String daysAgo(int days)
@@ -86,6 +90,38 @@ public class SecurityPerformanceSnapshotCacheServiceTest
     private static Security byName(Client client, String name)
     {
         return client.getSecurities().stream().filter(s -> name.equals(s.getName())).findFirst().orElseThrow();
+    }
+
+    private static Clock clockAt(LocalDate date)
+    {
+        ZoneId zone = ZoneId.systemDefault();
+        return Clock.fixed(Instant.from(date.atTime(12, 0).atZone(zone)), zone);
+    }
+
+    /**
+     * G-C6. Before (main and upstream-sync until INT-404): a bundle built on
+     * day D was returned on day D+1 unchanged (same instance, periods still
+     * ending on D), so YTD and "daily" went stale after midnight/Jan 1.
+     */
+    @Test
+    public void testBundleIsRebuiltWhenTheDateChanges()
+    {
+        var client = createClient();
+        var stock = byName(client, "stock");
+        var today = LocalDate.now();
+
+        service.setClock(clockAt(today));
+        var first = service.getSnapshots(portfolioId, client, List.of(stock));
+        assertThat(first.date(), is(today));
+        assertThat(service.getSnapshots(portfolioId, client, List.of(stock)), is(sameInstance(first)));
+
+        service.setClock(clockAt(today.plusDays(1)));
+        var next = service.getSnapshots(portfolioId, client, List.of(stock));
+
+        // before: sameInstance(first), date = today
+        assertThat(next, is(not(sameInstance(first))));
+        assertThat(next.date(), is(today.plusDays(1)));
+        assertThat(service.getSnapshots(portfolioId, client, List.of(stock)), is(sameInstance(next)));
     }
 
     @Test
