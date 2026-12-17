@@ -3892,7 +3892,8 @@
         "upstream-engine"
       ],
       "useJsonValueInsteadOfCrosscheck": true,
-      "valuesProvedBy": "CornerCaseExpectedValuesTest"
+      "valuesProvedBy": "CornerCaseExpectedValuesTest",
+      "status": "fixed in INT-403"
     },
     {
       "id": "G-C6",
@@ -4004,7 +4005,8 @@
       ],
       "intendedForkDeviation": "Moving-average oversold sale follows the fork short rule (realized 700, same as FIFO); upstream master zeroes the cost and books no gain.",
       "useJsonValueInsteadOfCrosscheck": true,
-      "valuesProvedBy": "CornerCaseExpectedValuesTest"
+      "valuesProvedBy": "CornerCaseExpectedValuesTest",
+      "status": "fixed in INT-403"
     },
     {
       "id": "G-C2",
@@ -4227,7 +4229,8 @@
         "upstream-engine"
       ],
       "useJsonValueInsteadOfCrosscheck": false,
-      "valuesProvedBy": "CornerCaseExpectedValuesTest"
+      "valuesProvedBy": "CornerCaseExpectedValuesTest",
+      "status": "kept unchanged in INT-403 (product choice, ask the user)"
     },
     {
       "id": "G-F1",

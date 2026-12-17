@@ -22,7 +22,7 @@ public enum ExpectedDeviation
      * the cover against realized (unrealized 0 for a closed short). 'Expected'
      * only when realized + unrealized matches upstream.
      */
-    SHORT_SELLING_SPLIT("Fork short-selling semantics (00fb09180, PR #71/#72): a cover is booked against realized, "
+    SHORT_SELLING_SPLIT("Fork short-selling semantics (00fb09180, PR #71/#72/#77): a cover is booked against realized, "
                     + "unrealized is 0 for a closed short; the realized + unrealized total matches upstream"),
 
     /**

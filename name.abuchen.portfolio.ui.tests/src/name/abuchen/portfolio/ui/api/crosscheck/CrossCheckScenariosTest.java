@@ -262,6 +262,54 @@ public class CrossCheckScenariosTest
     }
 
     /**
+     * A security sold short and covered (INT-403, G-C1): the /securities
+     * unrealized rows differ from upstream's getCapitalGainsOnHoldings (which
+     * books the cover as a lot) and are 'expected' with upstream's value kept,
+     * because the realized + unrealized total matches. A long-only security
+     * next to it matches.
+     */
+    @Test
+    public void coveredShortUnrealizedIsExpected() throws Exception
+    {
+        var client = new Client();
+        client.setBaseCurrency(CurrencyUnit.EUR);
+
+        Security shorted = prices(new SecurityBuilder(CurrencyUnit.EUR), 80, 8, 9).addTo(client);
+        shorted.setName("Covered short stock");
+        Security longOnly = prices(new SecurityBuilder(CurrencyUnit.EUR), 40, 4, 13).addTo(client);
+        longOnly.setName("Long only stock");
+
+        var account = new AccountBuilder(CurrencyUnit.EUR).deposit_(daysAgo(800), Values.Amount.factorize(100000))
+                        .addTo(client);
+        String shortSale = daysAgo(120);
+        String cover = daysAgo(20);
+        String buy = daysAgo(500);
+
+        new PortfolioBuilder(account) //
+                        .sell(shorted, shortSale, Values.Share.factorize(10), price(shorted, shortSale, 10)) //
+                        .buy(shorted, cover, Values.Share.factorize(10), price(shorted, cover, 10)) //
+                        .buy(longOnly, buy, Values.Share.factorize(30), price(longOnly, buy, 30)) //
+                        .addTo(client);
+
+        var rows = run(open(client), "securities");
+
+        var row = rows.stream().filter(r -> "Covered short stock".equals(r.getItemName())
+                        && "unrealizedGainAllTime".equals(r.getField())).findFirst().orElseThrow();
+        assertThat(row.toString(), row.getStatus(), is(CrossCheckRow.EXPECTED));
+        assertThat(row.toString(), row.getReason().startsWith(ExpectedDeviation.SHORT_SELLING_SPLIT.getReason()),
+                        is(true));
+        // upstream's value is kept (the cover booked as a lot), the fork's is 0
+        assertThat(row.toString(), row.getForkValue(), is(0.0));
+        assertThat(row.toString(), row.getUpstreamValue() != null && row.getUpstreamValue() < -1, is(true));
+
+        assertThat(status(rows, "Covered short stock", "unrealizedGainAllTimeSecurityCurrency"),
+                        is(CrossCheckRow.EXPECTED));
+        assertThat(status(rows, "Long only stock", "unrealizedGainAllTime"), is(CrossCheckRow.MATCH));
+        var failing = withStatus(rows, CrossCheckRow.MISMATCH, CrossCheckRow.ERROR);
+        assertThat(describe(failing), failing.isEmpty(), is(true));
+    }
+
+    /**
      * A real difference: a transaction added behind the API snapshot cache's
      * back (no invalidation event) leaves the cache stale; the securities
      * area must report it as a mismatch, not as match or expected.
@@ -308,6 +356,9 @@ public class CrossCheckScenariosTest
         System.out.println("CROSSCHECK-SCENARIO stale cache\n" + describe(mismatches));
         assertThat(describe(after), mismatches.stream().anyMatch(r -> "Cached EUR stock".equals(r.getItemName())),
                         is(true));
+        // the long-only security has no short: its unrealized row is a mismatch
+        assertThat(describe(after), status(after, "Cached EUR stock", "unrealizedGainAllTime"),
+                        is(CrossCheckRow.MISMATCH));
         // a real difference is never waived as a documented deviation
         assertThat(describe(withStatus(after, CrossCheckRow.EXPECTED)),
                         withStatus(after, CrossCheckRow.EXPECTED).isEmpty(), is(true));

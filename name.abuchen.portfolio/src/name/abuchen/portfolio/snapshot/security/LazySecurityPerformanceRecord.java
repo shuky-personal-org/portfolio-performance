@@ -255,6 +255,29 @@ public final class LazySecurityPerformanceRecord extends BaseSecurityPerformance
         return marketValue.get().subtract(getCostMoney(costMethod, TaxesAndFees.INCLUDED));
     }
 
+    /**
+     * Unrealized gains on the shares held, FIFO. Same as
+     * {@link #getCapitalGainsOnHoldings(CostMethod)}, except for a security
+     * with a short position: there the cover of a short is booked against the
+     * realized gain (no lot), so a closed short has no unrealized gain and a
+     * partly covered one only on the open part (INT-403, as INT-390/INT-393).
+     * Fees and taxes of the open lots stay part of the cost, as in
+     * {@link #getCapitalGainsOnHoldings(CostMethod)}.
+     */
+    public Money getUnrealizedGainsOnHoldingsFifo()
+    {
+        var calculation = capitalGains.get();
+        if (calculation.hasShortActivity())
+        {
+            // the lots of the calculation carry the gross value; add the fees
+            // and taxes of the open lots to the cost, as the cost of
+            // getCapitalGainsOnHoldings does
+            var gains = calculation.getUnrealizedCapitalGains().getCapitalGains();
+            return gains.subtract(Money.of(gains.getCurrencyCode(), calculation.getOpenLotFeesAndTaxes()));
+        }
+        return getCapitalGainsOnHoldings(CostMethod.FIFO);
+    }
+
     public Double getCapitalGainsOnHoldingsPercent(CostMethod costMethod)
     {
         var mv = marketValue.get();
