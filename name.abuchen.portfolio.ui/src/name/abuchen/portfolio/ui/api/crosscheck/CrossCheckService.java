@@ -728,7 +728,7 @@ public final class CrossCheckService
      * and taxes of the open lots, so the totals may differ by at most the
      * fees and taxes of the window's purchases.
      */
-    private boolean shortTotalMatches(Context ctx, Security security, Interval interval,
+    private static boolean shortTotalMatches(Context ctx, Security security, Interval interval,
                     LazySecurityPerformanceRecord sec, Double servedSecurity)
     {
         if (servedSecurity == null)
