@@ -951,7 +951,8 @@ public class PortfolioController extends BaseController {
             TopMoversDto dto = new TopMoversDto();
             dto.setPortfolioId(portfolioId);
             dto.setDays(days);
-            dto.setStartDate(startDate);
+            // the interval start is exclusive: the day before the window
+            dto.setStartDate(interval.getStart());
             dto.setEndDate(endDate);
             dto.setLimit(limit);
             dto.setGainers(gainers);

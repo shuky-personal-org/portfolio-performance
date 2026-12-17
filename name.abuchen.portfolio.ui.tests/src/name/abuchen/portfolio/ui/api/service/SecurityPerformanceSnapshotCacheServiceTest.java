@@ -124,6 +124,16 @@ public class SecurityPerformanceSnapshotCacheServiceTest
         assertThat(service.getSnapshots(portfolioId, client, List.of(stock)), is(sameInstance(next)));
     }
 
+    /** G-F3. Before: (today - 2, today], two days. */
+    @Test
+    public void testDailyWindowIsOneDay()
+    {
+        var today = LocalDate.of(2026, 12, 17);
+        var interval = SecurityPerformanceSnapshotCacheService.dailyInterval(today);
+        assertThat(interval.getStart(), is(today.minusDays(1)));
+        assertThat(interval.getEnd(), is(today));
+    }
+
     @Test
     public void testBundleContainsApiFigures()
     {

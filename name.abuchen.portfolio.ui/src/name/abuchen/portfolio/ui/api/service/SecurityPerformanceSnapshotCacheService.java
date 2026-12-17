@@ -375,6 +375,15 @@ public final class SecurityPerformanceSnapshotCacheService
         }
     }
 
+    /**
+     * The "daily" window: (yesterday, today]. Intervals are start-exclusive
+     * like upstream's, so this is one day (G-F3). Shared with the cross-check.
+     */
+    public static Interval dailyInterval(LocalDate today)
+    {
+        return Interval.of(today.minusDays(1), today);
+    }
+
     private static SecurityPerformanceSnapshotBundle buildSnapshots(Client client, LocalDate today)
     {
         long startedAt = System.currentTimeMillis();
@@ -388,8 +397,7 @@ public final class SecurityPerformanceSnapshotCacheService
             LocalDate yearStart = LocalDate.of(today.getYear(), 1, 1);
             Interval ytdInterval = Interval.of(yearStart.minusDays(1), today);
 
-            // the interval is (start, end]: (yesterday, today] is one day (G-F3)
-            Interval dailyInterval = Interval.of(today.minusDays(1), today);
+            Interval dailyInterval = dailyInterval(today);
 
             CompletableFuture<LazySecurityPerformanceSnapshot> allTimeFuture = CompletableFuture
                             .supplyAsync(() -> warmUp(LazySecurityPerformanceSnapshot.create(client, converter,
