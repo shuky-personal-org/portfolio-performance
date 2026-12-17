@@ -25,6 +25,15 @@ import name.abuchen.portfolio.snapshot.SecurityPosition;
     private long movingAverageNetCostForex = 0;
 
     /**
+     * Shares held per portfolio. Only the limit of a sale uses it (INT-411,
+     * G-C8): a sale larger than the holding of its own portfolio realizes the
+     * excess as short gain and relieves no more cost than that portfolio's
+     * shares, like the FIFO. The average cost stays pooled across portfolios
+     * (as upstream and {@code CostCalculation}).
+     */
+    private final Map<TransactionOwner<?>, Long> sharesPerOwner = new HashMap<>();
+
+    /**
      * Shares sold short and not covered yet. A purchase covers them first: the
      * cost of those shares is booked against the realized gain of the short
      * sale and no lot enters the average cost, as in
@@ -54,6 +63,7 @@ import name.abuchen.portfolio.snapshot.SecurityPosition;
         movingAverageNetCost += converted.getAmount();
         movingAverageNetCostForex += value.getAmount();
         heldShares += position.getShares();
+        sharesPerOwner.merge(valuation.getOwner(), position.getShares(), Long::sum);
     }
 
     @Override
@@ -93,11 +103,13 @@ import name.abuchen.portfolio.snapshot.SecurityPosition;
                 movingAverageNetCost += lotAmount;
                 movingAverageNetCostForex += lotAmountForex;
                 heldShares += buyShares - covered;
+                sharesPerOwner.merge(transactionItem.getOwner(), buyShares - covered, Long::sum);
                 break;
 
             case SELL, DELIVERY_OUTBOUND:
                 long sold = t.getShares();
-                long relieved = Math.max(0, Math.min(sold, heldShares));
+                long ownShares = sharesPerOwner.getOrDefault(transactionItem.getOwner(), 0L);
+                long relieved = Math.max(0, Math.min(sold, Math.min(ownShares, heldShares)));
                 long remaining = heldShares - relieved;
 
                 // a sale larger than the holding: the held shares relieve the
@@ -160,14 +172,30 @@ import name.abuchen.portfolio.snapshot.SecurityPosition;
                 movingAverageNetCost -= averageCosts;
                 movingAverageNetCostForex -= averageCostsForex;
                 heldShares = remaining;
+                if (relieved > 0)
+                    sharesPerOwner.merge(transactionItem.getOwner(), -relieved, Long::sum);
 
                 // the excess of the sale is a short position that a later
                 // purchase covers
                 if (sold > relieved)
                     openShortShares.merge(transactionItem.getOwner(), sold - relieved, Long::sum);
                 break;
-            case TRANSFER_IN, TRANSFER_OUT:
-                // ignore --> not relevant for moving average
+            case TRANSFER_IN:
+                // the pooled average cost does not change; only the shares
+                // move between the portfolios (limit of later sales)
+                TransactionOwner<?> source = t.getCrossEntry() != null ? t.getCrossEntry().getCrossOwner(t) : null;
+                if (source != null && !source.equals(transactionItem.getOwner()))
+                {
+                    long moved = Math.max(0, Math.min(t.getShares(), sharesPerOwner.getOrDefault(source, 0L)));
+                    if (moved > 0)
+                    {
+                        sharesPerOwner.merge(source, -moved, Long::sum);
+                        sharesPerOwner.merge(transactionItem.getOwner(), moved, Long::sum);
+                    }
+                }
+                break;
+            case TRANSFER_OUT:
+                // handled via TRANSFER_IN
                 break;
             default:
                 throw new UnsupportedOperationException();

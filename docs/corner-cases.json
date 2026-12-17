@@ -4257,6 +4257,100 @@
       "status": "fixed in INT-409"
     },
     {
+      "id": "G-C8",
+      "severity": "medium",
+      "kind": "corner-case",
+      "function": "F-MA",
+      "code": "CapitalGainsCalculationMovingAverage.java (SELL case: holding per portfolio)",
+      "corner_cases": [
+        "CC-10",
+        "CC-24"
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/G-C8.xml",
+        "source": "hand-built",
+        "upstreamFixture": null,
+        "asOf": "2025-02-28",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "Fixed in INT-411: the moving average applies the oversell rule (G-C5) per portfolio. Portfolio PB holds 10 @100, portfolio PA short-sells 4 @120 (PA holds nothing). The moving-average values are hand oracles (intended fork deviation); the FIFO values are the upstream-engine reference."
+      },
+      "fix_idea": "Count shares per portfolio for the oversell limit (average cost stays pooled); a sale larger than the holding of its own portfolio realizes the excess as short gain.",
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2025-02-28"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=false",
+          "field": "realizedCapitalGains",
+          "period": "all",
+          "expected": 480.0,
+          "unit": "EUR",
+          "oracle": "hand",
+          "derivation": "Step 1: PB buys 10 shares @100 = 1000 (cost 1000). Step 2: PA sells 4 shares @120 = 480 while PA holds nothing: the whole sale is a short sale, realized 480 (PB's cost is not touched). Before INT-411 the holding was summed across portfolios (10), so the sale relieved 4/10 of PB's cost (400): realized 480 - 400 = 80.",
+          "source": "hand; intended fork deviation, not upstream-engine",
+          "engineCheck": null
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=false",
+          "field": "capitalGains",
+          "period": "all",
+          "expected": 100.0,
+          "unit": "EUR",
+          "oracle": "hand",
+          "derivation": "PB still holds 10 shares at cost 1000, value 10 x 110 = 1100: unrealized 100. PA's open short is not valued. Before INT-411 PB's cost was reduced to 600 and unrealized was 1100 - 600 = 500.",
+          "source": "hand; intended fork deviation, not upstream-engine",
+          "engineCheck": null
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
+          "field": "realizedCapitalGains",
+          "period": "all",
+          "expected": 480.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "FIFO reference (per-portfolio lots): short sale 480, PB's lot untouched. Moving average now equals this.",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
+          "field": "capitalGains",
+          "period": "all",
+          "expected": 100.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "FIFO reference: PB lot 1000, value 1100.",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "CAPITAL_GAINS"
+          }
+        }
+      ],
+      "oracle": [
+        "hand",
+        "upstream-engine"
+      ],
+      "intendedForkDeviation": "Moving-average oversold sale follows the fork short rule per portfolio (INT-411), like the FIFO; upstream master has no such rule.",
+      "useJsonValueInsteadOfCrosscheck": true,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest",
+      "status": "fixed in INT-411"
+    },
+    {
       "id": "G-F1",
       "severity": "medium",
       "kind": "fork-only",
