@@ -27,6 +27,7 @@ import name.abuchen.portfolio.model.CostMethod;
 import name.abuchen.portfolio.model.Dashboard;
 import name.abuchen.portfolio.model.Portfolio;
 import name.abuchen.portfolio.model.PortfolioTransaction;
+import name.abuchen.portfolio.model.Transaction;
 import name.abuchen.portfolio.model.Security;
 import name.abuchen.portfolio.model.TaxesAndFees;
 import name.abuchen.portfolio.model.Taxonomy;
@@ -553,7 +554,7 @@ public final class CrossCheckService
 
         Map<Security, ShortActivity> shorts = ShortActivity.analyze(client, allTime);
         var shortsByPeriod = new PeriodShorts(shorts, ShortActivity.analyze(client, ytd),
-                        ShortActivity.analyze(client, lastDay));
+                        ShortActivity.analyze(client, lastDay), allTime, ytd, lastDay);
 
         for (LazySecurityPerformanceRecord rec : upBase.getRecords())
         {
@@ -643,9 +644,11 @@ public final class CrossCheckService
         compareCurrencyAware(ctx, key.withField("unrealizedGainAllTime"), toDouble(dto.getUnrealizedGainsAllTime()),
                         rec.getCapitalGainsOnHoldings(CostMethod.FIFO),
                         sec != null ? sec.getCapitalGainsOnHoldings(CostMethod.FIFO) : null, sameCurrency,
-                        RowCollector.WHOLE, shortAware(allTimeShort, rec, sec));
+                        RowCollector.WHOLE, shortAware(ctx, security, periodShorts.allTimeInterval(), allTimeShort, rec,
+                                        sec, toDouble(dto.getUnrealizedGainsAllTimeSecurityCurrency())));
         compareSecurityCurrencyUnrealized(ctx, key.withField("unrealizedGainAllTimeSecurityCurrency"),
-                        toDouble(dto.getUnrealizedGainsAllTimeSecurityCurrency()), sec, allTimeShort);
+                        toDouble(dto.getUnrealizedGainsAllTimeSecurityCurrency()), sec, security,
+                        periodShorts.allTimeInterval(), allTimeShort);
 
         compareCurrencyAware(ctx, key.withField("dividends"), toDouble(dto.getTotalEarnings()),
                         rec.getSumOfDividends(), sec != null ? sec.getSumOfDividends() : null, sameCurrency,
@@ -653,16 +656,18 @@ public final class CrossCheckService
 
         periodGainRows(ctx, new Key(key.area(), key.itemUuid(), key.itemName(), null, "YTD"), security,
                         toDouble(dto.getUnrealizedGainsYTD()), toDouble(dto.getUnrealizedGainsYTDSecurityCurrency()),
-                        upBaseYtd, upSecYtd, sameCurrency, periodShorts.ytd().get(security));
+                        upBaseYtd, upSecYtd, sameCurrency, periodShorts.ytd().get(security),
+                        periodShorts.ytdInterval());
         periodGainRows(ctx, new Key(key.area(), key.itemUuid(), key.itemName(), null, "DAILY"), security,
                         toDouble(dto.getUnrealizedGainsDaily()),
                         toDouble(dto.getUnrealizedGainsDailySecurityCurrency()), upBaseDay, upSecDay, sameCurrency,
-                        periodShorts.day().get(security));
+                        periodShorts.day().get(security), periodShorts.dayInterval());
     }
 
     private void periodGainRows(Context ctx, Key key, Security security, Double servedBase, Double servedSecurity,
                     LazySecurityPerformanceSnapshot upBase, LazySecurityPerformanceSnapshot upSec,
-                    boolean sameCurrency, ShortActivity shortActivity)
+                    boolean sameCurrency, ShortActivity shortActivity,
+                    Interval interval)
     {
         var base = upBase.getRecord(security);
         var sec = upSec.getRecord(security);
@@ -679,14 +684,16 @@ public final class CrossCheckService
         compareCurrencyAware(ctx, key.withField("unrealizedGain"), servedBase,
                         base.get().getCapitalGainsOnHoldings(CostMethod.FIFO),
                         sec.map(r -> r.getCapitalGainsOnHoldings(CostMethod.FIFO)).orElse(null), sameCurrency,
-                        RowCollector.WHOLE, shortAware(shortActivity, base.get(), sec.orElse(null)));
+                        RowCollector.WHOLE, shortAware(ctx, security, interval, shortActivity, base.get(),
+                                        sec.orElse(null), servedSecurity));
         compareSecurityCurrencyUnrealized(ctx, key.withField("unrealizedGainSecurityCurrency"), servedSecurity,
-                        sec.orElse(null), shortActivity);
+                        sec.orElse(null), security, interval, shortActivity);
     }
 
     /** ShortActivity of the security in the all-time, YTD and daily windows */
     private record PeriodShorts(Map<Security, ShortActivity> allTime, Map<Security, ShortActivity> ytd,
-                    Map<Security, ShortActivity> day)
+                    Map<Security, ShortActivity> day, Interval allTimeInterval, Interval ytdInterval,
+                    Interval dayInterval)
     {
     }
 
@@ -701,20 +708,93 @@ public final class CrossCheckService
     {
     }
 
-    private static ShortCandidate shortAware(ShortActivity activity, LazySecurityPerformanceRecord base,
-                    LazySecurityPerformanceRecord sec)
+    private static ShortCandidate shortAware(Context ctx, Security security, Interval interval,
+                    ShortActivity activity, LazySecurityPerformanceRecord base, LazySecurityPerformanceRecord sec,
+                    Double servedSecurity)
     {
-        if (activity == null || !(activity.hadShort() || activity.coveredInside()))
+        if (activity == null || !(activity.hadShort() || activity.coveredInside()) || sec == null
+                        || !shortTotalMatches(ctx, security, interval, sec, servedSecurity))
             return null;
         return new ShortCandidate(activity, base.getUnrealizedGainsOnHoldingsFifo(),
-                        sec != null ? sec.getUnrealizedGainsOnHoldingsFifo() : null);
+                        sec.getUnrealizedGainsOnHoldingsFifo());
+    }
+
+    /**
+     * The realized + unrealized total of the fork (served unrealized plus the
+     * engine's realized gains, security currency) against upstream's total,
+     * which is independent of how a cover is booked: the end value less the
+     * start value of the long shares, plus the sales, less the purchases of
+     * the window (gross values). The fork's unrealized value keeps the fees
+     * and taxes of the open lots, so the totals may differ by at most the
+     * fees and taxes of the window's purchases.
+     */
+    private boolean shortTotalMatches(Context ctx, Security security, Interval interval,
+                    LazySecurityPerformanceRecord sec, Double servedSecurity)
+    {
+        if (servedSecurity == null)
+            return false;
+
+        var converter = ctx.converter.with(security.getCurrencyCode());
+        long startShares = 0;
+        double sales = 0;
+        double purchases = 0;
+        double feesAndTaxes = 0;
+
+        for (var portfolio : ctx.client.getPortfolios())
+        {
+            for (var t : portfolio.getTransactions())
+            {
+                if (!security.equals(t.getSecurity()))
+                    continue;
+
+                boolean buy = t.getType() == PortfolioTransaction.Type.BUY
+                                || t.getType() == PortfolioTransaction.Type.DELIVERY_INBOUND;
+                boolean sale = t.getType() == PortfolioTransaction.Type.SELL
+                                || t.getType() == PortfolioTransaction.Type.DELIVERY_OUTBOUND;
+                if (!buy && !sale)
+                    continue;
+
+                var date = t.getDateTime().toLocalDate();
+                if (date.isAfter(interval.getEnd()))
+                    continue;
+
+                if (!date.isAfter(interval.getStart()))
+                {
+                    startShares += buy ? t.getShares() : -t.getShares();
+                    continue;
+                }
+
+                double gross = amount(t.getGrossValue(converter));
+                if (buy)
+                {
+                    purchases += gross;
+                    feesAndTaxes += amount(t.getUnitSum(Transaction.Unit.Type.FEE, converter))
+                                    + amount(t.getUnitSum(Transaction.Unit.Type.TAX, converter));
+                }
+                else
+                {
+                    sales += gross;
+                }
+            }
+        }
+
+        double startValue = 0;
+        if (startShares > 0)
+            startValue = startShares / Values.Share.divider()
+                            * security.getSecurityPrice(interval.getStart()).getValue() / Values.Quote.divider();
+
+        double endValue = amount(sec.getMarketValue());
+        double upstreamTotal = endValue - startValue + sales - purchases;
+        double forkTotal = servedSecurity + amount(sec.getRealizedCapitalGains(CostMethod.FIFO).getCapitalGains());
+        double difference = upstreamTotal - forkTotal;
+        return difference >= -RowCollector.WHOLE && difference <= feesAndTaxes + RowCollector.WHOLE;
     }
 
     private void compareSecurityCurrencyUnrealized(Context ctx, Key key, Double served,
-                    LazySecurityPerformanceRecord sec, ShortActivity activity)
+                    LazySecurityPerformanceRecord sec, Security security, Interval interval, ShortActivity activity)
     {
         Double up = sec != null ? amount(sec.getCapitalGainsOnHoldings(CostMethod.FIFO)) : null;
-        var candidate = sec != null ? shortAware(activity, sec, sec) : null;
+        var candidate = shortAware(ctx, security, interval, activity, sec, sec, served);
         ExpectedDeviation expected = null;
         String note = null;
         if (candidate != null && !RowCollector.matches(served, up, RowCollector.WHOLE)
