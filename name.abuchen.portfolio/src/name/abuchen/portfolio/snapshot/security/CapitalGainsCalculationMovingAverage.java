@@ -4,11 +4,14 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.text.MessageFormat;
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import name.abuchen.portfolio.Messages;
 import name.abuchen.portfolio.PortfolioLog;
 import name.abuchen.portfolio.model.PortfolioTransaction;
+import name.abuchen.portfolio.model.TransactionOwner;
 import name.abuchen.portfolio.money.CurrencyConverter;
 import name.abuchen.portfolio.money.Money;
 import name.abuchen.portfolio.money.MoneyCollectors;
@@ -21,10 +24,29 @@ import name.abuchen.portfolio.snapshot.SecurityPosition;
     private long movingAverageNetCost = 0;
     private long movingAverageNetCostForex = 0;
 
+    /**
+     * Shares sold short and not covered yet. A purchase covers them first: the
+     * cost of those shares is booked against the realized gain of the short
+     * sale and no lot enters the average cost, as in
+     * {@link CapitalGainsCalculation} (INT-409, G-C4). Covered shares carry no
+     * forex gain. Kept per portfolio, like the FIFO: a purchase in one
+     * portfolio does not cover a short of another (the valuation at the end is
+     * per portfolio as well).
+     */
+    private final Map<TransactionOwner<?>, Long> openShortShares = new HashMap<>();
+
     @Override
     public void visit(CurrencyConverter converter, CalculationLineItem.ValuationAtStart valuation)
     {
         SecurityPosition position = valuation.getSecurityPosition().orElseThrow(IllegalArgumentException::new);
+
+        // a short position at the start has no cost (its proceeds were booked
+        // before the interval); a purchase in the interval covers it
+        if (position.getShares() < 0)
+        {
+            openShortShares.merge(valuation.getOwner(), -position.getShares(), Long::sum);
+            return;
+        }
 
         Money value = valuation.getValue();
         Money converted = value.with(converter.at(valuation.getDateTime()));
@@ -47,9 +69,30 @@ import name.abuchen.portfolio.snapshot.SecurityPosition;
         switch (t.getType())
         {
             case BUY, DELIVERY_INBOUND:
-                movingAverageNetCost += netAmount;
-                movingAverageNetCostForex += netAmountForex;
-                heldShares += t.getShares();
+                long buyShares = t.getShares();
+                long covered = Math.min(buyShares, openShortShares.getOrDefault(transactionItem.getOwner(), 0L));
+                long lotAmount = netAmount;
+                long lotAmountForex = netAmountForex;
+
+                if (covered > 0)
+                {
+                    // book the cover cost against the realized gain of the
+                    // short sale; no lot and no forex gain for covered shares.
+                    // Only the rest of the purchase (if any) opens a long lot
+                    long coverCost = covered == buyShares ? netAmount
+                                    : Math.round((double) covered / buyShares * netAmount);
+                    long coverCostForex = covered == buyShares ? netAmountForex
+                                    : Math.round((double) covered / buyShares * netAmountForex);
+
+                    realizedCapitalGains.addCapitalGains(Money.of(termCurrency, -coverCost));
+                    openShortShares.merge(transactionItem.getOwner(), -covered, Long::sum);
+                    lotAmount -= coverCost;
+                    lotAmountForex -= coverCostForex;
+                }
+
+                movingAverageNetCost += lotAmount;
+                movingAverageNetCostForex += lotAmountForex;
+                heldShares += buyShares - covered;
                 break;
 
             case SELL, DELIVERY_OUTBOUND:
@@ -117,6 +160,11 @@ import name.abuchen.portfolio.snapshot.SecurityPosition;
                 movingAverageNetCost -= averageCosts;
                 movingAverageNetCostForex -= averageCostsForex;
                 heldShares = remaining;
+
+                // the excess of the sale is a short position that a later
+                // purchase covers
+                if (sold > relieved)
+                    openShortShares.merge(transactionItem.getOwner(), sold - relieved, Long::sum);
                 break;
             case TRANSFER_IN, TRANSFER_OUT:
                 // ignore --> not relevant for moving average

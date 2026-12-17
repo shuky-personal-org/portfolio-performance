@@ -41,23 +41,7 @@ public enum ExpectedDeviation
      * per security (DECISIONS 2026-12-16 18:13).
      */
     SHORT_CROSS_PORTFOLIO("Fork-internal difference (PR #72, DECISIONS 2026-12-16 18:13): a short in one portfolio is covered "
-                    + "by a buy in another portfolio; FIFO matches shorts per portfolio, DailyCapitalGainsCalculation nets per security"),
-
-    /**
-     * A short covered inside the period: moving average still books the cover
-     * as a lot, while FIFO (and the daily series) book the cover cost, so
-     * split and total differ by the cover cost. Documented for a short open at
-     * the period start (ForkApiPerformanceParityTest case C: FIFO 817.16 vs
-     * moving average 917.97 EUR); the cross-check found the same difference
-     * for a short opened and covered inside the period, so the condition is
-     * "a cover inside the period". Applies only to the FIFO-like daily series
-     * compared with the moving-average total, and only if that series matches
-     * FIFO and the rest of the portfolio matches (see
-     * CrossCheckService#scoped).
-     */
-    SHORT_COVER_MOVING_AVERAGE("Fork-internal difference (PR #72 addendum, DECISIONS 2026-12-16 18:13): a short covered "
-                    + "inside the period (e.g. open at the period start); moving average books the cover as a lot, FIFO books the "
-                    + "cover cost, so split and total differ by the cover cost (ForkApiPerformanceParityTest case C: 817.16 vs 917.97 EUR)");
+                    + "by a buy in another portfolio; FIFO matches shorts per portfolio, DailyCapitalGainsCalculation nets per security");
 
     private final String reason;
 

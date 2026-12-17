@@ -4181,9 +4181,9 @@
     {
       "id": "G-C4",
       "severity": "low",
-      "kind": "expected-deviation",
+      "kind": "corner-case",
       "function": "F-MA",
-      "code": "CapitalGainsCalculationMovingAverage.java L58-64",
+      "code": "CapitalGainsCalculationMovingAverage.java (BUY case, cover of openShortShares)",
       "corner_cases": [
         "CC-10"
       ],
@@ -4198,9 +4198,9 @@
         "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
         "canaryOnly": false,
         "noFileReason": null,
-        "notes": "Expected deviation, no oracle value for the moving-average side: the decision keep/fix is open (see G-C5). Only the FIFO reference is pinned."
+        "notes": "Fixed in INT-409 (user decision 2026-12-17): the moving average books the cover against the realized gain like FIFO. The moving-average value is a hand oracle (intended fork deviation); the FIFO value is the upstream-engine reference."
       },
-      "fix_idea": "Decide keep/fix with G-C5.",
+      "fix_idea": "Book the cover against the realized gain of the short (no lot), like the FIFO. Done in INT-409.",
       "periods": [
         {
           "id": "all",
@@ -4210,13 +4210,35 @@
       ],
       "compare": [
         {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=false",
+          "field": "realizedCapitalGains",
+          "period": "all",
+          "expected": 200.0,
+          "unit": "EUR",
+          "oracle": "hand",
+          "derivation": "Step 1: sale of 1 share short at 1200 on 2025-02-03 (no holding: all proceeds are a short sale). Step 2: buy back 1 share at 1000 on 2025-02-10 covers the whole short: cover cost 1000 is booked against the short's realized gain, no lot. Step 3: realized = 1200 - 1000 = 200. Before INT-409 the cover was a lot and the realized gain was 1200 (the 1000 stayed in the cost). Intended fork deviation: upstream master books a moving-average cover as a lot, so upstream is not the oracle here.",
+          "source": "hand; intended fork deviation, not upstream-engine",
+          "engineCheck": null
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=false",
+          "field": "capitalGains",
+          "period": "all",
+          "expected": 0.0,
+          "unit": "EUR",
+          "oracle": "hand",
+          "derivation": "The short is closed (0 shares at the end), so there is no unrealized gain: the covered shares have no lot. Before INT-409 the moving-average cover lot was carried in the cost; unrealized is 0 either way, only the realized side was wrong.",
+          "source": "hand; intended fork deviation, not upstream-engine",
+          "engineCheck": null
+        },
+        {
           "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
           "field": "realizedCapitalGains",
           "period": "all",
           "expected": 200.0,
           "unit": "EUR",
           "oracle": "upstream-engine",
-          "derivation": "FIFO reference: short 1200 - cover 1000 = 200, unrealized 0. The moving-average figure (/performanceCalculation?useFifo=false) is an expected deviation SHORT_COVER_MOVING_AVERAGE: the cover is booked as a lot, so the MA total differs by design.",
+          "derivation": "FIFO reference: short 1200 - cover 1000 = 200, unrealized 0. Moving average now equals this (INT-409).",
           "engineCheck": {
             "kind": "performance",
             "method": "fifo",
@@ -4226,11 +4248,13 @@
         }
       ],
       "oracle": [
+        "hand",
         "upstream-engine"
       ],
-      "useJsonValueInsteadOfCrosscheck": false,
+      "intendedForkDeviation": "Moving-average cover of a short is booked against realized like the FIFO (INT-409); upstream master books it as a lot.",
+      "useJsonValueInsteadOfCrosscheck": true,
       "valuesProvedBy": "CornerCaseExpectedValuesTest",
-      "status": "kept unchanged in INT-403 (product choice, ask the user)"
+      "status": "fixed in INT-409"
     },
     {
       "id": "G-F1",
