@@ -4,11 +4,14 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.text.MessageFormat;
 import java.time.LocalDateTime;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import name.abuchen.portfolio.Messages;
 import name.abuchen.portfolio.PortfolioLog;
 import name.abuchen.portfolio.model.PortfolioTransaction;
+import name.abuchen.portfolio.model.TransactionOwner;
 import name.abuchen.portfolio.money.CurrencyConverter;
 import name.abuchen.portfolio.money.Money;
 import name.abuchen.portfolio.money.MoneyCollectors;
@@ -26,9 +29,11 @@ import name.abuchen.portfolio.snapshot.SecurityPosition;
      * cost of those shares is booked against the realized gain of the short
      * sale and no lot enters the average cost, as in
      * {@link CapitalGainsCalculation} (INT-409, G-C4). Covered shares carry no
-     * forex gain.
+     * forex gain. Kept per portfolio, like the FIFO: a purchase in one
+     * portfolio does not cover a short of another (the valuation at the end is
+     * per portfolio as well).
      */
-    private long openShortShares = 0;
+    private final Map<TransactionOwner<?>, Long> openShortShares = new HashMap<>();
 
     @Override
     public void visit(CurrencyConverter converter, CalculationLineItem.ValuationAtStart valuation)
@@ -39,7 +44,7 @@ import name.abuchen.portfolio.snapshot.SecurityPosition;
         // before the interval); a purchase in the interval covers it
         if (position.getShares() < 0)
         {
-            openShortShares += -position.getShares();
+            openShortShares.merge(valuation.getOwner(), -position.getShares(), Long::sum);
             return;
         }
 
@@ -65,7 +70,7 @@ import name.abuchen.portfolio.snapshot.SecurityPosition;
         {
             case BUY, DELIVERY_INBOUND:
                 long buyShares = t.getShares();
-                long covered = Math.min(buyShares, openShortShares);
+                long covered = Math.min(buyShares, openShortShares.getOrDefault(transactionItem.getOwner(), 0L));
                 long lotAmount = netAmount;
                 long lotAmountForex = netAmountForex;
 
@@ -80,7 +85,7 @@ import name.abuchen.portfolio.snapshot.SecurityPosition;
                                     : Math.round((double) covered / buyShares * netAmountForex);
 
                     realizedCapitalGains.addCapitalGains(Money.of(termCurrency, -coverCost));
-                    openShortShares -= covered;
+                    openShortShares.merge(transactionItem.getOwner(), -covered, Long::sum);
                     lotAmount -= coverCost;
                     lotAmountForex -= coverCostForex;
                 }
@@ -158,7 +163,8 @@ import name.abuchen.portfolio.snapshot.SecurityPosition;
 
                 // the excess of the sale is a short position that a later
                 // purchase covers
-                openShortShares += sold - relieved;
+                if (sold > relieved)
+                    openShortShares.merge(transactionItem.getOwner(), sold - relieved, Long::sum);
                 break;
             case TRANSFER_IN, TRANSFER_OUT:
                 // ignore --> not relevant for moving average

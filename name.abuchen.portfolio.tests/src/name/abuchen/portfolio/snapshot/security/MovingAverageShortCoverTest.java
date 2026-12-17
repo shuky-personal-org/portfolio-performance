@@ -202,6 +202,33 @@ public class MovingAverageShortCoverTest
                         .getRecord(option).orElseThrow();
         assertThat(r.getRealizedCapitalGains(CostMethod.MOVING_AVERAGE).getCapitalGains(), is(eur(310)));
         assertThat(r.getUnrealizedCapitalGains(CostMethod.MOVING_AVERAGE).getCapitalGains(), is(eur(168.89)));
+        assertSameAsFifo(r);
+    }
+
+    /**
+     * Short in portfolio A, buy in portfolio B: B's purchase does not cover
+     * A's short (as in the FIFO). sell 10 @50 in A, buy 10 @40 in B, price 45.
+     * Before INT-409: realized 500, unrealized 50. With a count of open shorts
+     * shared by all portfolios the result would be realized 100, unrealized
+     * 450 (B's market value without cost).
+     */
+    @Test
+    public void buyInAnotherPortfolioDoesNotCoverTheShort()
+    {
+        var client = new Client();
+        var security = security(client);
+        var account = new AccountBuilder().addTo(client);
+        new PortfolioBuilder(account) //
+                        .sell(security, "2021-01-01", sh(10), amt(500)) //
+                        .addTo(client);
+        new PortfolioBuilder(new AccountBuilder().addTo(client)) //
+                        .buy(security, "2021-02-01", sh(10), amt(400)) //
+                        .addTo(client);
+
+        var r = record(client, security);
+        assertThat(r.getRealizedCapitalGains(CostMethod.MOVING_AVERAGE).getCapitalGains(), is(eur(500)));
+        assertThat(r.getUnrealizedCapitalGains(CostMethod.MOVING_AVERAGE).getCapitalGains(), is(eur(50)));
+        assertSameAsFifo(r);
     }
 
     private static PortfolioTransaction tx(PortfolioTransaction.Type type, Security security, String date,
