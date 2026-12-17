@@ -902,7 +902,6 @@ public final class CrossCheckService
             var shorts = ShortActivity.analyze(client, interval);
             Set<Security> shortSecurities = securitiesWith(shorts, ShortActivity::hadShort);
             Set<Security> crossSecurities = securitiesWith(shorts, ShortActivity::crossPortfolio);
-            Set<Security> coveredSecurities = securitiesWith(shorts, ShortActivity::coveredInside);
 
             // the fork's ClientIndex (DailyCapitalGainsCalculation series),
             // as the charts, widgets and /performanceCalculation use it
@@ -1037,16 +1036,14 @@ public final class CrossCheckService
                 }
                 else
                 {
-                    // the daily series books a cover like FIFO; moving
-                    // average books it as a lot (documented fork-internal
-                    // difference). Expected only if the series matched
-                    // upstream's FIFO total and the rest of the portfolio,
-                    // without the covered shorts, matches moving average.
+                    // moving average books a cover against the realized gain
+                    // of the short like FIFO and the daily series (INT-409,
+                    // G-C4), so the two must agree; there is no waiver for
+                    // covered shorts any more. Only a short covered by a buy
+                    // in another portfolio can still differ.
                     double seriesTotal = seriesRealized + seriesUnrealized;
                     ExpectedDeviation expected = scoped(seriesTotal, up.totalAmount(), 2 * RowCollector.CENTS,
                                     Part.TOTAL, seriesParts, up,
-                                    new Candidate(ExpectedDeviation.SHORT_COVER_MOVING_AVERAGE, coveredSecurities,
-                                                    seriesTotalMatches),
                                     new Candidate(ExpectedDeviation.SHORT_CROSS_PORTFOLIO, crossSecurities, true));
                     ctx.rows.compare(key.withField("dailySeries.totalCapitalGainsVsMovingAverage"), seriesTotal,
                                     up.totalAmount(), 2 * RowCollector.CENTS, expected,

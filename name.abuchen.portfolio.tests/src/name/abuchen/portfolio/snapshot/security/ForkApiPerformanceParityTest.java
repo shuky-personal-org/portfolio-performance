@@ -94,7 +94,15 @@ import name.abuchen.portfolio.util.Interval;
  * is unchanged; C gains its cover cost (-100.81), as the cover is inside the
  * interval and the short proceeds are not. fifo.absoluteDelta (sum of the
  * categories) follows: EUR 917.97 -> 817.16 (-100.81, only C); the moving
- * average figure stays 917.97.</li>
+ * average figure stays 917.97 here (changed by INT-409, below).</li>
+ * <li>INT-409 (G-C4, user decision 2026-12-17): the moving average books the
+ * cover of a short against the realized gain as well (no lot, no forex gain
+ * for the covered shares), so it equals FIFO for covered shorts. C (cover
+ * cost EUR 100.81 was a lot, now realized): realized EUR 0 -> -100.81,
+ * unrealized stays 0. E: realized 100.00 -> 64.00, unrealized -36.00
+ * -> 0. F: realized EUR 126.74 -> -8.28, unrealized -125.42 -> 9.60 (forex
+ * 4.02 -> 1.51). movingAverage.absoluteDelta EUR 917.97 -> 817.16, equal to
+ * fifo.absoluteDelta.</li>
  * </ul>
  */
 @SuppressWarnings("nls")
@@ -582,7 +590,7 @@ public class ForkApiPerformanceParityTest
                     base.C USD short option (closed).deltaPercent=-1.0000000000
                     base.C USD short option (closed).realized=EUR -10081 forex=EUR 0
                     base.C USD short option (closed).unrealized=EUR 0 forex=EUR 0
-                    base.C USD short option (closed).realizedMovingAvg=EUR 0 forex=EUR 0
+                    base.C USD short option (closed).realizedMovingAvg=EUR -10081 forex=EUR 0
                     base.C USD short option (closed).unrealizedMovingAvg=EUR 0 forex=EUR 0
                     base.D USD short option (open).present=true
                     base.D USD short option (open).sharesHeld=-300000000
@@ -626,8 +634,8 @@ public class ForkApiPerformanceParityTest
                     base.E EUR short stock (partly covered).deltaPercent=1.7777777778
                     base.E EUR short stock (partly covered).realized=EUR 6400 forex=EUR 0
                     base.E EUR short stock (partly covered).unrealized=EUR 0 forex=EUR 0
-                    base.E EUR short stock (partly covered).realizedMovingAvg=EUR 10000 forex=EUR 0
-                    base.E EUR short stock (partly covered).unrealizedMovingAvg=EUR -3600 forex=EUR 0
+                    base.E EUR short stock (partly covered).realizedMovingAvg=EUR 6400 forex=EUR 0
+                    base.E EUR short stock (partly covered).unrealizedMovingAvg=EUR 0 forex=EUR 0
                     base.F USD stock (short, then bought more than sold).present=true
                     base.F USD stock (short, then bought more than sold).sharesHeld=300000000
                     base.F USD stock (short, then bought more than sold).marketValue=EUR 9061
@@ -648,8 +656,8 @@ public class ForkApiPerformanceParityTest
                     base.F USD stock (short, then bought more than sold).deltaPercent=-0.0017060125
                     base.F USD stock (short, then bought more than sold).realized=EUR -828 forex=EUR 0
                     base.F USD stock (short, then bought more than sold).unrealized=EUR 960 forex=EUR 151
-                    base.F USD stock (short, then bought more than sold).realizedMovingAvg=EUR 12674 forex=EUR 0
-                    base.F USD stock (short, then bought more than sold).unrealizedMovingAvg=EUR -12542 forex=EUR 402
+                    base.F USD stock (short, then bought more than sold).realizedMovingAvg=EUR -828 forex=EUR 0
+                    base.F USD stock (short, then bought more than sold).unrealizedMovingAvg=EUR 960 forex=EUR 151
                     security.A USD stock.present=true
                     security.A USD stock.sharesHeld=1100000000
                     security.A USD stock.marketValue=USD 123200
@@ -714,7 +722,7 @@ public class ForkApiPerformanceParityTest
                     security.C USD short option (closed).deltaPercent=-1.0000000000
                     security.C USD short option (closed).realized=USD -11900 forex=USD 0
                     security.C USD short option (closed).unrealized=USD 0 forex=USD 0
-                    security.C USD short option (closed).realizedMovingAvg=USD 0 forex=USD 0
+                    security.C USD short option (closed).realizedMovingAvg=USD -11900 forex=USD 0
                     security.C USD short option (closed).unrealizedMovingAvg=USD 0 forex=USD 0
                     security.D USD short option (open).present=true
                     security.D USD short option (open).sharesHeld=-300000000
@@ -758,8 +766,8 @@ public class ForkApiPerformanceParityTest
                     security.E EUR short stock (partly covered).deltaPercent=1.7777777778
                     security.E EUR short stock (partly covered).realized=EUR 6400 forex=EUR 0
                     security.E EUR short stock (partly covered).unrealized=EUR 0 forex=EUR 0
-                    security.E EUR short stock (partly covered).realizedMovingAvg=EUR 10000 forex=EUR 0
-                    security.E EUR short stock (partly covered).unrealizedMovingAvg=EUR -3600 forex=EUR 0
+                    security.E EUR short stock (partly covered).realizedMovingAvg=EUR 6400 forex=EUR 0
+                    security.E EUR short stock (partly covered).unrealizedMovingAvg=EUR 0 forex=EUR 0
                     security.F USD stock (short, then bought more than sold).present=true
                     security.F USD stock (short, then bought more than sold).sharesHeld=300000000
                     security.F USD stock (short, then bought more than sold).marketValue=USD 10500
@@ -780,8 +788,8 @@ public class ForkApiPerformanceParityTest
                     security.F USD stock (short, then bought more than sold).deltaPercent=-0.0039062500
                     security.F USD stock (short, then bought more than sold).realized=USD -838 forex=USD 0
                     security.F USD stock (short, then bought more than sold).unrealized=USD 938 forex=USD 0
-                    security.F USD stock (short, then bought more than sold).realizedMovingAvg=USD 15100 forex=USD 0
-                    security.F USD stock (short, then bought more than sold).unrealizedMovingAvg=USD -15000 forex=USD 0
+                    security.F USD stock (short, then bought more than sold).realizedMovingAvg=USD -838 forex=USD 0
+                    security.F USD stock (short, then bought more than sold).unrealizedMovingAvg=USD 938 forex=USD 0
                     """;
 
     private static final String GOLDEN_CLIENT = """
@@ -801,22 +809,22 @@ public class ForkApiPerformanceParityTest
                     fifo.REALIZED_CAPITAL_GAINS.F USD stock (short, then bought more than sold)=EUR -828 forex=EUR 0
                     fifo.FINAL_VALUE=EUR 1940103
                     fifo.absoluteDelta=EUR 81716
-                    movingAverage.CAPITAL_GAINS=EUR -3292
+                    movingAverage.CAPITAL_GAINS=EUR 14061
                     movingAverage.CAPITAL_GAINS.A USD stock=EUR 10252 forex=null
                     movingAverage.CAPITAL_GAINS.B EUR stock=EUR 3000 forex=null
-                    movingAverage.CAPITAL_GAINS.E EUR short stock (partly covered)=EUR -3600 forex=null
-                    movingAverage.CAPITAL_GAINS.F USD stock (short, then bought more than sold)=EUR -12944 forex=null
-                    movingAverage.FOREX_CAPITAL_GAINS=EUR 3036
+                    movingAverage.CAPITAL_GAINS.F USD stock (short, then bought more than sold)=EUR 809 forex=null
+                    movingAverage.FOREX_CAPITAL_GAINS=EUR 2785
                     movingAverage.FOREX_CAPITAL_GAINS.A USD stock=EUR 2634 forex=null
-                    movingAverage.FOREX_CAPITAL_GAINS.F USD stock (short, then bought more than sold)=EUR 402 forex=null
-                    movingAverage.REALIZED_CAPITAL_GAINS=EUR 67819
+                    movingAverage.FOREX_CAPITAL_GAINS.F USD stock (short, then bought more than sold)=EUR 151 forex=null
+                    movingAverage.REALIZED_CAPITAL_GAINS=EUR 40636
                     movingAverage.REALIZED_CAPITAL_GAINS.A USD stock=EUR 4025 forex=EUR 293
                     movingAverage.REALIZED_CAPITAL_GAINS.B EUR stock=EUR 3000 forex=EUR 0
+                    movingAverage.REALIZED_CAPITAL_GAINS.C USD short option (closed)=EUR -10081 forex=EUR 0
                     movingAverage.REALIZED_CAPITAL_GAINS.D USD short option (open)=EUR 38120 forex=EUR 0
-                    movingAverage.REALIZED_CAPITAL_GAINS.E EUR short stock (partly covered)=EUR 10000 forex=EUR 0
-                    movingAverage.REALIZED_CAPITAL_GAINS.F USD stock (short, then bought more than sold)=EUR 12674 forex=EUR 0
+                    movingAverage.REALIZED_CAPITAL_GAINS.E EUR short stock (partly covered)=EUR 6400 forex=EUR 0
+                    movingAverage.REALIZED_CAPITAL_GAINS.F USD stock (short, then bought more than sold)=EUR -828 forex=EUR 0
                     movingAverage.FINAL_VALUE=EUR 1940103
-                    movingAverage.absoluteDelta=EUR 91797
+                    movingAverage.absoluteDelta=EUR 81716
                     daily.totalRealizedGains=EUR 63998
                     daily.totalUnrealizedGains=EUR 13174
                     """;
