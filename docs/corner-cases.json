@@ -3803,7 +3803,7 @@
         "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
         "canaryOnly": false,
         "noFileReason": null,
-        "notes": "The \"closed short plus fee\" variant (sell 10 @50, buy 10 @40 + fee 1: served -401, expected 0) is case CC-10."
+        "notes": "A covered short with a fee on the cover buy and no open shares (sell 10 @50, buy 10 @40 + fee 1: served -401, expected 0) is case CC-10."
       },
       "fix_idea": "Serve short-aware getUnrealizedCapitalGains(FIFO), or make CostCalculation short-aware.",
       "periods": [
@@ -3818,11 +3818,21 @@
           "endpoint": "/api/v1/portfolios/{id}/securities",
           "field": "unrealizedGainsAllTime",
           "period": "all",
-          "expected": 25.0,
+          "expected": 24.0,
           "unit": "EUR",
           "oracle": "hand",
-          "derivation": "Step 1: short sale of 10 shares @50 = 500. Step 2: purchase of 15 shares @40 = 600: the first 10 shares cover the short (cover cost 400), so realized = 500 - 400 = 100. Step 3: the remaining 5 shares form a long lot with cost 5 x 40 = 200. Step 4: value at 45 = 225. Step 5: unrealized = 225 - 200 = 25. The served getter (CostCalculation over all 15 bought shares, cost 600) gives 5 x 45 - 600 = -375: that is the gap.",
-          "source": "independent oracle: hand; engine check uses the short-aware getUnrealizedCapitalGains(FIFO), not the served getCapitalGainsOnHoldings",
+          "derivation": "Fee-inclusive rule: a covered short has unrealized 0, open lots keep buy fees in their cost. Step 1: short sale of 10 shares @50 = 500. Step 2: purchase of 15 shares @40 = 600 with fee 3. The first 10 shares cover the short (cover cost 400, their fee share 3 x 10/15 = 2 belongs to the cover); realized (gross basis) = 500 - 400 = 100. Step 3: the remaining 5 shares form a long lot with cost 5 x 40 + fee 3 x 5/15 = 200 + 1 = 201. Step 4: value at 45 = 225. Step 5: unrealized = 225 - 201 = 24. The served getter (CostCalculation over all 15 bought shares, cost 603) gives 5 x 45 - 603 = -378: that is the gap.",
+          "source": "independent oracle: hand (fee-inclusive rule, planner note PR #77); no engine getter has this basis",
+          "engineCheck": null
+        },
+        {
+          "endpoint": "reference, gross basis (fees excluded)",
+          "field": "unrealizedGains (short-aware FIFO)",
+          "period": "all",
+          "expected": 25.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "same lots without the fee: 225 - 200 = 25; the fee-inclusive value above is this minus the 1 fee in the open lot",
           "engineCheck": {
             "kind": "record",
             "security": "S",
@@ -3852,7 +3862,7 @@
           "expected": 40.0,
           "unit": "EUR",
           "oracle": "hand",
-          "derivation": "the 5 long shares come from the purchase @40",
+          "derivation": "NOT_INCLUDED basis: the 5 long shares come from the purchase @40",
           "engineCheck": null
         },
         {
@@ -3862,7 +3872,7 @@
           "expected": 100.0,
           "unit": "EUR",
           "oracle": "hand",
-          "derivation": "Step 1: short sale of 10 shares @50 = 500. Step 2: purchase of 15 shares @40 = 600: the first 10 shares cover the short (cover cost 400), so realized = 500 - 400 = 100. Step 3: the remaining 5 shares form a long lot with cost 5 x 40 = 200. Step 4: value at 45 = 225. Step 5: unrealized = 225 - 200 = 25. The served getter (CostCalculation over all 15 bought shares, cost 600) gives 5 x 45 - 600 = -375: that is the gap.",
+          "derivation": "Fee-inclusive rule: a covered short has unrealized 0, open lots keep buy fees in their cost. Step 1: short sale of 10 shares @50 = 500. Step 2: purchase of 15 shares @40 = 600 with fee 3. The first 10 shares cover the short (cover cost 400, their fee share 3 x 10/15 = 2 belongs to the cover); realized (gross basis) = 500 - 400 = 100. Step 3: the remaining 5 shares form a long lot with cost 5 x 40 + fee 3 x 5/15 = 200 + 1 = 201. Step 4: value at 45 = 225. Step 5: unrealized = 225 - 201 = 24. The served getter (CostCalculation over all 15 bought shares, cost 603) gives 5 x 45 - 603 = -378: that is the gap.",
           "engineCheck": {
             "kind": "performance",
             "method": "fifo",
@@ -3872,7 +3882,8 @@
         }
       ],
       "oracle": [
-        "hand"
+        "hand",
+        "upstream-engine"
       ],
       "useJsonValueInsteadOfCrosscheck": true,
       "valuesProvedBy": "CornerCaseExpectedValuesTest"
@@ -3946,8 +3957,8 @@
           "expected": 700.0,
           "unit": "EUR",
           "oracle": "hand",
-          "derivation": "Step 1: 5 shares held at average cost 100 (cost 500). Step 2: sale of 10 @120 = 1200. Step 3: the 5 held shares are relieved at cost: realized 5 x 120 - 500 = 100. Step 4: the other 5 shares are a short sale: proceeds 5 x 120 = 600 are booked as the short gain (as in FIFO). Step 5: realized total = 100 + 600 = 700. The served moving-average code books the whole proceeds, 1200, and drops the cost of the held shares.",
-          "source": "hand (FIFO sanity check below)",
+          "derivation": "Step 1: 5 shares held at average cost 100 (cost 500). Step 2: sale of 10 @120 = 1200. Step 3: the 5 held shares are relieved at cost: realized 5 x 120 - 500 = 100. Step 4: the other 5 shares are a short sale: proceeds 5 x 120 = 600 are booked as the short gain (as in FIFO). Step 5: realized total = 100 + 600 = 700. The served moving-average code books the whole proceeds, 1200, and drops the cost of the held shares. Intended fork deviation (fork short rule): upstream master zeroes the cost and books no gain for the oversold part, so upstream is not the oracle here.",
+          "source": "hand; intended fork deviation, not upstream-engine",
           "engineCheck": null
         },
         {
@@ -3986,7 +3997,8 @@
         "upstream-engine"
       ],
       "useJsonValueInsteadOfCrosscheck": true,
-      "valuesProvedBy": "CornerCaseExpectedValuesTest"
+      "valuesProvedBy": "CornerCaseExpectedValuesTest",
+      "intendedForkDeviation": "Moving-average oversold sale follows the fork short rule (realized 700, same as FIFO); upstream master zeroes the cost and books no gain."
     },
     {
       "id": "G-C2",

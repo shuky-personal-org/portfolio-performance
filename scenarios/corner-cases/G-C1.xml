@@ -64,9 +64,12 @@
                   <uuid>b88b6158-9d0d-5fbd-a98b-ba1589c48176</uuid>
                   <date>2025-02-10T00:00</date>
                   <currencyCode>EUR</currencyCode>
-                  <amount>60000</amount>
+                  <amount>60300</amount>
                   <security reference="2"/>
                   <shares>1500000000</shares>
+                  <units>
+                    <unit type="FEE"><amount currency="EUR" amount="300"/></unit>
+                  </units>
                   <type>BUY</type>
                   <crossEntry class="buysell" id="10">
                     <portfolio reference="7"/>
@@ -76,7 +79,7 @@
                       <uuid>bb8e47d7-e2c2-5bd9-9911-1c1922aee965</uuid>
                       <date>2025-02-10T00:00</date>
                       <currencyCode>EUR</currencyCode>
-                      <amount>60000</amount>
+                      <amount>60300</amount>
                       <security reference="2"/>
                       <shares>0</shares>
                       <type>BUY</type>
