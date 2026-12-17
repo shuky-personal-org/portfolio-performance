@@ -1097,9 +1097,10 @@ public final class CrossCheckService
         List<LocalDate> days = sampleDays(ctx.today, samples);
         LocalDate start = days.stream().min(LocalDate::compareTo).orElse(ctx.today).minusDays(1);
 
-        // the calculation processes the transactions of its start day again
-        // (UPSTREAM-SYNC-NOTES observation); start the window on a day
-        // without transactions
+        // start the window on a day without transactions (needed before
+        // INT-402, when the calculation processed the transactions of its
+        // start day again, G-C7; kept so that the sampled windows stay the
+        // same)
         Set<LocalDate> transactionDays = client.getPortfolios().stream().flatMap(p -> p.getTransactions().stream())
                         .map(t -> t.getDateTime().toLocalDate()).collect(Collectors.toSet());
         while (transactionDays.contains(start))
