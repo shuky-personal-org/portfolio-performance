@@ -117,7 +117,7 @@ Each row is a (corner case × fork function) pair that applies. "n/a" pairs are 
 | Fork function | Verdict | Code |
 |---|---|---|
 | F-FIFO, F-MA, F-LAZY-REC, F-SEC, F-PC-PERF | delegates | `SecurityPerformanceSnapshotBuilder.java` L58 sorts with `CalculationLineItem.BY_DATE` (date, then `getOrderingHint`) |
-| F-DAILY | **GAP G-C3** | `DailyCapitalGainsCalculation.java` L194 sorts by `getDateTime()` only. Transactions with the same timestamp keep portfolio-list order, and the ordering hint is ignored. |
+| F-DAILY | ~~GAP G-C3~~ **fixed in #78** | Was: `DailyCapitalGainsCalculation.java` L194 sorted by `getDateTime()` only. Now sorts each day's transactions per security with upstream's `CalculationLineItemComparator` (the comparator `SecurityPerformanceSnapshotBuilder` L58 actually uses: by time if both have one, otherwise inbound, transfers, outbound; stable in portfolio order). Upstream's calculation does not use `updatedAt`; only the UI's `CalculationLineItem.BY_DATE` does. |
 
 ### CC-03 Cost by cost method
 | Fork function | Verdict | Code |
@@ -141,7 +141,7 @@ Each row is a (corner case × fork function) pair that applies. "n/a" pairs are 
 |---|---|---|
 | F-FIFO | delegates | `CapitalGainsCalculation.java` L278-341: TRANSFER_IN moves the lot and keeps its date and cost. Sales match lots per owner (L196). |
 | F-SEC, F-CACHE | delegates | `CostCalculation.java` L152-209 (lots per owner), `SharesHeldCalculation` |
-| F-DAILY | **GAP G-C2** | `DailyCapitalGainsCalculation.java` L313-316 ignores transfers and keeps **one FIFO queue per security** across all portfolios (L186-198). A sale in portfolio B consumes the oldest lot of any portfolio, while upstream consumes B's oldest lot. The realized/unrealized split differs per period; the total does not. Shorts across portfolios are the known `SHORT_CROSS_PORTFOLIO` deviation. |
+| F-DAILY | ~~GAP G-C2~~ **fixed in #78** | Was: transfers ignored and **one FIFO queue per security** across all portfolios. Now each lot carries its portfolio (one list in FIFO order, as `CapitalGainsCalculation`), a sale consumes its own portfolio's oldest lots, TRANSFER_IN moves lots like upstream, and shares held and open shorts are per portfolio (the long positions of the portfolios are valued). Shorts across portfolios therefore follow the FIFO rule too. |
 | F-SACC per-portfolio value | delegates, but see **G-F6** | `SecurityAccountsController.java` L485 `PortfolioSnapshot.create(portfolio, ..)` |
 | F-W-* (per-portfolio / classification filters) | delegates | `PerformanceIndex.forPortfolio/forClassification` → `ClientIndex` on a filtered client (`PerformanceIndex.java` L94-115). Transfers out of the filter become deliveries. F-DAILY then runs on the filtered client (G-C2 applies within it). |
 
@@ -236,27 +236,27 @@ Each row is a (corner case × fork function) pair that applies. "n/a" pairs are 
 | Corner case | F-DAILY | F-FIFO | Controllers / widgets |
 |---|---|---|---|
 | CC-19 sale split across lots | not applicable to trades. The equivalent own logic is consistent: a sale relieves the lots in FIFO order, proportionally with `Math.round` per lot (`DailyCapitalGainsCalculation.java` L375-423), like upstream FIFO (`CapitalGainsCalculation.java` L191-245). | delegates (upstream FIFO, unchanged by #73) | not applicable: no trades served (TRADES_* widgets are empty placeholders, `WidgetDataFactory.java` L346-350) |
-| CC-20 same-day order | not applicable to trades. Own order: by timestamp (L194). The totals agree with TradeCollector: with no older lot, a same-day sale before the buy is booked as short + cover = proceeds − cost (L334-349). See G-C3 for same-timestamp ordering. | delegates (`BY_DATE` + ordering hint) | not applicable |
-| CC-21 shorts per opening sale | not applicable to trades. Own rule: open short shares **per security** (L91, L436). | ported, open short shares **per portfolio** (`CapitalGainsCalculation.java` L91) | not applicable. The Daily-vs-FIFO difference is the expected `SHORT_CROSS_PORTFOLIO`. |
-| CC-22 transfers attribute lots | **GAP G-C2** (no per-portfolio lots) | delegates (L278-341) | not applicable |
+| CC-20 same-day order | not applicable to trades. Own order: upstream's `CalculationLineItemComparator` since #78 (before: by timestamp, L194). The totals agree with TradeCollector: with no older lot, a same-day sale before the buy is booked as short + cover = proceeds − cost (L334-349). See G-C3 for same-timestamp ordering. | delegates (`BY_DATE` + ordering hint) | not applicable |
+| CC-21 shorts per opening sale | not applicable to trades. Own rule: open short shares **per portfolio** since #78 (before: per security, L91, L436). | ported, open short shares **per portfolio** (`CapitalGainsCalculation.java` L91) | not applicable. The Daily-vs-FIFO difference is the expected `SHORT_CROSS_PORTFOLIO`. |
+| CC-22 transfers attribute lots | ~~GAP G-C2~~ fixed in #78 (per-portfolio lots, moved on TRANSFER_IN) | delegates (L278-341) | not applicable |
 | CC-23 exact apportionment | not applicable. Rounding of ±1 unit per relieved lot, like upstream FIFO. Apportionment is for trades only. | delegates | not applicable |
 | CC-24 short moving-average cost undefined | not applicable | not applicable | F-MA is the fork's moving average for `/performanceCalculation`, not `Trade`: no division by zero (`CapitalGainsCalculationMovingAverage.java` L58-64), but see G-C5. F-TRADE-MA: delegates (desktop: `TradesTableViewer`, `TradesProfitLossWidget` show empty cells, #73 `8f9d5bcdd`). |
 
 ### Cross-cutting checks the task asked for
 | Topic | Result |
 |---|---|
-| Lot-based trades in DailyCapitalGainsCalculation, the fork FIFO and the controllers | Not used by any of them (section CC-19…24). One related gap: G-C2 (Daily has no per-portfolio lots). |
+| Lot-based trades in DailyCapitalGainsCalculation, the fork FIFO and the controllers | Not used by any of them (section CC-19…24). One related gap: G-C2 (Daily had no per-portfolio lots), fixed in #78. |
 | Splits | Not applicable everywhere: data rewritten by the wizard, no split logic in fork code (CC-12) |
-| Transfers between portfolios | F-FIFO, F-SEC: delegate. F-DAILY: **G-C2**. Shorts: expected `SHORT_CROSS_PORTFOLIO`. Per-portfolio valuation of opposite positions: **G-F6**. |
+| Transfers between portfolios | F-FIFO, F-SEC: delegate. F-DAILY: G-C2, fixed in #78. Shorts: expected `SHORT_CROSS_PORTFOLIO`. Per-portfolio valuation of opposite positions: **G-F6**. |
 | Fees and taxes in the cost basis | The realized/unrealized capital-gains paths (F-DAILY, F-FIFO, F-MA) all use gross values, fees and taxes excluded. `/securities` `unrealizedGains*` (F-SEC) use the `CostCalculation` cost **with** fees and taxes (`TaxesAndFees.INCLUDED`, the upstream definition of capital gains on holdings), so they differ from F-DAILY by the purchase fees and taxes. Its `avgPricePerShare` excludes them (**G-F8**). |
 | Foreign-currency trades | Ported in F-DAILY (#71, #75), F-OPT (#71) and F-SEC (#75). Expected: `FOREX_SPLIT`, `ENFORCE_BASE_CURRENCY`. Fork-only: **G-F1**, **G-F5**. |
 | Short and option positions | Ported in F-FIFO (#72), F-DAILY (#71), F-LAZY-REC (#70) and F-OPT (#71). Gaps: **G-C1** (SecurityController unrealized), **G-C5** (moving average). Expected: `SHORT_COVER_MOVING_AVERAGE` (G-C4), `SHORT_CROSS_PORTFOLIO`. |
 | Periods that end in the future | Capped everywhere except `/dca?date=` (**G-F9**) and, by design, `/values`. The cache's "today" is frozen (**G-C6**). |
-| Interval start (start-exclusive intervals) | **G-C7**: F-DAILY counts transactions dated on the interval start twice |
+| Interval start (start-exclusive intervals) | G-C7 (F-DAILY counted transactions dated on the interval start twice): fixed in #78 |
 
 ## 4. Gap list
 
-The list is ordered by severity. Gaps marked **C** break an imported corner-case rule, or the fork rule that replaces it. Gaps marked **F** are fork-only defects that the matrix surfaced; they are not tied to an upstream commit. None is fixed in this PR.
+The list is ordered by severity. Gaps marked **C** break an imported corner-case rule, or the fork rule that replaces it. Gaps marked **F** are fork-only defects that the matrix surfaced; they are not tied to an upstream commit. None was fixed in PR #76; a gap fixed later is marked "fixed in #<PR>".
 
 Severity:
 - **high:** a wrong number in normal use on the real portfolio.
@@ -265,12 +265,12 @@ Severity:
 
 | Id | Sev. | Fork function (code) | Corner case | Failing scenario | Fix idea (one line) |
 |---|---|---|---|---|---|
-| G-C7 | high | F-DAILY `initializeCurrentPositions` L238 + filter L192 | CC-16…18 (interval semantics), CC-09 | The start snapshot (`ClientSnapshot.create(start)`) already contains the transactions dated on the start day, and the filter `!isBefore(start)` processes them again. Example: YTD = (Dec 31, today], buy 10 @100 on Dec 31 → 20 shares held, 2 lots. On Jan 1 at 110 the unrealized gain is +200 instead of +100. Hits YTD with a Dec 31 trade, "1Y" with a trade exactly a year ago, custom periods. | Filter transactions with `isAfter(interval.getStart())` (start-exclusive, like `Interval#contains`). |
+| G-C7 (fixed in #78) | high | F-DAILY `initializeCurrentPositions` L238 + filter L192 | CC-16…18 (interval semantics), CC-09 | The start snapshot (`ClientSnapshot.create(start)`) already contains the transactions dated on the start day, and the filter `!isBefore(start)` processes them again. Example: YTD = (Dec 31, today], buy 10 @100 on Dec 31 → 20 shares held, 2 lots. On Jan 1 at 110 the unrealized gain is +200 instead of +100. Hits YTD with a Dec 31 trade, "1Y" with a trade exactly a year ago, custom periods. | Filter transactions with `isAfter(interval.getStart())` (start-exclusive, like `Interval#contains`). |
 | G-C1 | medium | F-SEC `unrealizedGains{AllTime,YTD,Daily}` L643-675 → `LazySecurityPerformanceRecord#getCapitalGainsOnHoldings` L253, `CostCalculation` L95-150 | CC-10 (fork short rule: covered short has unrealized = 0) | Sell 10 @50, then buy 10 @40 + fee 1: `sharesHeld` 0, `unrealizedGainsAllTime` = −401 (expected 0). Sell 10, then buy 15: unrealized = 5 × price − cost of 15. The cross-check cannot see it, because its upstream side calls the same getter. | Serve `getUnrealizedCapitalGains(FIFO)` (short-aware F-FIFO) minus forex, or teach `CostCalculation` about open short shares. |
 | G-C6 | medium | F-CACHE `buildSnapshots` L335-341, `ensureUpToDate` | CC-16…18 ("today" capping) | The intervals are fixed when the cache is built. Nothing rebuilds the cache on a date change, and `ScheduledPriceUpdateService` / POST `/updatePrices` do not invalidate it. Built on Dec 31: on Jan 1, YTD is still last year's and "daily" is stale. | Store the build date in the bundle and rebuild when `LocalDate.now()` differs. |
 | G-C5 | medium | F-MA `visit` L58-64 | CC-10 / CC-24 (shorts) | A sale larger than the holding books the whole proceeds as realized and drops the cost of the shares held. Buy 5 @100, sell 10 @120 → realized 1200 (FIFO: 100 + 600 = 700). Served by `/performanceCalculation?useFifo=false`. | Relieve the held cost first, then book proceeds × (sold − held)/sold as the short gain. |
-| G-C2 | medium | F-DAILY L186-198, L313-316 | CC-05, CC-22 | One FIFO queue per security across portfolios. Buy 10 @100 in A, buy 10 @200 in B, sell 10 from B @250: Daily realizes 1500 (A's lot), upstream FIFO 500 (B's lot). Same total, different realized/unrealized split. | Key the FIFO queue by (security, portfolio) and move lots on TRANSFER_IN, like `CapitalGainsCalculation`. |
-| G-C3 | low | F-DAILY L194 | CC-02 | Same-timestamp transactions are not ordered by `updatedAt`. It matters only when a same-timestamp sale exceeds the older lots (short vs long classification). The totals agree. | Sort with `Transaction.BY_DATE` plus `updatedAt`, as `CalculationLineItem.BY_DATE` does. |
+| G-C2 (fixed in #78) | medium | F-DAILY L186-198, L313-316 | CC-05, CC-22 | One FIFO queue per security across portfolios. Buy 10 @100 in A, buy 10 @200 in B, sell 10 from B @250: Daily realizes 1500 (A's lot), upstream FIFO 500 (B's lot). Same total, different realized/unrealized split. | Key the FIFO queue by (security, portfolio) and move lots on TRANSFER_IN, like `CapitalGainsCalculation`. |
+| G-C3 (fixed in #78) | low | F-DAILY L194 | CC-02 | Same-timestamp transactions are not ordered by `updatedAt`. It matters only when a same-timestamp sale exceeds the older lots (short vs long classification). The totals agree. | Sort with `Transaction.BY_DATE` plus `updatedAt`, as `CalculationLineItem.BY_DATE` does. (#78: upstream's calculation sorts with `CalculationLineItemComparator`, not `BY_DATE`; #78 uses that comparator.) |
 | G-C4 | low (expected) | F-MA L58-64 | CC-10 | A cover is booked as a lot in the moving average. Already listed as `SHORT_COVER_MOVING_AVERAGE` (cross-check expected deviation, DECISIONS 2026-12-16 18:13). | Decide whether to keep it; if not, fix together with G-C5. |
 | G-F1 | medium | F-W-CALC `createReducedCategories` L195-224, `createRelevantCategories` L229-251 (desktop `PerformanceCalculationWidget` has the same issue) | FOREX split (fork, `d1b3d19ef`) | Lines are picked by position. Inserting `FOREX_CAPITAL_GAINS` at position 2 drops `CURRENCY_GAINS` from "Relevant" (the footer is off by the currency gains) and folds realized gains into "Other Movements" in "Reduced". | Select the lines by `CategoryType`, not by index. |
 | G-F2 | medium | F-EARN `getEarnings` L98-108, totals L190-201 | none (fork-only) | `INTEREST_CHARGE` amounts are added, not subtracted. Interest 100 + charge 30 → total 130; upstream earnings = 70 (`ClientPerformanceSnapshot`). | Negate `INTEREST_CHARGE` amounts in the totals. |
