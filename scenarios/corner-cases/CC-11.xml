@@ -1,0 +1,110 @@
+<client id="1">
+  <version>66</version>
+  <baseCurrency>EUR</baseCurrency>
+  <securities>
+    <security id="2">
+      <uuid>8c536643-7dc1-58e6-bf2b-4df270260b24</uuid>
+      <name>EURUSD</name>
+      <currencyCode>EUR</currencyCode>
+      <targetCurrencyCode>USD</targetCurrencyCode>
+      <feed>MANUAL</feed>
+      <prices>
+        <price t="2025-01-01" v="125000000"/>
+        <price t="2025-01-31" v="125000000"/>
+      </prices>
+      <attributes>
+        <map/>
+      </attributes>
+      <events/>
+      <isRetired>false</isRetired>
+    </security>
+    <security id="3">
+      <uuid>6d25a79a-e480-5ac6-9be0-32b814fd2c36</uuid>
+      <name>S</name>
+      <currencyCode>USD</currencyCode>
+      <feed>MANUAL</feed>
+      <prices>
+        <price t="2025-01-14" v="10000000000"/>
+        <price t="2025-01-31" v="10000000000"/>
+      </prices>
+      <attributes>
+        <map/>
+      </attributes>
+      <events/>
+      <isRetired>false</isRetired>
+    </security>
+  </securities>
+  <watchlists/>
+  <accounts>
+    <account id="4">
+      <uuid>de050f88-bce5-5d42-bd7b-af948eadede3</uuid>
+      <name>A</name>
+      <currencyCode>USD</currencyCode>
+      <isRetired>false</isRetired>
+      <transactions>
+        <account-transaction id="5">
+          <uuid>b90bf2dc-0099-54de-84a5-a51aa9050b1a</uuid>
+          <date>2025-01-01T00:00</date>
+          <currencyCode>USD</currencyCode>
+          <amount>200000</amount>
+          <shares>0</shares>
+          <type>DEPOSIT</type>
+        </account-transaction>
+        <account-transaction id="6">
+          <uuid>591990b3-5178-51e4-85c9-b4c81addbca4</uuid>
+          <date>2025-01-14T00:00</date>
+          <currencyCode>USD</currencyCode>
+          <amount>100000</amount>
+          <security reference="3"/>
+          <shares>0</shares>
+          <type>BUY</type>
+          <crossEntry class="buysell" id="7">
+            <portfolio id="8">
+              <uuid>8a714a96-56fb-54e9-806d-b295ef682f5c</uuid>
+              <name>P</name>
+              <isRetired>false</isRetired>
+              <referenceAccount reference="4"/>
+              <transactions>
+                <portfolio-transaction id="9">
+                  <uuid>c076e0c3-cf8f-561a-914d-c3124eb3ac40</uuid>
+                  <date>2025-01-14T00:00</date>
+                  <currencyCode>USD</currencyCode>
+                  <amount>100000</amount>
+                  <security reference="3"/>
+                  <shares>1000000000</shares>
+                  <type>BUY</type>
+                  <crossEntry class="buysell" reference="7"/>
+                </portfolio-transaction>
+              </transactions>
+              <attributes>
+                <map/>
+              </attributes>
+            </portfolio>
+            <portfolioTransaction reference="9"/>
+            <account reference="4"/>
+            <accountTransaction reference="6"/>
+          </crossEntry>
+        </account-transaction>
+        <account-transaction id="10">
+          <uuid>7ed61eb6-7706-5dc3-a272-1eb80177c10c</uuid>
+          <date>2025-01-15T00:00</date>
+          <currencyCode>USD</currencyCode>
+          <amount>5000</amount>
+          <security reference="3"/>
+          <shares>1000000000</shares>
+          <type>DIVIDENDS</type>
+        </account-transaction>
+      </transactions>
+      <attributes>
+        <map/>
+      </attributes>
+    </account>
+  </accounts>
+  <portfolios>
+    <portfolio reference="8"/>
+  </portfolios>
+  <plans/>
+  <taxonomies/>
+  <dashboards/>
+  <properties/>
+</client>

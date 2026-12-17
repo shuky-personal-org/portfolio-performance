@@ -1,0 +1,85 @@
+<client id="1">
+  <version>66</version>
+  <baseCurrency>EUR</baseCurrency>
+  <securities>
+    <security id="2">
+      <uuid>3642e46d-bdc9-5421-a86d-cbcd535a65ce</uuid>
+      <name>S</name>
+      <currencyCode>EUR</currencyCode>
+      <feed>MANUAL</feed>
+      <prices>
+        <price t="2025-01-02" v="10000000000"/>
+        <price t="2025-01-31" v="11000000000"/>
+      </prices>
+      <attributes>
+        <map/>
+      </attributes>
+      <events/>
+      <isRetired>false</isRetired>
+    </security>
+  </securities>
+  <watchlists/>
+  <accounts>
+    <account id="3">
+      <uuid>bdca017a-46c1-5402-84d3-2e109d8693bd</uuid>
+      <name>A</name>
+      <currencyCode>EUR</currencyCode>
+      <isRetired>false</isRetired>
+      <transactions>
+        <account-transaction id="4">
+          <uuid>c0e6ac5c-657d-567a-a052-1e2bb12c69d2</uuid>
+          <date>2025-01-01T00:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>150000</amount>
+          <shares>0</shares>
+          <type>DEPOSIT</type>
+        </account-transaction>
+        <account-transaction id="5">
+          <uuid>b5ac771c-7087-5a3c-a5e0-88f873fcf564</uuid>
+          <date>2025-01-02T00:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>100000</amount>
+          <security reference="2"/>
+          <shares>0</shares>
+          <type>BUY</type>
+          <crossEntry class="buysell" id="6">
+            <portfolio id="7">
+              <uuid>e0992189-02c0-59ab-afde-5bb05c180d36</uuid>
+              <name>P</name>
+              <isRetired>false</isRetired>
+              <referenceAccount reference="3"/>
+              <transactions>
+                <portfolio-transaction id="8">
+                  <uuid>66b73d98-1aa0-58d2-b35e-8812e7d4189f</uuid>
+                  <date>2025-01-02T00:00</date>
+                  <currencyCode>EUR</currencyCode>
+                  <amount>100000</amount>
+                  <security reference="2"/>
+                  <shares>1000000000</shares>
+                  <type>BUY</type>
+                  <crossEntry class="buysell" reference="6"/>
+                </portfolio-transaction>
+              </transactions>
+              <attributes>
+                <map/>
+              </attributes>
+            </portfolio>
+            <portfolioTransaction reference="8"/>
+            <account reference="3"/>
+            <accountTransaction reference="5"/>
+          </crossEntry>
+        </account-transaction>
+      </transactions>
+      <attributes>
+        <map/>
+      </attributes>
+    </account>
+  </accounts>
+  <portfolios>
+    <portfolio reference="7"/>
+  </portfolios>
+  <plans/>
+  <taxonomies/>
+  <dashboards/>
+  <properties/>
+</client>

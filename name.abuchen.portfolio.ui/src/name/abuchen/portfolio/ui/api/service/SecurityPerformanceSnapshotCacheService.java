@@ -1,5 +1,6 @@
 package name.abuchen.portfolio.ui.api.service;
 
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Collection;
@@ -56,6 +57,12 @@ public final class SecurityPerformanceSnapshotCacheService
 
     private final ConcurrentMap<String, SnapshotCacheEntry> cache = new ConcurrentHashMap<>();
 
+    /**
+     * The clock that decides what "today" is. It uses the system default zone,
+     * like the rest of the API. Replaceable for tests (INT-404, G-C6).
+     */
+    private volatile Clock clock = Clock.systemDefaultZone();
+
     private SecurityPerformanceSnapshotCacheService()
     {
     }
@@ -63,6 +70,15 @@ public final class SecurityPerformanceSnapshotCacheService
     public static SecurityPerformanceSnapshotCacheService getInstance()
     {
         return INSTANCE;
+    }
+
+    /**
+     * Replaces the clock that decides what "today" is. For tests only; pass
+     * {@code null} to restore the system clock.
+     */
+    public void setClock(Clock clock)
+    {
+        this.clock = clock != null ? clock : Clock.systemDefaultZone();
     }
 
     /**
@@ -82,7 +98,7 @@ public final class SecurityPerformanceSnapshotCacheService
         Objects.requireNonNull(client, "client"); //$NON-NLS-1$
 
         SnapshotCacheEntry entry = cache.computeIfAbsent(portfolioId, id -> new SnapshotCacheEntry());
-        return entry.ensureUpToDate(portfolioId, client, null);
+        return entry.ensureUpToDate(portfolioId, client, null, LocalDate.now(clock));
     }
 
     /**
@@ -105,7 +121,7 @@ public final class SecurityPerformanceSnapshotCacheService
         Objects.requireNonNull(client, "client"); //$NON-NLS-1$
 
         SnapshotCacheEntry entry = cache.computeIfAbsent(portfolioId, id -> new SnapshotCacheEntry());
-        return entry.ensureUpToDate(portfolioId, client, securities);
+        return entry.ensureUpToDate(portfolioId, client, securities, LocalDate.now(clock));
     }
 
     /**
@@ -164,10 +180,13 @@ public final class SecurityPerformanceSnapshotCacheService
         private final LazySecurityPerformanceSnapshot allTime;
         private final LazySecurityPerformanceSnapshot yearToDate;
         private final LazySecurityPerformanceSnapshot daily;
+        private final LocalDate date;
 
         private SecurityPerformanceSnapshotBundle(LazySecurityPerformanceSnapshot allTime,
-                        LazySecurityPerformanceSnapshot yearToDate, LazySecurityPerformanceSnapshot daily)
+                        LazySecurityPerformanceSnapshot yearToDate, LazySecurityPerformanceSnapshot daily,
+                        LocalDate date)
         {
+            this.date = date;
             this.allTime = allTime;
             this.yearToDate = yearToDate;
             this.daily = daily;
@@ -187,6 +206,12 @@ public final class SecurityPerformanceSnapshotCacheService
         {
             return daily;
         }
+
+        /** the day "today" was when the bundle was built (G-C6) */
+        public LocalDate date()
+        {
+            return date;
+        }
     }
 
     private static final class SnapshotCacheEntry
@@ -195,12 +220,38 @@ public final class SecurityPerformanceSnapshotCacheService
         private volatile SecurityPerformanceSnapshotBundle snapshots;
         private final Set<String> dirtySecurityIds = ConcurrentHashMap.newKeySet();
 
-        SecurityPerformanceSnapshotBundle ensureUpToDate(String portfolioId, Client client, List<Security> requiredSecurities)
+        SecurityPerformanceSnapshotBundle ensureUpToDate(String portfolioId, Client client, List<Security> requiredSecurities,
+                        LocalDate today)
         {
             logger.debug("Ensuring up to date security performance snapshots for portfolio {}", portfolioId); //$NON-NLS-1$
             
             // Check if we need to verify security records
             boolean needsSecurityCheck = requiredSecurities != null && !requiredSecurities.isEmpty();
+
+            // The periods end "today". When the date has changed since the
+            // bundle was built (e.g. after Jan 1), rebuild. Without blocking:
+            // the first request rebuilds, the others that arrive meanwhile
+            // are served the previous bundle instead of waiting for the lock.
+            SecurityPerformanceSnapshotBundle current = snapshots;
+            if (current != null && !today.equals(current.date()))
+            {
+                if (!lock.writeLock().tryLock())
+                    return current;
+                try
+                {
+                    if (snapshots != null && !today.equals(snapshots.date()))
+                    {
+                        logger.info("Date changed to {}, rebuilding security performance snapshots for portfolio {}", //$NON-NLS-1$
+                                        today, portfolioId);
+                        snapshots = buildSnapshots(client, today);
+                        dirtySecurityIds.clear();
+                    }
+                }
+                finally
+                {
+                    lock.writeLock().unlock();
+                }
+            }
             
             // Fast-path: if we already have snapshots and there are no pending price updates, 
             // check if all required securities are present (read-only check).
@@ -235,7 +286,7 @@ public final class SecurityPerformanceSnapshotCacheService
                 if (snapshots == null)
                 {
                     logger.info("Rebuilding security performance snapshots for portfolio {}", portfolioId); //$NON-NLS-1$
-                    snapshots = buildSnapshots(client);
+                    snapshots = buildSnapshots(client, today);
                     dirtySecurityIds.clear();
                     
                     // After rebuild, verify all required securities are present
@@ -248,14 +299,14 @@ public final class SecurityPerformanceSnapshotCacheService
                 {
                     logger.info("Refreshing security performance snapshots for portfolio {}", portfolioId); //$NON-NLS-1$
                     Set<String> affected = Set.copyOf(dirtySecurityIds);
-                    snapshots = refreshSnapshots(client, snapshots, affected);
+                    snapshots = refreshSnapshots(client, snapshots, affected, today);
                     dirtySecurityIds.clear();
                     
                     // After refresh, verify all required securities are present
                     if (needsSecurityCheck && !hasAllSecurityRecords(snapshots, requiredSecurities, client))
                     {
                         logger.info("Some required securities are missing after refresh, forcing rebuild for portfolio {}", portfolioId); //$NON-NLS-1$
-                        snapshots = buildSnapshots(client);
+                        snapshots = buildSnapshots(client, today);
                         dirtySecurityIds.clear();
                     }
                 }
@@ -324,7 +375,16 @@ public final class SecurityPerformanceSnapshotCacheService
         }
     }
 
-    private static SecurityPerformanceSnapshotBundle buildSnapshots(Client client)
+    /**
+     * The "daily" window: (yesterday, today]. Intervals are start-exclusive
+     * like upstream's, so this is one day (G-F3). Shared with the cross-check.
+     */
+    public static Interval dailyInterval(LocalDate today)
+    {
+        return Interval.of(today.minusDays(1), today);
+    }
+
+    private static SecurityPerformanceSnapshotBundle buildSnapshots(Client client, LocalDate today)
     {
         long startedAt = System.currentTimeMillis();
         try
@@ -332,13 +392,12 @@ public final class SecurityPerformanceSnapshotCacheService
             ExchangeRateProviderFactory factory = new ExchangeRateProviderFactory(client);
             CurrencyConverter converter = new CurrencyConverterImpl(factory, client.getBaseCurrency());
 
-            LocalDate today = LocalDate.now();
             Interval allTimeInterval = Interval.of(LocalDate.of(1900, 1, 1), today);
 
             LocalDate yearStart = LocalDate.of(today.getYear(), 1, 1);
             Interval ytdInterval = Interval.of(yearStart.minusDays(1), today);
 
-            Interval dailyInterval = Interval.of(today.minusDays(2), today);
+            Interval dailyInterval = dailyInterval(today);
 
             CompletableFuture<LazySecurityPerformanceSnapshot> allTimeFuture = CompletableFuture
                             .supplyAsync(() -> warmUp(LazySecurityPerformanceSnapshot.create(client, converter,
@@ -351,7 +410,7 @@ public final class SecurityPerformanceSnapshotCacheService
                                             dailyInterval, false), Kind.DAILY));
 
             SecurityPerformanceSnapshotBundle bundle = new SecurityPerformanceSnapshotBundle(allTimeFuture.join(),
-                            yearToDateFuture.join(), dailyFuture.join());
+                            yearToDateFuture.join(), dailyFuture.join(), today);
 
             logger.info("Built security performance snapshots for portfolio in {} ms", //$NON-NLS-1$
                             System.currentTimeMillis() - startedAt);
@@ -361,12 +420,12 @@ public final class SecurityPerformanceSnapshotCacheService
         catch (Exception ex)
         {
             logger.error("Failed to build security performance snapshots: {}", ex.getMessage(), ex); //$NON-NLS-1$
-            return new SecurityPerformanceSnapshotBundle(null, null, null);
+            return new SecurityPerformanceSnapshotBundle(null, null, null, today);
         }
     }
 
     private static SecurityPerformanceSnapshotBundle refreshSnapshots(Client client,
-                    SecurityPerformanceSnapshotBundle bundle, Set<String> affectedSecurityIds)
+                    SecurityPerformanceSnapshotBundle bundle, Set<String> affectedSecurityIds, LocalDate today)
     {
         Set<Security> affected = client.getSecurities().stream()
                         .filter(security -> affectedSecurityIds.contains(security.getUUID()))
@@ -377,7 +436,7 @@ public final class SecurityPerformanceSnapshotCacheService
 
         // a failed build has no snapshots to refresh; build them again
         if (bundle.allTime == null || bundle.yearToDate == null || bundle.daily == null)
-            return buildSnapshots(client);
+            return buildSnapshots(client, today);
 
         affected.forEach(security -> logger.info("Refreshing security performance snapshots for security {}", //$NON-NLS-1$
                         security.getName()));
@@ -391,7 +450,8 @@ public final class SecurityPerformanceSnapshotCacheService
                         warmUp(bundle.yearToDate.withRecreatedRecords(affected, item -> reprice(item)),
                                         Kind.YEAR_TO_DATE, affected),
                         warmUp(bundle.daily.withRecreatedRecords(affected, item -> reprice(item)), Kind.DAILY,
-                                        affected));
+                                        affected),
+                        bundle.date);
     }
 
     /**

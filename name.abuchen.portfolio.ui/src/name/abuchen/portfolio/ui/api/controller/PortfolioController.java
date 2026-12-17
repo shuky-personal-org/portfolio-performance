@@ -867,6 +867,16 @@ public class PortfolioController extends BaseController {
     }
     
     /**
+     * The interval of the top movers. Intervals are (start, end] like upstream's,
+     * so {@code days} days back from today starts at {@code today - days}: one
+     * day is (yesterday, today] (G-F3; before it was empty for one day).
+     */
+    static Interval topMoversInterval(LocalDate today, int days)
+    {
+        return Interval.of(today.minusDays(days), today);
+    }
+
+    /**
      * Get top gainers and losers among currently held securities over a short period.
      *
      * Uses the same PerformanceIndex calculation path as performanceCalculation,
@@ -905,8 +915,7 @@ public class PortfolioController extends BaseController {
             }
 
             LocalDate endDate = LocalDate.now();
-            LocalDate startDate = endDate.minusDays(days - 1L);
-            Interval interval = Interval.of(startDate, endDate);
+            Interval interval = topMoversInterval(endDate, days);
 
             ExchangeRateProviderFactory factory = new ExchangeRateProviderFactory(client);
             CurrencyConverter converter = new CurrencyConverterImpl(factory, client.getBaseCurrency());
@@ -942,7 +951,8 @@ public class PortfolioController extends BaseController {
             TopMoversDto dto = new TopMoversDto();
             dto.setPortfolioId(portfolioId);
             dto.setDays(days);
-            dto.setStartDate(startDate);
+            // the interval start is exclusive: the day before the window
+            dto.setStartDate(interval.getStart());
             dto.setEndDate(endDate);
             dto.setLimit(limit);
             dto.setGainers(gainers);

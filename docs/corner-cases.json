@@ -6,7 +6,8 @@
   "tolerance": {
     "money_exact": "0.01 in the currency (amounts read as Money)",
     "money_whole_units": "1 currency unit for fork DTO fields served in whole units (SecurityDto amounts, /performanceCalculation raw values, /totalValue)",
-    "ratio_and_shares": "1e-6 relative"
+    "ratio_and_shares": "1e-6 relative",
+    "engineCheck": "CornerCaseExpectedValuesTest compares each compare[].expected with the engine value of compare[].engineCheck within compare[].tolerance (default 0.01)."
   },
   "fork_functions": [
     {
@@ -450,7 +451,75 @@
           "status": "delegates",
           "code": "PerformanceIndex -> ClientIndex.java L69 ClientSnapshotIterator"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-01.xml",
+        "source": "hand-built",
+        "upstreamFixture": null,
+        "asOf": "2025-01-06",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": null
+      },
+      "periods": [
+        {
+          "id": "p1",
+          "start": "2025-01-01",
+          "end": "2025-01-06"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securityaccounts/{accountId}/values",
+          "field": "values[2025-01-03]",
+          "period": "p1",
+          "expected": 1100.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "10 shares x 110 = 1100; the account holds 1000 - 1000 = 0 cash; ClientSnapshot.create(2025-01-03) = 1100.",
+          "engineCheck": {
+            "kind": "valuation",
+            "date": "2025-01-03"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securityaccounts/{accountId}/values",
+          "field": "values[2025-01-06]",
+          "period": "p1",
+          "expected": 1050.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "10 shares x 105 = 1050; cash 0.",
+          "engineCheck": {
+            "kind": "valuation",
+            "date": "2025-01-06"
+          }
+        },
+        {
+          "endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
+          "field": "totalUnrealizedGains",
+          "period": "p1",
+          "expected": 50.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "lot cost 1000, value on 2025-01-06 = 1050, gain 50.",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "p1",
+            "category": "CAPITAL_GAINS"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "CC-02",
@@ -517,7 +586,79 @@
           "status": "delegates",
           "code": "Lazy record"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-02.xml",
+        "source": "hand-built",
+        "upstreamFixture": null,
+        "asOf": "2025-02-05",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "The two same-day transactions differ only by updatedAt; the file lists the sale first."
+      },
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2025-02-05"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
+          "field": "realizedCapitalGains",
+          "period": "all",
+          "expected": 200.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "Order by updatedAt: buy 10 @100 (10:00:00), then sell 10 @120 (10:00:05). Realized = 1200 - 1000 = 200.",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "sharesHeld",
+          "period": "all",
+          "expected": 0.0,
+          "unit": "shares",
+          "oracle": "upstream-engine",
+          "derivation": "10 bought - 10 sold = 0.",
+          "engineCheck": {
+            "kind": "record",
+            "security": "S",
+            "period": "all",
+            "metric": "sharesHeld"
+          }
+        },
+        {
+          "endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
+          "field": "totalRealizedGains",
+          "period": "all",
+          "expected": 200.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "same as above",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "CC-03",
@@ -587,7 +728,94 @@
           "status": "delegates",
           "code": "SecurityController.java L621/L643 FIFO"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-03.xml",
+        "source": "hand-built",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": null
+      },
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2025-01-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
+          "field": "realizedCapitalGains",
+          "period": "all",
+          "expected": 300.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "FIFO: sale consumes the lot 10 @100: 1300 - 1000 = 300; remaining lot 10 @120 valued 1400: 200. ",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
+          "field": "capitalGains",
+          "period": "all",
+          "expected": 200.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "FIFO: sale consumes the lot 10 @100: 1300 - 1000 = 300; remaining lot 10 @120 valued 1400: 200. ",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=false",
+          "field": "realizedCapitalGains",
+          "period": "all",
+          "expected": 200.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "Moving average cost per share = (1000 + 1200) / 20 = 110. Sale 10 @130: 1300 - 1100 = 200.",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "ma",
+            "period": "all",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=false",
+          "field": "capitalGains",
+          "period": "all",
+          "expected": 300.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "Remaining 10 shares cost 1100, value 1400: 300.",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "ma",
+            "period": "all",
+            "category": "CAPITAL_GAINS"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "CC-04",
@@ -658,7 +886,114 @@
           "status": "delegates",
           "code": "CapitalGainsCalculationMovingAverage.java L41-42"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-04.xml",
+        "source": "upstream fixture (adapted: feed set to MANUAL)",
+        "upstreamFixture": "name.abuchen.portfolio.tests/src/scenarios/security_performance_tax_refund.xml",
+        "asOf": "2014-12-06",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": null
+      },
+      "periods": [
+        {
+          "id": "upstream",
+          "start": "2013-12-06",
+          "end": "2014-12-06"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "avgPricePerShare",
+          "period": "upstream",
+          "expected": 76.38,
+          "unit": "EUR",
+          "oracle": "upstream-test",
+          "derivation": "cost per share without fees and taxes: 7638.00 / 100 shares",
+          "source": "SecurityPerformanceTaxRefundTestCase#testSecurityPerformanceTaxRefund",
+          "engineCheck": {
+            "kind": "record",
+            "security": "Basf SE",
+            "period": "upstream",
+            "metric": "costPerShare.fifo"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "unrealizedGainsAllTime",
+          "period": "upstream",
+          "expected": -228.0,
+          "unit": "EUR",
+          "oracle": "upstream-test",
+          "derivation": "market value 7430.00 - cost with fees and taxes 7658.00",
+          "source": "SecurityPerformanceTaxRefundTestCase#testSecurityPerformanceTaxRefund",
+          "engineCheck": {
+            "kind": "record",
+            "security": "Basf SE",
+            "period": "upstream",
+            "metric": "onHoldings.fifo"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "totalHoldingValueSecurityCurrency",
+          "period": "upstream",
+          "expected": 7430.0,
+          "unit": "EUR",
+          "oracle": "upstream-test",
+          "derivation": "100 shares x 74.30",
+          "source": "SecurityPerformanceTaxRefundTestCase#testSecurityPerformanceTaxRefund",
+          "engineCheck": {
+            "kind": "record",
+            "security": "Basf SE",
+            "period": "upstream",
+            "metric": "marketValue"
+          }
+        },
+        {
+          "endpoint": "record (not served): fees",
+          "field": "fees",
+          "period": "upstream",
+          "expected": 10.0,
+          "unit": "EUR",
+          "oracle": "upstream-test",
+          "derivation": "fee 10 paid on delivery",
+          "source": "SecurityPerformanceTaxRefundTestCase#testSecurityPerformanceTaxRefund",
+          "engineCheck": {
+            "kind": "record",
+            "security": "Basf SE",
+            "period": "upstream",
+            "metric": "fees"
+          }
+        },
+        {
+          "endpoint": "record (not served): taxes",
+          "field": "taxes",
+          "period": "upstream",
+          "expected": 5.0,
+          "unit": "EUR",
+          "oracle": "upstream-test",
+          "derivation": "tax 10 on delivery minus tax refund 5",
+          "source": "SecurityPerformanceTaxRefundTestCase#testSecurityPerformanceTaxRefund",
+          "engineCheck": {
+            "kind": "record",
+            "security": "Basf SE",
+            "period": "upstream",
+            "metric": "taxes"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-test"
+      ],
+      "useJsonValueInsteadOfCrosscheck": true,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "CC-05",
@@ -765,7 +1100,96 @@
           "gap": "G-C2",
           "fixed_in": "#78"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-05.xml",
+        "source": "upstream fixture (adapted: feed MANUAL, one fixed price added because the fixture has none)",
+        "upstreamFixture": "name.abuchen.portfolio.tests/src/issues/Issue4446FIFOMultipleTransfers.xml",
+        "asOf": "2020-12-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "Fork function F-DAILY keeps one FIFO queue per security (gap G-C2); the split between realized and unrealized may differ there."
+      },
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2020-12-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "trade (core only, not served by the API)",
+          "field": "first trade entryValue",
+          "period": "all",
+          "expected": 1000.0,
+          "unit": "EUR",
+          "oracle": "upstream-test",
+          "derivation": "the sold lots keep their cost across transfers: 500 + 500 = 1000",
+          "source": "Issue4446FIFOMultipleTransfers#testDefaultSnapshot",
+          "engineCheck": {
+            "kind": "trades",
+            "security": "ADIDAS AG NA O.N.",
+            "metric": "first.entryValue",
+            "grouping": "COMBINED"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
+          "field": "realizedCapitalGains",
+          "period": "all",
+          "expected": 2000.0,
+          "unit": "EUR",
+          "oracle": "hand",
+          "derivation": "Sale of 10 shares for 3000.00 (note \"buy-in should be 1000\"); FIFO lots across the portfolios: 5 @100 (500) + 5 @100 (500) = 1000; realized 3000 - 1000 = 2000.",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "sharesHeld",
+          "period": "all",
+          "expected": 10.0,
+          "unit": "shares",
+          "oracle": "hand",
+          "derivation": "4 purchases of 5 shares, one sale of 10.",
+          "engineCheck": {
+            "kind": "record",
+            "security": "ADIDAS AG NA O.N.",
+            "period": "all",
+            "metric": "sharesHeld"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "unrealizedGainsAllTime",
+          "period": "all",
+          "expected": -500.0,
+          "unit": "EUR",
+          "oracle": "hand",
+          "derivation": "remaining lots cost 1000 + 1000 = 2000 (purchases 10-21 and 10-22, 5 shares each at 200); value 10 x 150 = 1500 (price added by this file); -500.",
+          "engineCheck": {
+            "kind": "record",
+            "security": "ADIDAS AG NA O.N.",
+            "period": "all",
+            "metric": "onHoldings.fifo"
+          }
+        }
+      ],
+      "oracle": [
+        "hand",
+        "upstream-test"
+      ],
+      "useJsonValueInsteadOfCrosscheck": true,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "CC-06",
@@ -820,7 +1244,114 @@
           "status": "ported",
           "code": "DailyCapitalGainsCalculation.java L375-423"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-06.xml",
+        "source": "upstream fixture (adapted: feed MANUAL, onlineId removed)",
+        "upstreamFixture": "name.abuchen.portfolio.tests/src/issues/Issue1909FIFOCalculationOfSecurityPosition.xml",
+        "asOf": "2020-12-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": null
+      },
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2020-12-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "sharesHeld",
+          "period": "all",
+          "expected": 10.0,
+          "unit": "shares",
+          "oracle": "upstream-test",
+          "derivation": "pinned in the test",
+          "source": "Issue1909FIFOCalculationOfSecurityPositionTest#testDefaultSnapshot",
+          "engineCheck": {
+            "kind": "record",
+            "security": "ADIDAS AG NA O.N.",
+            "period": "all",
+            "metric": "sharesHeld"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "avgPricePerShare",
+          "period": "all",
+          "expected": 200.0,
+          "unit": "EUR",
+          "oracle": "upstream-test",
+          "derivation": "FIFO cost 2000 / 10 shares",
+          "source": "Issue1909FIFOCalculationOfSecurityPositionTest#testDefaultSnapshot",
+          "engineCheck": {
+            "kind": "record",
+            "security": "ADIDAS AG NA O.N.",
+            "period": "all",
+            "metric": "costPerShare.fifo"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "unrealizedGainsAllTime",
+          "period": "all",
+          "expected": 805.0,
+          "unit": "EUR",
+          "oracle": "upstream-test",
+          "derivation": "market value 2805 - FIFO cost 2000",
+          "source": "Issue1909FIFOCalculationOfSecurityPositionTest#testDefaultSnapshot",
+          "engineCheck": {
+            "kind": "record",
+            "security": "ADIDAS AG NA O.N.",
+            "period": "all",
+            "metric": "onHoldings.fifo"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "totalHoldingValueSecurityCurrency",
+          "period": "all",
+          "expected": 2805.0,
+          "unit": "EUR",
+          "oracle": "upstream-test",
+          "derivation": "10 x 280.50",
+          "source": "Issue1909FIFOCalculationOfSecurityPositionTest#testDefaultSnapshot",
+          "engineCheck": {
+            "kind": "record",
+            "security": "ADIDAS AG NA O.N.",
+            "period": "all",
+            "metric": "marketValue"
+          }
+        },
+        {
+          "endpoint": "record (moving average, not served by /securities)",
+          "field": "onHoldings.movingAverage",
+          "period": "all",
+          "expected": 1305.0,
+          "unit": "EUR",
+          "oracle": "upstream-test",
+          "derivation": "market value 2805 - moving average cost 1500",
+          "source": "Issue1909FIFOCalculationOfSecurityPositionTest#testDefaultSnapshot",
+          "engineCheck": {
+            "kind": "record",
+            "security": "ADIDAS AG NA O.N.",
+            "period": "all",
+            "metric": "onHoldings.ma"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-test"
+      ],
+      "useJsonValueInsteadOfCrosscheck": true,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "CC-07",
@@ -873,7 +1404,131 @@
           "status": "ported",
           "code": "LazySecurityPerformanceRecord.java L337-347"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-07.xml",
+        "source": "upstream fixture (adapted: feed MANUAL)",
+        "upstreamFixture": "name.abuchen.portfolio.tests/src/issues/Issue1879DividendRateOfReturnPerYearWithSecurityInMultipleAccounts.xml",
+        "asOf": "2020-12-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": null
+      },
+      "periods": [
+        {
+          "id": "upstream",
+          "start": "2019-12-31",
+          "end": "2020-12-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "sharesHeld",
+          "period": "upstream",
+          "expected": 200.0,
+          "unit": "shares",
+          "oracle": "upstream-test",
+          "derivation": "pinned in the test",
+          "source": "Issue1879DividendRateOfReturnPerYearWithSecurityInMultipleAccountsTest",
+          "engineCheck": {
+            "kind": "record",
+            "security": "Public Joint Stock Company Gazprom",
+            "period": "upstream",
+            "metric": "sharesHeld"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "totalHoldingValueSecurityCurrency",
+          "period": "upstream",
+          "expected": 801.2,
+          "unit": "EUR",
+          "oracle": "upstream-test",
+          "derivation": "pinned in the test",
+          "source": "Issue1879DividendRateOfReturnPerYearWithSecurityInMultipleAccountsTest",
+          "engineCheck": {
+            "kind": "record",
+            "security": "Public Joint Stock Company Gazprom",
+            "period": "upstream",
+            "metric": "marketValue"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "unrealizedGainsAllTime",
+          "period": "upstream",
+          "expected": -28.1,
+          "unit": "EUR",
+          "oracle": "upstream-test",
+          "derivation": "market value 801.20 - cost 829.30",
+          "source": "Issue1879DividendRateOfReturnPerYearWithSecurityInMultipleAccountsTest",
+          "engineCheck": {
+            "kind": "record",
+            "security": "Public Joint Stock Company Gazprom",
+            "period": "upstream",
+            "metric": "onHoldings.fifo"
+          }
+        },
+        {
+          "endpoint": "record (dividends in the period)",
+          "field": "sumOfDividends",
+          "period": "upstream",
+          "expected": 80.0,
+          "unit": "EUR",
+          "oracle": "upstream-test",
+          "derivation": "two dividend payments in 2020",
+          "source": "Issue1879DividendRateOfReturnPerYearWithSecurityInMultipleAccountsTest",
+          "engineCheck": {
+            "kind": "record",
+            "security": "Public Joint Stock Company Gazprom",
+            "period": "upstream",
+            "metric": "dividends"
+          }
+        },
+        {
+          "endpoint": "record (dividends in the period)",
+          "field": "dividendEventCount",
+          "period": "upstream",
+          "expected": 2.0,
+          "unit": "count",
+          "oracle": "upstream-test",
+          "derivation": "pinned in the test",
+          "source": "Issue1879DividendRateOfReturnPerYearWithSecurityInMultipleAccountsTest",
+          "engineCheck": {
+            "kind": "record",
+            "security": "Public Joint Stock Company Gazprom",
+            "period": "upstream",
+            "metric": "dividendCount"
+          }
+        },
+        {
+          "endpoint": "record (dividend rate of return)",
+          "field": "totalRateOfReturnDiv",
+          "period": "upstream",
+          "expected": 0.09646689979500783,
+          "unit": "ratio",
+          "oracle": "upstream-test",
+          "derivation": "80 / 829.30",
+          "source": "Issue1879DividendRateOfReturnPerYearWithSecurityInMultipleAccountsTest",
+          "engineCheck": {
+            "kind": "record",
+            "security": "Public Joint Stock Company Gazprom",
+            "period": "upstream",
+            "metric": "totalRateOfReturnDiv.fifo"
+          },
+          "tolerance": 0.0001
+        }
+      ],
+      "oracle": [
+        "upstream-test"
+      ],
+      "useJsonValueInsteadOfCrosscheck": true,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "CC-08",
@@ -925,7 +1580,98 @@
           "status": "delegates",
           "code": "ClientSnapshotIterator"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-08.xml",
+        "source": "upstream fixture (adapted: feed MANUAL)",
+        "upstreamFixture": "name.abuchen.portfolio.tests/src/scenarios/security_performance_with_missing_historical_quotes.xml",
+        "asOf": "2014-12-04",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "The delivery (2014-01-02) is before the earliest historical quote (2014-12-03); the earliest quote is used."
+      },
+      "periods": [
+        {
+          "id": "upstream",
+          "start": "2013-12-04",
+          "end": "2014-12-04"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "sharesHeld",
+          "period": "upstream",
+          "expected": 100.0,
+          "unit": "shares",
+          "oracle": "upstream-test",
+          "derivation": "pinned in the test",
+          "source": "SecurityTestCase#testSecurityPerformanceWithMissingHistoricalQuotes",
+          "engineCheck": {
+            "kind": "record",
+            "security": "Basf SE",
+            "period": "upstream",
+            "metric": "sharesHeld"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "totalHoldingValueSecurityCurrency",
+          "period": "upstream",
+          "expected": 7288.0,
+          "unit": "EUR",
+          "oracle": "upstream-test",
+          "derivation": "100 x 72.88",
+          "source": "SecurityTestCase#testSecurityPerformanceWithMissingHistoricalQuotes",
+          "engineCheck": {
+            "kind": "record",
+            "security": "Basf SE",
+            "period": "upstream",
+            "metric": "marketValue"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "avgPricePerShare",
+          "period": "upstream",
+          "expected": 77.48,
+          "unit": "EUR",
+          "oracle": "upstream-test",
+          "derivation": "7748.00 / 100",
+          "source": "SecurityTestCase#testSecurityPerformanceWithMissingHistoricalQuotes",
+          "engineCheck": {
+            "kind": "record",
+            "security": "Basf SE",
+            "period": "upstream",
+            "metric": "costPerShare.fifo"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "unrealizedGainsAllTime",
+          "period": "upstream",
+          "expected": -460.0,
+          "unit": "EUR",
+          "oracle": "upstream-test",
+          "derivation": "7288 - 7748",
+          "source": "SecurityTestCase#testSecurityPerformanceWithMissingHistoricalQuotes",
+          "engineCheck": {
+            "kind": "record",
+            "security": "Basf SE",
+            "period": "upstream",
+            "metric": "onHoldings.fifo"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-test"
+      ],
+      "useJsonValueInsteadOfCrosscheck": true,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "CC-09",
@@ -993,7 +1739,79 @@
           "status": "delegates",
           "code": "TaxonomyChartWidgetData.java L82 DonutChartBuilder -> TaxonomyModel (shorts valued 0, F-POSITION)"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-09.xml",
+        "source": "hand-built (adapted from SharesHeldCalculationTest#testSharesHeldIfSecurityIsTemporarilyNegative)",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": null
+      },
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2025-01-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "sharesHeld",
+          "period": "all",
+          "expected": 5.0,
+          "unit": "shares",
+          "oracle": "upstream-engine",
+          "derivation": "-10 (sale 01-05) + 10 (01-10) + 5 (01-15) = 5, computed from the holdings (SharesHeldCalculation), although the position was negative in between.",
+          "engineCheck": {
+            "kind": "record",
+            "security": "S",
+            "period": "all",
+            "metric": "sharesHeld"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
+          "field": "realizedCapitalGains",
+          "period": "all",
+          "expected": 200.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "fork rule: covered short = proceeds 1200 - cover cost 1000 = 200",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
+          "field": "capitalGains",
+          "period": "all",
+          "expected": 25.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "the 5 shares bought 01-15 @110 are valued at 115: 25",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "CAPITAL_GAINS"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "CC-10",
@@ -1074,7 +1892,105 @@
           "status": "delegates",
           "code": "F-FIFO / F-MA"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-10.xml",
+        "source": "hand-built (adapted from TradeTest#testShort and the fork rule of #70/#72)",
+        "upstreamFixture": null,
+        "asOf": "2025-02-28",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "avgPricePerShare is absent (null) for sharesHeld = 0 in /securities; 0 and absent count as equal."
+      },
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2025-02-28"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
+          "field": "realizedCapitalGains",
+          "period": "all",
+          "expected": 100.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "short sale 10 @50 = 500, cover 10 @40 = 400 (fees are not part of the FIFO gross basis): 500 - 400 = 100",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
+          "field": "capitalGains",
+          "period": "all",
+          "expected": 0.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "closed short: no unrealized gain",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "sharesHeld",
+          "period": "all",
+          "expected": 0.0,
+          "unit": "shares",
+          "oracle": "upstream-engine",
+          "derivation": "-10 + 10 = 0",
+          "engineCheck": {
+            "kind": "record",
+            "security": "S",
+            "period": "all",
+            "metric": "sharesHeld"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "unrealizedGainsAllTime",
+          "period": "all",
+          "expected": 0.0,
+          "unit": "EUR",
+          "oracle": "hand",
+          "derivation": "closed short: nothing is held, so nothing is unrealized (fork rule). The served getter (getCapitalGainsOnHoldings) gives -401 here: this is gap G-C1.",
+          "engineCheck": {
+            "kind": "record",
+            "security": "S",
+            "period": "all",
+            "metric": "unrealized.fifo"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "avgPricePerShare",
+          "period": "all",
+          "expected": 0.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "no long shares: cost per share 0 (not served / null)",
+          "engineCheck": null
+        }
+      ],
+      "oracle": [
+        "hand",
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": true,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "CC-11",
@@ -1115,7 +2031,82 @@
           "status": "not_applicable",
           "code": "no yield computed"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-11.xml",
+        "source": "hand-built (same numbers as the upstream test: 10 shares @100 USD, dividend 50 USD; a file-embedded EUR/USD rate security replaces the test converter)",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "Needs the currency pair EUR/USD: the file carries it as an exchange-rate security (currencyCode EUR, targetCurrencyCode USD) with fixed prices, so no ECB download is involved."
+      },
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2025-01-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "record (dividend rate of return)",
+          "field": "totalRateOfReturnDiv",
+          "period": "all",
+          "expected": 0.05,
+          "unit": "ratio",
+          "oracle": "upstream-test",
+          "derivation": "dividend 50 USD / cost 1000 USD = 5% (both converted at their own date: 40 EUR / 800 EUR)",
+          "source": "DividendCalculationTest#rateOfReturnWithCurrencyMismatchBugTest",
+          "engineCheck": {
+            "kind": "record",
+            "security": "S",
+            "period": "all",
+            "metric": "totalRateOfReturnDiv.fifo"
+          },
+          "tolerance": 0.0001
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "totalEarnings",
+          "period": "all",
+          "expected": 40.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "50 USD at 1.25 USD per EUR = 40.00 EUR (base currency)",
+          "engineCheck": {
+            "kind": "record",
+            "security": "S",
+            "period": "all",
+            "metric": "dividends"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "totalHoldingValueBaseCurrency",
+          "period": "all",
+          "expected": 800.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "10 x 100 USD = 1000 USD = 800 EUR",
+          "engineCheck": {
+            "kind": "record",
+            "security": "S",
+            "period": "all",
+            "metric": "marketValue"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-engine",
+        "upstream-test"
+      ],
+      "useJsonValueInsteadOfCrosscheck": true,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "CC-12",
@@ -1159,7 +2150,25 @@
           "status": "not_applicable",
           "code": "reads rewritten transactions"
         }
-      ]
+      ],
+      "scenario": {
+        "file": null,
+        "source": "none",
+        "upstreamFixture": null,
+        "asOf": null,
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": null,
+        "mainNote": null,
+        "canaryOnly": false,
+        "noFileReason": "The corner case is the rewrite performed by the desktop split wizard (StockSplitModel: shares and prices of a reverse split without rounding error). It changes the file, not a number served by a fork function; no fork function recalculates a split. Upstream tests (StockSplitModelTest) are the oracle and run in upstream-sync CI. A scenario file would only contain the already-split data and exercise nothing the wizard fixes.",
+        "notes": null
+      },
+      "periods": [],
+      "compare": [],
+      "oracle": [],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": null
     },
     {
       "id": "CC-13",
@@ -1247,7 +2256,80 @@
           "code": "PerformanceCalculationWidgetData.java L195-251 positional lines",
           "gap": "G-F1"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-13.xml",
+        "source": "hand-built (adapted from CapitalGainsCalculationTest#testFifoBuySellTransactions3; currency_sample.xml depends on ECB rates, so it is not usable as deterministic file)",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "Needs EUR/USD: the file carries it as an exchange-rate security with fixed prices (01-02: 1.25, 01-10: 1.00)."
+      },
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2025-01-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
+          "field": "realizedCapitalGains",
+          "period": "all",
+          "expected": 400.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "Buy 10 @100 USD, booked as 800 EUR (rate 1.25 USD per EUR). Sell 10 @120 USD = 1200 USD, booked as 1200 EUR (rate 1.00). Realized in EUR = 1200 - 800 = 400.",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "record (realized forex part, not served separately)",
+          "field": "realizedForexGain",
+          "period": "all",
+          "expected": 200.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "forex gain = relieved cost in USD (1000) x sale rate (1.00 EUR per USD) - relieved cost in EUR (800) = 200; the rest, 200, is the price gain 200 USD x 1.00.",
+          "source": "CapitalGainsCalculationTest#testFifoBuySellTransactions3 (same structure; the upstream fixture currency_sample.xml needs ECB rates)",
+          "engineCheck": {
+            "kind": "record",
+            "security": "S",
+            "period": "all",
+            "metric": "realizedForex.fifo"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "sharesHeld",
+          "period": "all",
+          "expected": 0.0,
+          "unit": "shares",
+          "oracle": "upstream-engine",
+          "derivation": "sold completely",
+          "engineCheck": {
+            "kind": "record",
+            "security": "S",
+            "period": "all",
+            "metric": "sharesHeld"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "CC-14",
@@ -1303,7 +2385,79 @@
           "status": "delegates",
           "code": "Trade.java"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-14.xml",
+        "source": "hand-built (adapted from TradeTest#testForeignCurrencySecurityReportedInAccountCurrency)",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "No fork API function uses Trade; the API-served check is the FIFO realized gain, which uses the same transaction rates."
+      },
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2025-01-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "trade (core only, not served by the API)",
+          "field": "closed trades profitLoss",
+          "period": "all",
+          "expected": 300.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "entry 800 EUR at the transaction rate 1.25, exit 1100 EUR at 1.00: 300",
+          "engineCheck": {
+            "kind": "trades",
+            "security": "S",
+            "metric": "closed.profitLoss.sum",
+            "grouping": "COMBINED"
+          }
+        },
+        {
+          "endpoint": "trade (core only, not served by the API)",
+          "field": "first trade entryValue",
+          "period": "all",
+          "expected": 800.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "10 x 100 USD / 1.25 = 800 EUR",
+          "engineCheck": {
+            "kind": "trades",
+            "security": "S",
+            "metric": "first.entryValue",
+            "grouping": "COMBINED"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
+          "field": "realizedCapitalGains",
+          "period": "all",
+          "expected": 300.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "1100 - 800 = 300",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "CC-15",
@@ -1350,7 +2504,80 @@
           "status": "not_applicable",
           "code": "transfer does not change totals"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-15.xml",
+        "source": "hand-built (adapted from ClientPerformanceSnapshotTest#testIRRWithTransferBetweenAccountsInOtherCurrency)",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": null
+      },
+      "periods": [
+        {
+          "id": "p",
+          "start": "2025-01-01",
+          "end": "2025-01-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation",
+          "field": "finalValue",
+          "period": "p",
+          "expected": 1000.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "1250 USD at 1.25 = 1000 EUR",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "p",
+            "category": "FINAL_VALUE"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation",
+          "field": "performanceNeutralTransfers",
+          "period": "p",
+          "expected": 1000.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "only the deposit of 1000 is a transfer into the client; the move EUR -> USD account is internal",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "p",
+            "category": "TRANSFERS"
+          }
+        },
+        {
+          "endpoint": "widget: indicator IRR",
+          "field": "irr",
+          "period": "p",
+          "expected": 0.0,
+          "unit": "ratio",
+          "oracle": "upstream-engine",
+          "derivation": "no gain and no loss; the internal transfer must not create a cash flow",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "p",
+            "category": "IRR"
+          },
+          "tolerance": 0.0001
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "CC-16",
@@ -1425,7 +2652,64 @@
           "status": "delegates",
           "code": "ChartWidgetData.java L122 via PerformanceIndex/ClientIndex (capped); echoed reportingPeriod is the requested one"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-16.xml",
+        "source": "hand-built (adapted from IntervalTest#testCapEnd)",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "The date of the capped end is today (clock dependent); the compared values are not."
+      },
+      "periods": [
+        {
+          "id": "future",
+          "start": "2025-01-01",
+          "end": "2999-12-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation (end in the future)",
+          "field": "capitalGains",
+          "period": "future",
+          "expected": 100.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "reporting interval ends 2999-12-31 and is capped at today; the last price 110 applies: 10 x (110 - 100) = 100",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "future",
+            "category": "CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation (end in the future)",
+          "field": "finalValue",
+          "period": "future",
+          "expected": 1600.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "10 x 110 = 1100 + cash 500 = 1600",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "future",
+            "category": "FINAL_VALUE"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "CC-17",
@@ -1487,7 +2771,64 @@
           "status": "ported",
           "code": "Trade.java L501"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-17.xml",
+        "source": "hand-built (adapted from SecurityPerformanceSnapshotTest#testReportingPeriodExtendingIntoTheFuture)",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": null
+      },
+      "periods": [
+        {
+          "id": "future",
+          "start": "2025-01-01",
+          "end": "2999-12-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "totalHoldingValueSecurityCurrency",
+          "period": "future",
+          "expected": 1100.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "no valuation in the future: last price 110 x 10",
+          "engineCheck": {
+            "kind": "record",
+            "security": "S",
+            "period": "future",
+            "metric": "marketValue"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "unrealizedGainsAllTime",
+          "period": "future",
+          "expected": 100.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "1100 - 1000",
+          "engineCheck": {
+            "kind": "record",
+            "security": "S",
+            "period": "future",
+            "metric": "onHoldings.fifo"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "CC-18",
@@ -1547,7 +2888,64 @@
           "status": "not_applicable",
           "code": "same"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-18.xml",
+        "source": "hand-built (adapted from ClientPerformanceSnapshotTest#testReportingPeriodExtendingIntoTheFuture)",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": null
+      },
+      "periods": [
+        {
+          "id": "future",
+          "start": "2025-01-01",
+          "end": "2999-12-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation (end in the future)",
+          "field": "finalValue",
+          "period": "future",
+          "expected": 1600.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "client valuation at the end is not dated in the future: 1100 + 500",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "future",
+            "category": "FINAL_VALUE"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation (end in the future)",
+          "field": "initialValue",
+          "period": "future",
+          "expected": 1500.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "deposit 1500 on 2025-01-01, start 2025-01-01",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "future",
+            "category": "INITIAL_VALUE"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "CC-19",
@@ -1606,7 +3004,96 @@
           "status": "delegates",
           "code": "Trade.java"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-19.xml",
+        "source": "hand-built (adapted from TradeCollector7Test)",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "No fork API function uses Trade/TradeCollector (docs/CORNER-CASES.md section 1); the trade values are checked on the core only. The API-served companion is the FIFO realized gain."
+      },
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2025-01-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "trade (PER_LOT)",
+          "field": "count",
+          "period": "all",
+          "expected": 3.0,
+          "unit": "count",
+          "oracle": "upstream-engine",
+          "derivation": "lot 1 (10) closed, lot 2 split: 5 closed + 5 open",
+          "source": "TradeCollector7Test#testSaleIsSplitAcrossAllConsumedLots",
+          "engineCheck": {
+            "kind": "trades",
+            "security": "S",
+            "metric": "count",
+            "grouping": "PER_LOT"
+          }
+        },
+        {
+          "endpoint": "trade (PER_LOT)",
+          "field": "closed profitLoss",
+          "period": "all",
+          "expected": 250.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "lot 1: 10 x 120 - 1000 = 200; lot 2 part: 5 x 120 - 550 = 50",
+          "source": "TradeCollector7Test#testSaleIsSplitAcrossAllConsumedLots",
+          "engineCheck": {
+            "kind": "trades",
+            "security": "S",
+            "metric": "closed.profitLoss.sum",
+            "grouping": "PER_LOT"
+          }
+        },
+        {
+          "endpoint": "trade (PER_LOT)",
+          "field": "open shares",
+          "period": "all",
+          "expected": 5.0,
+          "unit": "shares",
+          "oracle": "upstream-engine",
+          "derivation": "10 - 5 sold",
+          "engineCheck": {
+            "kind": "trades",
+            "security": "S",
+            "metric": "open.shares.sum",
+            "grouping": "PER_LOT"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
+          "field": "realizedCapitalGains",
+          "period": "all",
+          "expected": 250.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "same FIFO gain as the closed trades",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "CC-20",
@@ -1654,7 +3141,80 @@
           "status": "delegates",
           "code": "CalculationLineItem.BY_DATE"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-20.xml",
+        "source": "hand-built (adapted from TradeCollector7Test#testSameDayLotIsAvailableForSameDaySale)",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "No fork API function uses Trade/TradeCollector (docs/CORNER-CASES.md section 1); the trade values are checked on the core only. The API-served companion is the FIFO realized gain."
+      },
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2025-01-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "trade (PER_LOT)",
+          "field": "count",
+          "period": "all",
+          "expected": 3.0,
+          "unit": "count",
+          "oracle": "upstream-engine",
+          "derivation": "the sale (listed first in the file, no time) sorts after the same-day purchase: consumes lot 1 (10) and 5 of the same-day lot",
+          "source": "TradeCollector7Test#testSameDayLotIsAvailableForSameDaySale",
+          "engineCheck": {
+            "kind": "trades",
+            "security": "S",
+            "metric": "count",
+            "grouping": "PER_LOT"
+          }
+        },
+        {
+          "endpoint": "trade (PER_LOT)",
+          "field": "closed profitLoss",
+          "period": "all",
+          "expected": 250.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "10 x 120 - 1000 + 5 x 120 - 550 = 250",
+          "engineCheck": {
+            "kind": "trades",
+            "security": "S",
+            "metric": "closed.profitLoss.sum",
+            "grouping": "PER_LOT"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
+          "field": "realizedCapitalGains",
+          "period": "all",
+          "expected": 250.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "same as the trades",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "CC-21",
@@ -1696,7 +3256,80 @@
           "status": "ported",
           "code": "open shorts per portfolio CapitalGainsCalculation.java L91 (#72)"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-21.xml",
+        "source": "hand-built (adapted from TradeCollector7Test#testShortPositionWithPartialCover)",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "No fork API function uses Trade/TradeCollector (docs/CORNER-CASES.md section 1); the trade values are checked on the core only. The API-served companion is the FIFO realized gain."
+      },
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2025-01-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "trade (PER_LOT)",
+          "field": "count",
+          "period": "all",
+          "expected": 2.0,
+          "unit": "count",
+          "oracle": "upstream-engine",
+          "derivation": "one short trade per opening sale",
+          "source": "TradeCollector7Test#testShortPositionWithPartialCover",
+          "engineCheck": {
+            "kind": "trades",
+            "security": "S",
+            "metric": "count",
+            "grouping": "PER_LOT"
+          }
+        },
+        {
+          "endpoint": "trade (PER_LOT)",
+          "field": "closed count",
+          "period": "all",
+          "expected": 1.0,
+          "unit": "count",
+          "oracle": "upstream-engine",
+          "derivation": "the cover of 10 closes the oldest short (10 @120) first",
+          "engineCheck": {
+            "kind": "trades",
+            "security": "S",
+            "metric": "closedCount",
+            "grouping": "PER_LOT"
+          }
+        },
+        {
+          "endpoint": "trade (PER_LOT)",
+          "field": "closed profitLoss",
+          "period": "all",
+          "expected": 100.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "short 1200 - cover 1100 = 100",
+          "engineCheck": {
+            "kind": "trades",
+            "security": "S",
+            "metric": "closed.profitLoss.sum",
+            "grouping": "PER_LOT"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "CC-22",
@@ -1741,7 +3374,80 @@
           "status": "delegates",
           "code": "CapitalGainsCalculation.java L278-341"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-22.xml",
+        "source": "hand-built (adapted from TradeCollector7Test#testWholeLotTransferIsAttributedToTheReceivingPortfolio)",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "No fork API function uses Trade/TradeCollector (docs/CORNER-CASES.md section 1); the trade values are checked on the core only. The API-served companion is the FIFO realized gain. F-DAILY ignores transfers (gap G-C2)."
+      },
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2025-01-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "trade (PER_LOT)",
+          "field": "closed trades in portfolio P2",
+          "period": "all",
+          "expected": 1.0,
+          "unit": "count",
+          "oracle": "upstream-engine",
+          "derivation": "the lot was moved whole to P2 and sold there",
+          "source": "TradeCollector7Test#testWholeLotTransferIsAttributedToTheReceivingPortfolio",
+          "engineCheck": {
+            "kind": "trades",
+            "security": "S",
+            "metric": "closedCountIn:P2",
+            "grouping": "PER_LOT"
+          }
+        },
+        {
+          "endpoint": "trade (PER_LOT)",
+          "field": "closed profitLoss",
+          "period": "all",
+          "expected": 200.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "1200 - 1000: the transfer keeps the lot cost (1000, not the transfer value 1050)",
+          "engineCheck": {
+            "kind": "trades",
+            "security": "S",
+            "metric": "closed.profitLoss.sum",
+            "grouping": "PER_LOT"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
+          "field": "realizedCapitalGains",
+          "period": "all",
+          "expected": 200.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "FIFO lot moves with the transfer: 1200 - 1000",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "CC-23",
@@ -1794,7 +3500,95 @@
           "status": "delegates",
           "code": "unchanged"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-23.xml",
+        "source": "hand-built (adapted from TradeCollector7Test#testSplitSaleConservesSharesAmountAndUnits)",
+        "upstreamFixture": null,
+        "asOf": "2025-01-12",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "No fork API function uses Trade/TradeCollector (docs/CORNER-CASES.md section 1); the trade values are checked on the core only. The API-served companion is the FIFO realized gain."
+      },
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2025-01-12"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "trade (PER_LOT)",
+          "field": "closed count",
+          "period": "all",
+          "expected": 3.0,
+          "unit": "count",
+          "oracle": "upstream-engine",
+          "derivation": "one lot, three closing sales: one trade per closing sale",
+          "engineCheck": {
+            "kind": "trades",
+            "security": "S",
+            "metric": "closedCount",
+            "grouping": "PER_LOT"
+          }
+        },
+        {
+          "endpoint": "trade (PER_LOT)",
+          "field": "closed entryValue sum",
+          "period": "all",
+          "expected": 100.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "exact apportionment of 100.00 over three equal parts: 33.33 + 33.33 + 33.34 = 100.00 (no rounding drift)",
+          "source": "ApportionmentTest",
+          "engineCheck": {
+            "kind": "trades",
+            "security": "S",
+            "metric": "closed.entryValue.sum",
+            "grouping": "PER_LOT"
+          }
+        },
+        {
+          "endpoint": "trade (PER_LOT)",
+          "field": "closed shares sum",
+          "period": "all",
+          "expected": 3.0,
+          "unit": "shares",
+          "oracle": "upstream-engine",
+          "derivation": "1 + 1 + 1",
+          "engineCheck": {
+            "kind": "trades",
+            "security": "S",
+            "metric": "closed.shares.sum",
+            "grouping": "PER_LOT"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
+          "field": "realizedCapitalGains",
+          "period": "all",
+          "expected": 20.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "3 x 40 - 100 = 20",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "CC-24",
@@ -1845,7 +3639,65 @@
           "code": "not a Trade; oversold sale",
           "gap": "G-C5"
         }
-      ]
+      ],
+      "scenario": {
+        "file": "scenarios/corner-cases/CC-24.xml",
+        "source": "hand-built (adapted from TradeCollector7Test#testMovingAverageCostOfShortTradesIsUndefined)",
+        "upstreamFixture": null,
+        "asOf": "2025-02-28",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "No fork API function uses Trade/TradeCollector (docs/CORNER-CASES.md section 1); the trade values are checked on the core only. The API-served companion is the FIFO realized gain."
+      },
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2025-02-28"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "trade (PER_LOT)",
+          "field": "closed profitLoss",
+          "period": "all",
+          "expected": 100.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "short 500 - cover 400 = 100 (FIFO profit); the moving-average cost of the short trade is undefined (null/NaN) and is not compared",
+          "source": "TradeCollector7Test#testMovingAverageCostOfShortTradesIsUndefined",
+          "engineCheck": {
+            "kind": "trades",
+            "security": "S",
+            "metric": "closed.profitLoss.sum",
+            "grouping": "PER_LOT"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
+          "field": "realizedCapitalGains",
+          "period": "all",
+          "expected": 100.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "same as the trade",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     }
   ],
   "gaps": [
@@ -1861,9 +3713,81 @@
         "CC-18",
         "CC-09"
       ],
-      "scenario": "Transactions on the interval start day are in the start snapshot and processed again (YTD with a Dec 31 buy doubles shares).",
+      "scenario": {
+        "file": "scenarios/corner-cases/G-C7.xml",
+        "source": "hand-built",
+        "upstreamFixture": null,
+        "asOf": "2025-01-02",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "/securities unrealizedGainsYTD uses today as end and cannot be pinned to a past date; the same case is compared through the explicit interval above."
+      },
       "fix_idea": "Filter transactions with isAfter(interval.getStart()).",
-      "fixed_in": "#78"
+      "fixed_in": "#78",
+      "periods": [
+        {
+          "id": "ytd",
+          "start": "2024-12-31",
+          "end": "2025-01-02"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
+          "field": "totalUnrealizedGains",
+          "period": "ytd",
+          "expected": 100.0,
+          "unit": "EUR",
+          "oracle": "hand",
+          "derivation": "Interval (2024-12-31, 2025-01-02] (start exclusive, like a YTD period). The start snapshot of 2024-12-31 already holds the 10 shares bought that day. Step 1: shares at the start = 10, valued at the 2024-12-31 price 100 = 1000 (this is the cost of the lot). Step 2: the buy dated 2024-12-31 is NOT inside the interval (start exclusive), so it must not be processed again: shares stay 10 (a bug gives 20 shares, 2 lots). Step 3: value on 2025-01-02 = 10 x 110 = 1100. Step 4: unrealized = 1100 - 1000 = 100 (the bug gives 20 x 110 - 2000 = 200).",
+          "source": "independent oracle: hand; the cross-check is not independent (same interval start)",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "ytd",
+            "category": "CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
+          "field": "totalRealizedGains",
+          "period": "ytd",
+          "expected": 0.0,
+          "unit": "EUR",
+          "oracle": "hand",
+          "derivation": "nothing is sold in the interval",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "ytd",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?start=2024-12-31&end=2025-01-02",
+          "field": "capitalGains",
+          "period": "ytd",
+          "expected": 100.0,
+          "unit": "EUR",
+          "oracle": "hand",
+          "derivation": "Interval (2024-12-31, 2025-01-02] (start exclusive, like a YTD period). The start snapshot of 2024-12-31 already holds the 10 shares bought that day. Step 1: shares at the start = 10, valued at the 2024-12-31 price 100 = 1000 (this is the cost of the lot). Step 2: the buy dated 2024-12-31 is NOT inside the interval (start exclusive), so it must not be processed again: shares stay 10 (a bug gives 20 shares, 2 lots). Step 3: value on 2025-01-02 = 10 x 110 = 1100. Step 4: unrealized = 1100 - 1000 = 100 (the bug gives 20 x 110 - 2000 = 200).",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "ytd",
+            "category": "CAPITAL_GAINS"
+          }
+        }
+      ],
+      "oracle": [
+        "hand"
+      ],
+      "useJsonValueInsteadOfCrosscheck": true,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "G-C1",
@@ -1874,8 +3798,101 @@
       "corner_cases": [
         "CC-10"
       ],
-      "scenario": "Covered short: sharesHeld 0, unrealizedGains* = -cover cost (expected 0).",
+      "scenario": {
+        "file": "scenarios/corner-cases/G-C1.xml",
+        "source": "hand-built",
+        "upstreamFixture": null,
+        "asOf": "2025-02-28",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "A covered short with a fee on the cover buy and no open shares (sell 10 @50, buy 10 @40 + fee 1: served -401, expected 0) is case CC-10."
+      },
       "fix_idea": "Serve short-aware getUnrealizedCapitalGains(FIFO), or make CostCalculation short-aware.",
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2025-02-28"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "unrealizedGainsAllTime",
+          "period": "all",
+          "expected": 24.0,
+          "unit": "EUR",
+          "oracle": "hand",
+          "derivation": "Fee-inclusive rule: a covered short has unrealized 0, open lots keep buy fees in their cost. Step 1: short sale of 10 shares @50 = 500. Step 2: purchase of 15 shares @40 = 600 with fee 3. The first 10 shares cover the short (cover cost 400, their fee share 3 x 10/15 = 2 belongs to the cover); realized (gross basis) = 500 - 400 = 100. Step 3: the remaining 5 shares form a long lot with cost 5 x 40 + fee 3 x 5/15 = 200 + 1 = 201. Step 4: value at 45 = 225. Step 5: unrealized = 225 - 201 = 24. The served getter (CostCalculation over all 15 bought shares, cost 603) gives 5 x 45 - 603 = -378: that is the gap.",
+          "source": "independent oracle: hand (fee-inclusive rule, planner note PR #77); no engine getter has this basis",
+          "engineCheck": null
+        },
+        {
+          "endpoint": "reference, gross basis (fees excluded)",
+          "field": "unrealizedGains (short-aware FIFO)",
+          "period": "all",
+          "expected": 25.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "same lots without the fee: 225 - 200 = 25; the fee-inclusive value above is this minus the 1 fee in the open lot",
+          "engineCheck": {
+            "kind": "record",
+            "security": "S",
+            "period": "all",
+            "metric": "unrealized.fifo"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "sharesHeld",
+          "period": "all",
+          "expected": 5.0,
+          "unit": "shares",
+          "oracle": "hand",
+          "derivation": "-10 + 15 = 5",
+          "engineCheck": {
+            "kind": "record",
+            "security": "S",
+            "period": "all",
+            "metric": "sharesHeld"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "avgPricePerShare",
+          "period": "all",
+          "expected": 40.0,
+          "unit": "EUR",
+          "oracle": "hand",
+          "derivation": "NOT_INCLUDED basis: the 5 long shares come from the purchase @40",
+          "engineCheck": null
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
+          "field": "realizedCapitalGains",
+          "period": "all",
+          "expected": 100.0,
+          "unit": "EUR",
+          "oracle": "hand",
+          "derivation": "Fee-inclusive rule: a covered short has unrealized 0, open lots keep buy fees in their cost. Step 1: short sale of 10 shares @50 = 500. Step 2: purchase of 15 shares @40 = 600 with fee 3. The first 10 shares cover the short (cover cost 400, their fee share 3 x 10/15 = 2 belongs to the cover); realized (gross basis) = 500 - 400 = 100. Step 3: the remaining 5 shares form a long lot with cost 5 x 40 + fee 3 x 5/15 = 200 + 1 = 201. Step 4: value at 45 = 225. Step 5: unrealized = 225 - 201 = 24. The served getter (CostCalculation over all 15 bought shares, cost 603) gives 5 x 45 - 603 = -378: that is the gap.",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        }
+      ],
+      "oracle": [
+        "hand",
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": true,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest",
       "status": "fixed in INT-403"
     },
     {
@@ -1888,8 +3905,25 @@
         "CC-16",
         "CC-17"
       ],
-      "scenario": "Cache intervals fixed at build; no rebuild on date change; YTD/daily stale after midnight or New Year.",
-      "fix_idea": "Store the build date and rebuild when LocalDate.now() differs."
+      "scenario": {
+        "file": "scenarios/corner-cases/G-C6.xml",
+        "source": "hand-built",
+        "upstreamFixture": null,
+        "asOf": "2025-01-02",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "File only. The failure needs the snapshot cache of a running backend to be built on one day and read on the next (built 2024-12-31, read 2025-01-02): the served YTD/daily values then still belong to the old year. A scenario backend started on a fixed clock is needed; the value depends on the wall clock, so no fixed expected value can be given. Written reason: clock dependent, not testable with a static file. Expected after the fix: /securities unrealizedGainsYTD = 100.0 on 2025-01-02 (10 x (110 - 100)) and daily = 0 when run on that day."
+      },
+      "fix_idea": "Store the build date and rebuild when LocalDate.now() differs.",
+      "periods": [],
+      "compare": [],
+      "oracle": [],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": null
     },
     {
       "id": "G-C5",
@@ -1901,8 +3935,77 @@
         "CC-10",
         "CC-24"
       ],
-      "scenario": "Buy 5 @100, sell 10 @120: moving average realized 1200, FIFO 700.",
+      "scenario": {
+        "file": "scenarios/corner-cases/G-C5.xml",
+        "source": "hand-built",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": null
+      },
       "fix_idea": "Relieve held cost first, book proceeds x (sold-held)/sold as short gain.",
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2025-01-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=false",
+          "field": "realizedCapitalGains",
+          "period": "all",
+          "expected": 700.0,
+          "unit": "EUR",
+          "oracle": "hand",
+          "derivation": "Step 1: 5 shares held at average cost 100 (cost 500). Step 2: sale of 10 @120 = 1200. Step 3: the 5 held shares are relieved at cost: realized 5 x 120 - 500 = 100. Step 4: the other 5 shares are a short sale: proceeds 5 x 120 = 600 are booked as the short gain (as in FIFO). Step 5: realized total = 100 + 600 = 700. The served moving-average code books the whole proceeds, 1200, and drops the cost of the held shares. Intended fork deviation (fork short rule): upstream master zeroes the cost and books no gain for the oversold part, so upstream is not the oracle here.",
+          "source": "hand; intended fork deviation, not upstream-engine",
+          "engineCheck": null
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
+          "field": "realizedCapitalGains",
+          "period": "all",
+          "expected": 700.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "FIFO of the same file: 5 x (120 - 100) + 5 x 120 = 100 + 600 = 700",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
+          "field": "capitalGains",
+          "period": "all",
+          "expected": 0.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "the open short is not valued (only long positions are valued)",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "CAPITAL_GAINS"
+          }
+        }
+      ],
+      "oracle": [
+        "hand",
+        "upstream-engine"
+      ],
+      "intendedForkDeviation": "Moving-average oversold sale follows the fork short rule (realized 700, same as FIFO); upstream master zeroes the cost and books no gain.",
+      "useJsonValueInsteadOfCrosscheck": true,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest",
       "status": "fixed in INT-403"
     },
     {
@@ -1915,9 +4018,80 @@
         "CC-05",
         "CC-22"
       ],
-      "scenario": "Buy 10 @100 in A, 10 @200 in B, sell 10 from B @250: Daily realizes 1500, FIFO 500.",
+      "scenario": {
+        "file": "scenarios/corner-cases/G-C2.xml",
+        "source": "hand-built",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": null
+      },
       "fix_idea": "Key FIFO queue by (security, portfolio); move lots on TRANSFER_IN.",
-      "fixed_in": "#78"
+      "fixed_in": "#78",
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2025-01-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
+          "field": "totalRealizedGains",
+          "period": "all",
+          "expected": 500.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "Step 1: PA holds a lot 10 @100, PB a lot 10 @200. Step 2: the sale of 10 @250 happens in PB and consumes PB's oldest lot (FIFO per portfolio): 2500 - 2000 = 500 realized. Step 3: PA's lot stays: 10 x 260 - 1000 = 1600 unrealized. A single queue per security would consume the 10 @100 lot: realized 1500, unrealized 600 (same total 2100).",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
+          "field": "totalUnrealizedGains",
+          "period": "all",
+          "expected": 1600.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "Step 1: PA holds a lot 10 @100, PB a lot 10 @200. Step 2: the sale of 10 @250 happens in PB and consumes PB's oldest lot (FIFO per portfolio): 2500 - 2000 = 500 realized. Step 3: PA's lot stays: 10 x 260 - 1000 = 1600 unrealized. A single queue per security would consume the 10 @100 lot: realized 1500, unrealized 600 (same total 2100).",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
+          "field": "realizedCapitalGains",
+          "period": "all",
+          "expected": 500.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "Step 1: PA holds a lot 10 @100, PB a lot 10 @200. Step 2: the sale of 10 @250 happens in PB and consumes PB's oldest lot (FIFO per portfolio): 2500 - 2000 = 500 realized. Step 3: PA's lot stays: 10 x 260 - 1000 = 1600 unrealized. A single queue per security would consume the 10 @100 lot: realized 1500, unrealized 600 (same total 2100).",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "G-C3",
@@ -1929,9 +4103,80 @@
         "CC-02",
         "CC-20"
       ],
-      "scenario": "Same-timestamp transactions not ordered by updatedAt; classification may differ, totals agree.",
+      "scenario": {
+        "file": "scenarios/corner-cases/G-C3.xml",
+        "source": "hand-built",
+        "upstreamFixture": null,
+        "asOf": "2025-02-10",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "The totals agree with and without the ordering (low severity); the sale is listed first in the file so that portfolio-list order differs from updatedAt order."
+      },
       "fix_idea": "Sort like CalculationLineItem.BY_DATE.",
-      "fixed_in": "#78"
+      "fixed_in": "#78",
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2025-02-10"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
+          "field": "totalRealizedGains",
+          "period": "all",
+          "expected": 150.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "Order by updatedAt on 2025-02-03: buy 10 @110 (10:00:00) first, then sell 10 @120 (10:00:05). Lots: 5 @100, 10 @110. The sale consumes 5 @100 and 5 @110: realized = 1200 - (500 + 550) = 150. Remaining 5 @110 valued at 125: unrealized 625 - 550 = 75.",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
+          "field": "totalUnrealizedGains",
+          "period": "all",
+          "expected": 75.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "Order by updatedAt on 2025-02-03: buy 10 @110 (10:00:00) first, then sell 10 @120 (10:00:05). Lots: 5 @100, 10 @110. The sale consumes 5 @100 and 5 @110: realized = 1200 - (500 + 550) = 150. Remaining 5 @110 valued at 125: unrealized 625 - 550 = 75.",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "sharesHeld",
+          "period": "all",
+          "expected": 5.0,
+          "unit": "shares",
+          "oracle": "upstream-engine",
+          "derivation": "5 + 10 - 10",
+          "engineCheck": {
+            "kind": "record",
+            "security": "S",
+            "period": "all",
+            "metric": "sharesHeld"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "G-C4",
@@ -1942,8 +4187,49 @@
       "corner_cases": [
         "CC-10"
       ],
-      "scenario": "Moving average books a cover as a lot (SHORT_COVER_MOVING_AVERAGE).",
+      "scenario": {
+        "file": "scenarios/corner-cases/G-C4.xml",
+        "source": "hand-built",
+        "upstreamFixture": null,
+        "asOf": "2025-02-28",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "Expected deviation, no oracle value for the moving-average side: the decision keep/fix is open (see G-C5). Only the FIFO reference is pinned."
+      },
       "fix_idea": "Decide keep/fix with G-C5.",
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2025-02-28"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
+          "field": "realizedCapitalGains",
+          "period": "all",
+          "expected": 200.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "FIFO reference: short 1200 - cover 1000 = 200, unrealized 0. The moving-average figure (/performanceCalculation?useFifo=false) is an expected deviation SHORT_COVER_MOVING_AVERAGE: the cover is booked as a lot, so the MA total differs by design.",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "all",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest",
       "status": "kept unchanged in INT-403 (product choice, ask the user)"
     },
     {
@@ -1955,8 +4241,90 @@
       "corner_cases": [
         "CC-13"
       ],
-      "scenario": "Reduced/Relevant layouts pick lines by index; FOREX_CAPITAL_GAINS shifts them, Relevant footer misses currency gains.",
-      "fix_idea": "Select lines by CategoryType."
+      "scenario": {
+        "file": "scenarios/corner-cases/G-F1.xml",
+        "source": "hand-built",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": null
+      },
+      "fix_idea": "Select lines by CategoryType.",
+      "periods": [
+        {
+          "id": "p",
+          "start": "2025-01-01",
+          "end": "2025-01-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation",
+          "field": "forexCapitalGains",
+          "period": "p",
+          "expected": 200.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "Buy 10 @100 USD = 1000 USD booked as 800 EUR (1.25). The price stays 100 USD, the rate moves to 1.00: value 1000 EUR. Unrealized total 200 EUR, all of it forex (FOREX_CAPITAL_GAINS), capital gains 0, final value 1000, transfers (deposit) 800.",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "p",
+            "category": "FOREX_CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation",
+          "field": "capitalGains",
+          "period": "p",
+          "expected": 0.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "Buy 10 @100 USD = 1000 USD booked as 800 EUR (1.25). The price stays 100 USD, the rate moves to 1.00: value 1000 EUR. Unrealized total 200 EUR, all of it forex (FOREX_CAPITAL_GAINS), capital gains 0, final value 1000, transfers (deposit) 800.",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "p",
+            "category": "CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation",
+          "field": "finalValue",
+          "period": "p",
+          "expected": 1000.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "Buy 10 @100 USD = 1000 USD booked as 800 EUR (1.25). The price stays 100 USD, the rate moves to 1.00: value 1000 EUR. Unrealized total 200 EUR, all of it forex (FOREX_CAPITAL_GAINS), capital gains 0, final value 1000, transfers (deposit) 800.",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "p",
+            "category": "FINAL_VALUE"
+          }
+        },
+        {
+          "endpoint": "widget: performance calculation (PerformanceCalculationWidgetData)",
+          "field": "rows selected by type: forexCapitalGains / finalValue",
+          "period": "p",
+          "expected": 200.0,
+          "unit": "EUR",
+          "oracle": "hand",
+          "derivation": "Reduced and Relevant layouts must show the FOREX_CAPITAL_GAINS line (200) and a footer that adds up (initial 0 + transfers 800 + forex 200 = 1000), whatever the line order.",
+          "engineCheck": null
+        }
+      ],
+      "oracle": [
+        "hand",
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": true,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "G-F2",
@@ -1965,8 +4333,64 @@
       "function": "F-EARN",
       "code": "EarningController.java L98-108, L190-201",
       "corner_cases": [],
-      "scenario": "Interest 100 + charge 30 -> total 130 (upstream 70).",
-      "fix_idea": "Negate INTEREST_CHARGE in totals."
+      "scenario": {
+        "file": "scenarios/corner-cases/G-F2.xml",
+        "source": "hand-built",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": null
+      },
+      "fix_idea": "Negate INTEREST_CHARGE in totals.",
+      "periods": [
+        {
+          "id": "p",
+          "start": "2025-01-01",
+          "end": "2025-01-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/earnings",
+          "field": "totals (net earnings of the period)",
+          "period": "p",
+          "expected": 70.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "interest 100 - interest charge 30 = 70 (upstream: ClientPerformanceSnapshot EARNINGS). The served totals add the charge: 130.",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "p",
+            "category": "EARNINGS"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation",
+          "field": "earnings",
+          "period": "p",
+          "expected": 70.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "interest 100 - interest charge 30 = 70 (upstream: ClientPerformanceSnapshot EARNINGS). The served totals add the charge: 130.",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "p",
+            "category": "EARNINGS"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "G-F3",
@@ -1975,8 +4399,25 @@
       "function": "F-PC-TOPMOVERS, F-CACHE",
       "code": "PortfolioController.java L907-909; SecurityPerformanceSnapshotCacheService.java L341",
       "corner_cases": [],
-      "scenario": "days=1 gives an empty interval; cache 'daily' spans 2 calendar days.",
-      "fix_idea": "Use minusDays(days); start daily at previous trading day."
+      "scenario": {
+        "file": "scenarios/corner-cases/G-F3.xml",
+        "source": "hand-built",
+        "upstreamFixture": null,
+        "asOf": "2025-01-03",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "File only. /topMovers?days=1 and the cache \"daily\" interval are computed from the wall clock (today); with a fixed file the result depends on when the scenario backend runs. Written reason: clock dependent. Expected after the fix on a backend whose clock is 2025-01-03: days=1 returns S as gainer with +10.0 percent (100 -> 110); today the interval (today, today] is empty."
+      },
+      "fix_idea": "Use minusDays(days); start daily at previous trading day.",
+      "periods": [],
+      "compare": [],
+      "oracle": [],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": null
     },
     {
       "id": "G-F4",
@@ -1985,8 +4426,65 @@
       "function": "F-PC-PERF, F-PC-TOTAL, F-SEC",
       "code": "PortfolioController.java L656, L997; SecurityController.java L579-580, L639, L646-675",
       "corner_cases": [],
-      "scenario": "long / factor() truncates: 12.99 -> 12 in double fields.",
-      "fix_idea": "Divide by Values.Money.divider() for double fields."
+      "scenario": {
+        "file": "scenarios/corner-cases/G-F4.xml",
+        "source": "hand-built",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": null
+      },
+      "fix_idea": "Divide by Values.Money.divider() for double fields.",
+      "periods": [
+        {
+          "id": "p",
+          "start": "2025-01-01",
+          "end": "2025-01-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation",
+          "field": "capitalGains.rawValue",
+          "period": "p",
+          "expected": 12.99,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "cost 100.00, value 1 x 112.99 = 112.99, unrealized 12.99. The served double field divides by the whole-unit factor and gives 12.0.",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "fifo",
+            "period": "p",
+            "category": "CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "unrealizedGainsAllTime (whole units, tolerance 1)",
+          "period": "p",
+          "expected": 12.99,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "cost 100.00, value 1 x 112.99 = 112.99, unrealized 12.99. The served double field divides by the whole-unit factor and gives 12.0.",
+          "engineCheck": {
+            "kind": "record",
+            "security": "S",
+            "period": "p",
+            "metric": "onHoldings.fifo"
+          },
+          "tolerance": 1.0
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "G-F5",
@@ -1997,8 +4495,58 @@
       "corner_cases": [
         "CC-01"
       ],
-      "scenario": "Values in base currency labelled with the account currency.",
-      "fix_idea": "Use getUnconvertedFunds() or label with base currency."
+      "scenario": {
+        "file": "scenarios/corner-cases/G-F5.xml",
+        "source": "hand-built",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": null
+      },
+      "fix_idea": "Use getUnconvertedFunds() or label with base currency.",
+      "periods": [
+        {
+          "id": "p",
+          "start": "2025-01-01",
+          "end": "2025-01-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/accounts/{accountId}/values",
+          "field": "values[2025-01-31] (EUR client base currency)",
+          "period": "p",
+          "expected": 800.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "1000 USD at 1.25 USD per EUR = 800 EUR: the client snapshot is in the base currency (EUR)",
+          "engineCheck": {
+            "kind": "valuation",
+            "date": "2025-01-31"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/accounts/{accountId}/values",
+          "field": "values[2025-01-31] with the series currency label",
+          "period": "p",
+          "expected": 1000.0,
+          "unit": "USD",
+          "oracle": "hand",
+          "derivation": "Accepted pairs: (800, label EUR) or (1000, label USD). The served pair is (800, label USD): value converted, label of the account. A compare passes if value and label belong together.",
+          "engineCheck": null
+        }
+      ],
+      "oracle": [
+        "hand",
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": true,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "G-F6",
@@ -2009,8 +4557,57 @@
       "corner_cases": [
         "CC-09"
       ],
-      "scenario": "+100 in A, -100 in B: per-portfolio sum 1000 vs client 0.",
-      "fix_idea": "Document or value per portfolio like the joint portfolio."
+      "scenario": {
+        "file": "scenarios/corner-cases/G-F6.xml",
+        "source": "hand-built",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "Low severity; decision open."
+      },
+      "fix_idea": "Document or value per portfolio like the joint portfolio.",
+      "periods": [
+        {
+          "id": "p",
+          "start": "2025-01-01",
+          "end": "2025-01-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securityaccounts/{accountId}/values",
+          "field": "client total (sum of both portfolios, cash 2000)",
+          "period": "p",
+          "expected": 2000.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "+10 shares in PA, -10 in PB: net 0 shares, cash 2000 - 1000 + 1000 = 2000",
+          "engineCheck": {
+            "kind": "valuation",
+            "date": "2025-01-31"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securityaccounts/{accountId}/values",
+          "field": "per-portfolio value PA / PB",
+          "period": "p",
+          "expected": null,
+          "unit": "EUR",
+          "oracle": "none",
+          "derivation": "Fork rule (no oracle): shares <= 0 are not valued, so PA = 1000, PB = 0 and the portfolios add up to 1000, not 0. The decision (document or value per portfolio) is open, so no expected value is pinned.",
+          "engineCheck": null
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "G-F7",
@@ -2021,8 +4618,74 @@
       "corner_cases": [
         "CC-03"
       ],
-      "scenario": "useFifo=false: moving-average money values, FIFO percentages.",
-      "fix_idea": "Label percentages as FIFO or document."
+      "scenario": {
+        "file": "scenarios/corner-cases/G-F7.xml",
+        "source": "hand-built (same trades as CC-03)",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": null
+      },
+      "fix_idea": "Label percentages as FIFO or document.",
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2025-01-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=false",
+          "field": "realizedCapitalGains",
+          "period": "all",
+          "expected": 200.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "moving average: avg 110, sale 1300 - 1100",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "ma",
+            "period": "all",
+            "category": "REALIZED_CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=false",
+          "field": "capitalGains",
+          "period": "all",
+          "expected": 300.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "remaining cost 1100, value 1400",
+          "engineCheck": {
+            "kind": "performance",
+            "method": "ma",
+            "period": "all",
+            "category": "CAPITAL_GAINS"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=false accumulatedPerformance",
+          "field": "percentages",
+          "period": "all",
+          "expected": null,
+          "unit": "EUR",
+          "oracle": "none",
+          "derivation": "No oracle: the percentages come from the FIFO daily calculation whatever useFifo says; the decision (label or fix) is open.",
+          "engineCheck": null
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "G-F8",
@@ -2033,8 +4696,74 @@
       "corner_cases": [
         "CC-04"
       ],
-      "scenario": "avgPricePerShare excludes fees, unrealized includes them.",
-      "fix_idea": "One TaxesAndFees basis or serve both."
+      "scenario": {
+        "file": "scenarios/corner-cases/G-F8.xml",
+        "source": "hand-built",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "Decision open (one basis or both)."
+      },
+      "fix_idea": "One TaxesAndFees basis or serve both.",
+      "periods": [
+        {
+          "id": "all",
+          "start": "1900-01-01",
+          "end": "2025-01-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "avgPricePerShare",
+          "period": "all",
+          "expected": 100.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "NOT_INCLUDED: 1000 / 10 = 100 (fees and taxes excluded)",
+          "engineCheck": {
+            "kind": "record",
+            "security": "S",
+            "period": "all",
+            "metric": "costPerShare.fifo"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "unrealizedGainsAllTime",
+          "period": "all",
+          "expected": 185.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "INCLUDED: 1200 - (1000 + 10 + 5) = 185; (120 - 100) x 10 = 200 would be the excluded basis",
+          "engineCheck": {
+            "kind": "record",
+            "security": "S",
+            "period": "all",
+            "metric": "onHoldings.fifo"
+          }
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/securities",
+          "field": "unrealizedGains (other basis)",
+          "period": "all",
+          "expected": 200.0,
+          "unit": "EUR",
+          "oracle": "none",
+          "derivation": "Not pinned: which basis is right is open; both numbers above are what upstream gives for each basis.",
+          "engineCheck": null
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "G-F9",
@@ -2045,8 +4774,49 @@
       "corner_cases": [
         "CC-16"
       ],
-      "scenario": "/dca?date= in the future is not capped.",
-      "fix_idea": "Cap the date at today."
+      "scenario": {
+        "file": "scenarios/corner-cases/G-F9.xml",
+        "source": "hand-built",
+        "upstreamFixture": null,
+        "asOf": "2025-06-30",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "Date-independent: the purchase is dated 2099, so every run date before 2099 gives the same expected value. Engine check: security value 0 at the end of the file range."
+      },
+      "fix_idea": "Cap the date at today.",
+      "periods": [
+        {
+          "id": "p",
+          "start": "1900-01-01",
+          "end": "2025-06-30"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/taxonomies/{taxonomyId}/dca?date=2099-12-31",
+          "field": "children[Category A].actualValue",
+          "period": "p",
+          "expected": 0.0,
+          "unit": "EUR",
+          "oracle": "upstream-engine",
+          "derivation": "The only purchase is dated 2099-01-01, in the future. With the date capped at today the security is not held yet: value 0. Uncapped, the purchase is valued at the latest price: 10 x 100 = 1000.",
+          "engineCheck": {
+            "kind": "record",
+            "security": "S",
+            "period": "p",
+            "metric": "marketValue"
+          }
+        }
+      ],
+      "oracle": [
+        "upstream-engine"
+      ],
+      "useJsonValueInsteadOfCrosscheck": false,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     },
     {
       "id": "G-F10",
@@ -2055,8 +4825,77 @@
       "function": "F-CLIENTINDEX",
       "code": "ClientIndex.java L113-149",
       "corner_cases": [],
-      "scenario": "Accumulated unrealized % includes forex, accumulated forex % adds it again.",
-      "fix_idea": "Subtract forex part or document."
+      "scenario": {
+        "file": "scenarios/corner-cases/G-F10.xml",
+        "source": "hand-built",
+        "upstreamFixture": null,
+        "asOf": "2025-01-31",
+        "baseCurrency": "EUR",
+        "feed": "MANUAL (no quote feed; fixed prices only)",
+        "openableInMain": true,
+        "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
+        "canaryOnly": false,
+        "noFileReason": null,
+        "notes": "Not checked by CornerCaseExpectedValuesTest: the percentages are fork getters (PerformanceIndex) and the file is only verified structurally; the underlying money values are verified in G-F1."
+      },
+      "fix_idea": "Subtract forex part or document.",
+      "periods": [
+        {
+          "id": "p",
+          "start": "2025-01-01",
+          "end": "2025-01-31"
+        }
+      ],
+      "compare": [
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation accumulatedPerformance",
+          "field": "total",
+          "period": "p",
+          "expected": 0.25,
+          "unit": "ratio",
+          "oracle": "hand",
+          "derivation": "Cost 800 EUR, value 1000 EUR: time-weighted return 1000 / 800 - 1 = 25%. All of it is currency effect: forexGains 25%, unrealized capital gains (net of currency) 0%. The served accumulatedPerformance.unrealizedCapitalGains includes the currency part (25%) and forexGains adds it again (25%): the two must not sum to 50%.",
+          "engineCheck": null,
+          "tolerance": 0.0005
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation accumulatedPerformance",
+          "field": "forexGains",
+          "period": "p",
+          "expected": 0.25,
+          "unit": "ratio",
+          "oracle": "hand",
+          "derivation": "Cost 800 EUR, value 1000 EUR: time-weighted return 1000 / 800 - 1 = 25%. All of it is currency effect: forexGains 25%, unrealized capital gains (net of currency) 0%. The served accumulatedPerformance.unrealizedCapitalGains includes the currency part (25%) and forexGains adds it again (25%): the two must not sum to 50%.",
+          "engineCheck": null,
+          "tolerance": 0.0005
+        },
+        {
+          "endpoint": "/api/v1/portfolios/{id}/performanceCalculation accumulatedPerformance",
+          "field": "unrealizedCapitalGains",
+          "period": "p",
+          "expected": 0.0,
+          "unit": "ratio",
+          "oracle": "hand",
+          "derivation": "Cost 800 EUR, value 1000 EUR: time-weighted return 1000 / 800 - 1 = 25%. All of it is currency effect: forexGains 25%, unrealized capital gains (net of currency) 0%. The served accumulatedPerformance.unrealizedCapitalGains includes the currency part (25%) and forexGains adds it again (25%): the two must not sum to 50%.",
+          "engineCheck": null,
+          "tolerance": 0.0005
+        }
+      ],
+      "oracle": [
+        "hand"
+      ],
+      "useJsonValueInsteadOfCrosscheck": true,
+      "valuesProvedBy": "CornerCaseExpectedValuesTest"
     }
-  ]
+  ],
+  "oracles": {
+    "upstream-test": "value taken from an upstream test assertion (named in compare[].source); the test also checks it against the engine on the committed file",
+    "upstream-engine": "value computed by upstream's engine (core: LazySecurityPerformanceSnapshot, ClientPerformanceSnapshot, TradeCollector) in CornerCaseExpectedValuesTest; fails if file and value disagree",
+    "hand": "value computed by hand, step by step in compare[].derivation; used where /crosscheck is not an independent oracle (G-C1, G-C7) or no engine getter exists. Where an independent engine getter exists (e.g. short-aware getUnrealizedCapitalGains), the test also checks it.",
+    "none": "no expected value pinned (decision open or no oracle); written reason in derivation"
+  },
+  "scenario_files": {
+    "directory": "scenarios/corner-cases",
+    "format": "XML with id references (SaveFlag.ID_REFERENCES), openable by main; generated deterministically, no quote feed, fixed prices"
+  }
 }
