@@ -1,0 +1,2003 @@
+{
+  "schema": "corner-cases/v1",
+  "description": "Corner cases imported from upstream by fork PRs #65, #69, #70 and #73 into upstream-sync, with the fork calculation functions that must handle them the way upstream's engine does. See docs/CORNER-CASES.md for the matrix and the gap list. 'fork_functions_to_check' refers to the ids of 'fork_functions'. 'status' per function: delegates | ported | not_applicable | gap.",
+  "branch": "upstream-sync",
+  "upstream_base": "2cb81b1f8",
+  "tolerance": {
+    "money_exact": "0.01 in the currency (amounts read as Money)",
+    "money_whole_units": "1 currency unit for fork DTO fields served in whole units (SecurityDto amounts, /performanceCalculation raw values, /totalValue)",
+    "ratio_and_shares": "1e-6 relative"
+  },
+  "fork_functions": [
+    {
+      "id": "F-DAILY",
+      "name": "DailyCapitalGainsCalculation (the fork's daily FIFO)",
+      "file": "name.abuchen.portfolio/src/name/abuchen/portfolio/snapshot/security/DailyCapitalGainsCalculation.java",
+      "methods": [
+        "calculate (L169)",
+        "initializeCurrentPositions (L233)",
+        "processTransaction (L287)",
+        "processPurchase (L327)",
+        "processRealizedGains (L359)",
+        "calculateCurrentGain (L463)",
+        "calculateCurrentFxGain (L485)",
+        "getTotals L664/L685"
+      ],
+      "origin": "fork-only",
+      "served_by": [
+        "ClientIndex daily realized/unrealized/forex arrays",
+        "/performanceCalculation accumulatedPerformance",
+        "chart widgets (capital gains series)",
+        "/crosscheck"
+      ]
+    },
+    {
+      "id": "F-FIFO",
+      "name": "CapitalGainsCalculation fork patch (short-selling gain, cover booked against realized)",
+      "file": "name.abuchen.portfolio/src/name/abuchen/portfolio/snapshot/security/CapitalGainsCalculation.java",
+      "methods": [
+        "visit(ValuationAtStart) L94 (open short at start)",
+        "visit(TransactionItem) L125: BUY cover L150-184, SELL short remainder L262-274"
+      ],
+      "origin": "fork-changed upstream",
+      "served_by": [
+        "LazySecurityPerformanceRecord realized/unrealized (FIFO)",
+        "ClientPerformanceSnapshot",
+        "/performanceCalculation FIFO",
+        "SecurityController"
+      ]
+    },
+    {
+      "id": "F-MA",
+      "name": "CapitalGainsCalculationMovingAverage fork patch (oversold sale booked as realized)",
+      "file": "name.abuchen.portfolio/src/name/abuchen/portfolio/snapshot/security/CapitalGainsCalculationMovingAverage.java",
+      "methods": [
+        "visit(TransactionItem) L58-64 (remaining < 0)",
+        "finish L147 (only long positions valued)"
+      ],
+      "origin": "fork-changed upstream",
+      "served_by": [
+        "/performanceCalculation moving average",
+        "PerformanceCalculationWidgetData (moving average)"
+      ]
+    },
+    {
+      "id": "F-CPS-FOREX",
+      "name": "ClientPerformanceSnapshot FOREX_CAPITAL_GAINS split",
+      "file": "name.abuchen.portfolio/src/name/abuchen/portfolio/snapshot/ClientPerformanceSnapshot.java",
+      "methods": [
+        "addCapitalGainsFifo L374",
+        "addCapitalGainsMovingAverage L389",
+        "addCapitalGains L398"
+      ],
+      "origin": "fork-changed upstream",
+      "served_by": [
+        "/performanceCalculation",
+        "PerformanceCalculationWidgetData",
+        "IndicatorWidgetData"
+      ]
+    },
+    {
+      "id": "F-CLIENTINDEX",
+      "name": "ClientIndex fork additions (daily capital-gains arrays, accumulated realized/unrealized/forex/earnings %)",
+      "file": "name.abuchen.portfolio/src/name/abuchen/portfolio/snapshot/ClientIndex.java",
+      "methods": [
+        "calculate L37-140 (accumulated* arrays)",
+        "calculateCapitalGains L278",
+        "distribute*FromDailyCalculation",
+        "calculateTotalCapitalGains"
+      ],
+      "origin": "fork-changed upstream",
+      "served_by": [
+        "PerformanceIndex fork getters",
+        "ChartWidgetData",
+        "IndicatorWidgetData",
+        "/performanceCalculation"
+      ]
+    },
+    {
+      "id": "F-PERFINDEX",
+      "name": "PerformanceIndex fork getters",
+      "file": "name.abuchen.portfolio/src/name/abuchen/portfolio/snapshot/PerformanceIndex.java",
+      "methods": [
+        "getFinalAccumulated{Unrealized,Realized}CapitalGains{,Annualized}Percentage L193+",
+        "getFinalAccumulatedEarnings*",
+        "getFinalAccumulatedForexGains*"
+      ],
+      "origin": "fork-only",
+      "served_by": [
+        "/performanceCalculation",
+        "IndicatorWidgetData"
+      ]
+    },
+    {
+      "id": "F-LAZY-REC",
+      "name": "LazySecurityPerformanceRecord fork rules (cost per share 0 without long shares; dividend return needs long shares)",
+      "file": "name.abuchen.portfolio/src/name/abuchen/portfolio/snapshot/security/LazySecurityPerformanceRecord.java",
+      "methods": [
+        "getCostPerSharesHeld L284",
+        "getTotalRateOfReturnDiv L337"
+      ],
+      "origin": "fork-changed upstream",
+      "served_by": [
+        "SecurityController avgPricePerShare",
+        "SecurityPerformanceSnapshotCacheService"
+      ]
+    },
+    {
+      "id": "F-LAZY-SNAP",
+      "name": "LazySecurityPerformanceSnapshot enforceBaseCurrency overloads, createUncapped, withRecreatedRecords; SecurityPerformanceSnapshotBuilder#converterFor",
+      "file": "name.abuchen.portfolio/src/name/abuchen/portfolio/snapshot/security/LazySecurityPerformanceSnapshot.java",
+      "methods": [
+        "create(.., enforceBaseCurrency) (capEnd)",
+        "createUncapped",
+        "withRecreatedRecords",
+        "SecurityPerformanceSnapshotBuilder#converterFor L168"
+      ],
+      "origin": "fork-changed upstream",
+      "served_by": [
+        "SecurityPerformanceSnapshotCacheService",
+        "SecurityController"
+      ]
+    },
+    {
+      "id": "F-POSITION",
+      "name": "Short positions have no market value (SecurityPosition#calculateValue, PortfolioSnapshot filter, ClientSnapshotIterator)",
+      "file": "name.abuchen.portfolio/src/name/abuchen/portfolio/snapshot/SecurityPosition.java",
+      "methods": [
+        "SecurityPosition#calculateValue L97-100",
+        "PortfolioSnapshot L150 (filter shares > 0)",
+        "ClientSnapshotIterator L230 (skip shares <= 0)"
+      ],
+      "origin": "fork-changed upstream",
+      "served_by": [
+        "every valuation: ClientSnapshot, ClientIndex totals, holdings"
+      ]
+    },
+    {
+      "id": "F-TRADE-MA",
+      "name": "Trade#getMovingAverageCost keeps the fork's createUncapped",
+      "file": "name.abuchen.portfolio/src/name/abuchen/portfolio/snapshot/trades/Trade.java",
+      "methods": [
+        "getMovingAverageCost (L501 createUncapped)"
+      ],
+      "origin": "fork-changed upstream",
+      "served_by": [
+        "desktop (VNC) trades views only; not served by the API"
+      ]
+    },
+    {
+      "id": "F-SECURITY-PRICES",
+      "name": "Security#getLatestTwoSecurityPrices fork rule (ignore a latest price equal to the last historical one)",
+      "file": "name.abuchen.portfolio/src/name/abuchen/portfolio/model/Security.java",
+      "methods": [
+        "getLatestTwoSecurityPrices L584"
+      ],
+      "origin": "fork-changed upstream",
+      "served_by": [
+        "daily change figures (see API rows)"
+      ]
+    },
+    {
+      "id": "F-PC-PERF",
+      "name": "PortfolioController /performanceCalculation",
+      "file": "name.abuchen.portfolio.ui/src/name/abuchen/portfolio/ui/api/controller/PortfolioController.java",
+      "methods": [
+        "getPerformanceCalculation L695",
+        "createMoneyValueDto L997"
+      ],
+      "origin": "fork-only",
+      "served_by": [
+        "/performanceCalculation"
+      ]
+    },
+    {
+      "id": "F-PC-TOTAL",
+      "name": "PortfolioController /totalValue",
+      "file": "name.abuchen.portfolio.ui/src/name/abuchen/portfolio/ui/api/controller/PortfolioController.java",
+      "methods": [
+        "getTotalValue L632"
+      ],
+      "origin": "fork-only",
+      "served_by": [
+        "/totalValue"
+      ]
+    },
+    {
+      "id": "F-PC-TOPMOVERS",
+      "name": "PortfolioController /topMovers",
+      "file": "name.abuchen.portfolio.ui/src/name/abuchen/portfolio/ui/api/controller/PortfolioController.java",
+      "methods": [
+        "getTopMovers L878",
+        "createTopMoverEntry L969"
+      ],
+      "origin": "fork-only",
+      "served_by": [
+        "/topMovers"
+      ]
+    },
+    {
+      "id": "F-SEC",
+      "name": "SecurityController holdings figures",
+      "file": "name.abuchen.portfolio.ui/src/name/abuchen/portfolio/ui/api/controller/SecurityController.java",
+      "methods": [
+        "calculateHoldingsData L593",
+        "setHoldingValues L571"
+      ],
+      "origin": "fork-only",
+      "served_by": [
+        "/securities",
+        "/securities/{uuid}"
+      ]
+    },
+    {
+      "id": "F-CACHE",
+      "name": "API security snapshot cache",
+      "file": "name.abuchen.portfolio.ui/src/name/abuchen/portfolio/ui/api/service/SecurityPerformanceSnapshotCacheService.java",
+      "methods": [
+        "buildSnapshots L327",
+        "refreshSnapshots L368",
+        "reprice L401",
+        "warmUp L428/L443"
+      ],
+      "origin": "fork-only",
+      "served_by": [
+        "F-SEC"
+      ]
+    },
+    {
+      "id": "F-OPT",
+      "name": "OptionsController options P&L",
+      "file": "name.abuchen.portfolio.ui/src/name/abuchen/portfolio/ui/api/controller/OptionsController.java",
+      "methods": [
+        "getOptionsEarnings L68",
+        "toBaseCurrency L400"
+      ],
+      "origin": "fork-only",
+      "served_by": [
+        "/options/earnings"
+      ]
+    },
+    {
+      "id": "F-EARN",
+      "name": "EarningController",
+      "file": "name.abuchen.portfolio.ui/src/name/abuchen/portfolio/ui/api/controller/EarningController.java",
+      "methods": [
+        "getEarnings L56"
+      ],
+      "origin": "fork-only",
+      "served_by": [
+        "/earnings"
+      ]
+    },
+    {
+      "id": "F-ACC",
+      "name": "AccountsController values",
+      "file": "name.abuchen.portfolio.ui/src/name/abuchen/portfolio/ui/api/controller/AccountsController.java",
+      "methods": [
+        "getAccountValues L173",
+        "convertAccountToDtoWithValues L561",
+        "AccountValueAdjustmentService#setValue L18"
+      ],
+      "origin": "fork-only",
+      "served_by": [
+        "/accounts",
+        "/accounts/{id}/values",
+        "PUT /accounts/{id}/value"
+      ]
+    },
+    {
+      "id": "F-SACC",
+      "name": "SecurityAccountsController values",
+      "file": "name.abuchen.portfolio.ui/src/name/abuchen/portfolio/ui/api/controller/SecurityAccountsController.java",
+      "methods": [
+        "getSecurityAccountValues L170",
+        "convertPortfolioToDtoWithValue L475"
+      ],
+      "origin": "fork-only",
+      "served_by": [
+        "/securityaccounts",
+        "/securityaccounts/{id}/values"
+      ]
+    },
+    {
+      "id": "F-TAX",
+      "name": "TaxonomiesController taxonomy / DCA",
+      "file": "name.abuchen.portfolio.ui/src/name/abuchen/portfolio/ui/api/controller/TaxonomiesController.java",
+      "methods": [
+        "getTaxonomyDca L598",
+        "convertClassification L815"
+      ],
+      "origin": "fork-only",
+      "served_by": [
+        "/taxonomies/{id}/dca"
+      ]
+    },
+    {
+      "id": "F-W-IND",
+      "name": "Indicator widgets",
+      "file": "name.abuchen.portfolio.ui/src/name/abuchen/portfolio/ui/api/factory/WidgetDataFactory.java",
+      "methods": [
+        "indicator functions",
+        "IndicatorWidgetData#generateData L132",
+        "WidgetDataService#getWidgetData L50"
+      ],
+      "origin": "fork-only",
+      "served_by": [
+        "widgets"
+      ]
+    },
+    {
+      "id": "F-W-CHART",
+      "name": "Chart widgets",
+      "file": "name.abuchen.portfolio.ui/src/name/abuchen/portfolio/ui/api/data/ChartWidgetData.java",
+      "methods": [
+        "generateData L62",
+        "buildSeriesData L122"
+      ],
+      "origin": "fork-only",
+      "served_by": [
+        "widgets"
+      ]
+    },
+    {
+      "id": "F-W-CALC",
+      "name": "Calculation widget",
+      "file": "name.abuchen.portfolio.ui/src/name/abuchen/portfolio/ui/api/data/PerformanceCalculationWidgetData.java",
+      "methods": [
+        "generateData L55",
+        "createReducedCategories L195",
+        "createRelevantCategories L229"
+      ],
+      "origin": "fork-only",
+      "served_by": [
+        "widgets"
+      ]
+    },
+    {
+      "id": "F-W-REBAL",
+      "name": "Rebalancing chart widget",
+      "file": "name.abuchen.portfolio.ui/src/name/abuchen/portfolio/ui/api/data/RebalancingChartWidgetData.java",
+      "methods": [
+        "generateData L47"
+      ],
+      "origin": "fork-only",
+      "served_by": [
+        "widgets"
+      ]
+    },
+    {
+      "id": "F-W-TAXCHART",
+      "name": "Taxonomy chart widget",
+      "file": "name.abuchen.portfolio.ui/src/name/abuchen/portfolio/ui/api/data/TaxonomyChartWidgetData.java",
+      "methods": [
+        "generateData L49"
+      ],
+      "origin": "fork-only",
+      "served_by": [
+        "widgets"
+      ]
+    }
+  ],
+  "corner_cases": [
+    {
+      "id": "CC-01",
+      "title": "Daily valuation (rate once per currency/day)",
+      "upstream_commits": [
+        "704b9bb8e"
+      ],
+      "fork_commits": [
+        "35f339fd3"
+      ],
+      "fork_pr": 65,
+      "changes_numbers": false,
+      "rule": "Each day's total equals ClientSnapshot.create(date); exchange rate looked up once per currency and day.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/ClientSnapshotIteratorTest",
+          "methods": [
+            "testSameDayRateConverterReturnsRatesOfDelegate",
+            "testSameDayRateConverterLooksUpRateOncePerCurrencyAndDay",
+            "testValuationLooksUpRateOncePerCurrencyAndDay",
+            "testPriceCursorReturnsSamePriceAsSecurity"
+          ],
+          "fixtures": []
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-CLIENTINDEX",
+        "F-DAILY",
+        "F-ACC",
+        "F-SACC",
+        "F-W-IND",
+        "F-W-CHART"
+      ],
+      "fields_must_agree": [
+        "ClientIndex totals[d] == ClientSnapshot.create(d).getMonetaryAssets()",
+        "/accounts/{id}/values[d]",
+        "/securityaccounts/{id}/values[d]",
+        "F-DAILY market value of day d"
+      ],
+      "status": [
+        {
+          "function": "F-CLIENTINDEX",
+          "status": "delegates",
+          "code": "ClientIndex.java L69 ClientSnapshotIterator"
+        },
+        {
+          "function": "F-DAILY",
+          "status": "ported",
+          "code": "DailyCapitalGainsCalculation.java L463-482 (#75)"
+        },
+        {
+          "function": "F-ACC",
+          "status": "ported",
+          "code": "AccountsController.java L225-234 own loop",
+          "gap": "G-F5"
+        },
+        {
+          "function": "F-SACC",
+          "status": "ported",
+          "code": "SecurityAccountsController.java L225-234 own loop"
+        }
+      ]
+    },
+    {
+      "id": "CC-02",
+      "title": "Same-time transactions ordered by updatedAt (unset = 0)",
+      "upstream_commits": [
+        "53f6cbe0a"
+      ],
+      "fork_commits": [
+        "ffa8e3e36"
+      ],
+      "fork_pr": 65,
+      "changes_numbers": true,
+      "rule": "CalculationLineItem.BY_DATE: date-time, then updatedAt epoch second; unset updatedAt sorts as 0.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CalculationLineItemTest",
+          "methods": [
+            "testSortByDateWithoutUpdatedAtFromXml",
+            "testSortByDateWithoutUpdatedAtFromBinary"
+          ],
+          "fixtures": [
+            "client.xml (written by the test)"
+          ]
+        },
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/model/ClientFactoryTest",
+          "methods": [
+            "testSaveBinaryWithoutUpdatedAt",
+            "testNewObjectsKeepUpdatedAtThroughXmlAndBinary"
+          ],
+          "fixtures": []
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-DAILY",
+        "F-FIFO",
+        "F-MA",
+        "F-SEC"
+      ],
+      "fields_must_agree": [
+        "realized gains per day",
+        "realized/unrealized split per security"
+      ],
+      "status": [
+        {
+          "function": "F-DAILY",
+          "status": "gap",
+          "code": "DailyCapitalGainsCalculation.java L194 sorts by date-time only",
+          "gap": "G-C3"
+        },
+        {
+          "function": "F-FIFO",
+          "status": "delegates",
+          "code": "SecurityPerformanceSnapshotBuilder.java L58 BY_DATE"
+        },
+        {
+          "function": "F-MA",
+          "status": "delegates",
+          "code": "same"
+        },
+        {
+          "function": "F-SEC",
+          "status": "delegates",
+          "code": "Lazy record"
+        }
+      ]
+    },
+    {
+      "id": "CC-03",
+      "title": "Cost by CostMethod (FIFO / moving average)",
+      "upstream_commits": [
+        "4dc70e490"
+      ],
+      "fork_commits": [
+        "562dcac03"
+      ],
+      "fork_pr": 69,
+      "changes_numbers": true,
+      "rule": "Cost getters take a CostMethod; FIFO and moving-average cost come from one CostCalculation.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CostCalculationTest",
+          "methods": [
+            "testFifoBuySellTransactions",
+            "testFifoBuySellTransactions2",
+            "testFifoBuySellTransactionsWithForex",
+            "testWhenSharesHeldGoToZero",
+            "testThatRoundingDifferencesAreRemovedIfZeroSharesHeld"
+          ],
+          "fixtures": []
+        },
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeCollector2Test",
+          "methods": [
+            "testMovingAverageEntryCost"
+          ],
+          "fixtures": []
+        },
+        {
+          "class": "name.abuchen.portfolio.ui.tests/src/name/abuchen/portfolio/ui/views/IssuePerformanceIndicatorsWithPartialAssignmentTest",
+          "methods": [
+            "(all)"
+          ],
+          "fixtures": []
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-PC-PERF",
+        "F-W-CALC",
+        "F-SEC"
+      ],
+      "fields_must_agree": [
+        "/performanceCalculation (useFifo=true|false) capital gains, realized gains",
+        "accumulatedPerformance.* (FIFO only)",
+        "SecurityDto.avgPricePerShare"
+      ],
+      "status": [
+        {
+          "function": "F-PC-PERF",
+          "status": "delegates",
+          "code": "PortfolioController.java L752/L762; percentages FIFO-only",
+          "gap": "G-F7"
+        },
+        {
+          "function": "F-W-CALC",
+          "status": "delegates",
+          "code": "PerformanceCalculationWidgetData.java L70-77"
+        },
+        {
+          "function": "F-SEC",
+          "status": "delegates",
+          "code": "SecurityController.java L621/L643 FIFO"
+        }
+      ]
+    },
+    {
+      "id": "CC-04",
+      "title": "Fees and taxes in the cost basis",
+      "upstream_commits": [
+        "86044c14b",
+        "452a8ea2e"
+      ],
+      "fork_commits": [
+        "086ff529f",
+        "304af1a4d"
+      ],
+      "fork_pr": 69,
+      "changes_numbers": true,
+      "rule": "TaxesAndFees.INCLUDED/NOT_INCLUDED; getCostPerSharesHeld(CostMethod, TaxesAndFees); capital gains use gross values.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/scenarios/SecurityTaxAndFeeAccountTransactionsTestCase",
+          "methods": [
+            "testAdidas"
+          ],
+          "fixtures": [
+            "name.abuchen.portfolio.tests/src/scenarios/security_tax_and_fee_account_transactions.xml"
+          ]
+        },
+        {
+          "class": "name.abuchen.portfolio.tests/src/scenarios/SecurityPerformanceTaxRefundTestCase",
+          "methods": [
+            "testSecurityPerformanceTaxRefund",
+            "testSecurityPerformanceTaxRefundAllSold"
+          ],
+          "fixtures": [
+            "name.abuchen.portfolio.tests/src/scenarios/security_performance_tax_refund.xml",
+            "name.abuchen.portfolio.tests/src/scenarios/security_performance_tax_refund_all_sold.xml"
+          ]
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-SEC",
+        "F-DAILY",
+        "F-FIFO",
+        "F-MA"
+      ],
+      "fields_must_agree": [
+        "SecurityDto.avgPricePerShare == getCostPerSharesHeld(FIFO, NOT_INCLUDED)",
+        "SecurityDto.unrealizedGainsAllTimeSecurityCurrency == marketValue - getCost(FIFO, INCLUDED)",
+        "F-DAILY realized total == FIFO realized total (gross values)"
+      ],
+      "status": [
+        {
+          "function": "F-SEC",
+          "status": "delegates",
+          "code": "SecurityController.java L619-625, L643; different fee bases",
+          "gap": "G-F8"
+        },
+        {
+          "function": "F-DAILY",
+          "status": "ported",
+          "code": "DailyCapitalGainsCalculation.java L293 getGrossValue"
+        },
+        {
+          "function": "F-FIFO",
+          "status": "delegates",
+          "code": "CapitalGainsCalculation.java L136-137"
+        },
+        {
+          "function": "F-MA",
+          "status": "delegates",
+          "code": "CapitalGainsCalculationMovingAverage.java L41-42"
+        }
+      ]
+    },
+    {
+      "id": "CC-05",
+      "title": "Security transfers between portfolios keep lot cost/date; FIFO per portfolio",
+      "upstream_commits": [
+        "e84e9d09f",
+        "c6181a7bd"
+      ],
+      "fork_commits": [
+        "5b6a79a77",
+        "f5ff589f3"
+      ],
+      "fork_pr": 69,
+      "changes_numbers": true,
+      "rule": "TRANSFER_IN moves the lot with its date and cost; sales match lots of the selling portfolio only.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/issues/Issue371PurchaseValueWithTransfersTest",
+          "methods": [
+            "testPurchaseValueOfSecurityPositionWithTransfers"
+          ],
+          "fixtures": [
+            "name.abuchen.portfolio.tests/src/issues/Issue371PurchaseValueWithTransfers.xml"
+          ]
+        },
+        {
+          "class": "name.abuchen.portfolio.tests/src/issues/Issue672CapitalGainsIfSecurityIsTransferredTest",
+          "methods": [
+            "testPurchaseValueOfSecurityPositionWithTransfers"
+          ],
+          "fixtures": [
+            "name.abuchen.portfolio.tests/src/issues/Issue672CapitalGainsIfSecurityIsTransferred.xml"
+          ]
+        },
+        {
+          "class": "name.abuchen.portfolio.tests/src/issues/Issue1498FifoCrossPortfolioTest",
+          "methods": [
+            "testPurchaseValueOfSecurityPositionWithTransfers"
+          ],
+          "fixtures": [
+            "name.abuchen.portfolio.tests/src/issues/Issue1498FifoCrossPortfolio.xml"
+          ]
+        },
+        {
+          "class": "name.abuchen.portfolio.tests/src/issues/Issue4446FIFOMultipleTransfers",
+          "methods": [
+            "testDefaultSnapshot",
+            "testFIFOWithTransferAndSameDayPurchase"
+          ],
+          "fixtures": [
+            "name.abuchen.portfolio.tests/src/issues/Issue4446FIFOMultipleTransfers.xml",
+            "name.abuchen.portfolio.tests/src/issues/Issue4446FIFOTransferWithSameDayPurchase.xml"
+          ]
+        },
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CapitalGainsCalculationTest",
+          "methods": [
+            "testPartialTransfersAndTrailMatches"
+          ],
+          "fixtures": []
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-DAILY",
+        "F-FIFO",
+        "F-SEC",
+        "F-SACC",
+        "F-W-CHART"
+      ],
+      "fields_must_agree": [
+        "realized gains per period (F-DAILY vs FIFO)",
+        "unrealized gains per period",
+        "SecurityDto cost / avgPricePerShare / unrealizedGainsAllTime",
+        "per-portfolio value sum == client total"
+      ],
+      "status": [
+        {
+          "function": "F-DAILY",
+          "status": "gap",
+          "code": "DailyCapitalGainsCalculation.java L186-198, L313-316: one queue per security",
+          "gap": "G-C2"
+        },
+        {
+          "function": "F-FIFO",
+          "status": "delegates",
+          "code": "CapitalGainsCalculation.java L196, L278-341"
+        },
+        {
+          "function": "F-SEC",
+          "status": "delegates",
+          "code": "CostCalculation.java L152-209"
+        },
+        {
+          "function": "F-SACC",
+          "status": "delegates",
+          "code": "SecurityAccountsController.java L485",
+          "gap": "G-F6"
+        }
+      ]
+    },
+    {
+      "id": "CC-06",
+      "title": "FIFO cost of a long buy/sell history",
+      "upstream_commits": [
+        "e84e9d09f",
+        "c6181a7bd"
+      ],
+      "fork_commits": [
+        "5b6a79a77",
+        "f5ff589f3"
+      ],
+      "fork_pr": 69,
+      "changes_numbers": true,
+      "rule": "Pinned FIFO / moving-average cost, cost per share and capital gains on holdings.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/issues/Issue1909FIFOCalculationOfSecurityPositionTest",
+          "methods": [
+            "testDefaultSnapshot"
+          ],
+          "fixtures": [
+            "name.abuchen.portfolio.tests/src/issues/Issue1909FIFOCalculationOfSecurityPosition.xml"
+          ]
+        },
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/SecurityPerformanceSnapshotTest",
+          "methods": [
+            "testBigPurchases",
+            "testBigPurchases2"
+          ],
+          "fixtures": []
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-SEC",
+        "F-DAILY"
+      ],
+      "fields_must_agree": [
+        "SecurityDto.avgPricePerShare",
+        "SecurityDto.unrealizedGainsAllTimeSecurityCurrency",
+        "F-DAILY since-inception realized+unrealized == FIFO capital gains"
+      ],
+      "status": [
+        {
+          "function": "F-SEC",
+          "status": "delegates",
+          "code": "SecurityController.java L616-647"
+        },
+        {
+          "function": "F-DAILY",
+          "status": "ported",
+          "code": "DailyCapitalGainsCalculation.java L375-423"
+        }
+      ]
+    },
+    {
+      "id": "CC-07",
+      "title": "Dividends of a security in several accounts",
+      "upstream_commits": [
+        "e84e9d09f",
+        "c6181a7bd"
+      ],
+      "fork_commits": [
+        "5b6a79a77",
+        "f5ff589f3"
+      ],
+      "fork_pr": 69,
+      "changes_numbers": true,
+      "rule": "Dividend count, rate of return per year and personal yield across accounts.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/issues/Issue1879DividendRateOfReturnPerYearWithSecurityInMultipleAccountsTest",
+          "methods": [
+            "testPurchaseValueOfSecurityPositionWithTransfers"
+          ],
+          "fixtures": [
+            "name.abuchen.portfolio.tests/src/issues/Issue1879DividendRateOfReturnPerYearWithSecurityInMultipleAccounts.xml"
+          ]
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-SEC",
+        "F-EARN",
+        "F-LAZY-REC"
+      ],
+      "fields_must_agree": [
+        "SecurityDto.totalEarnings (security currency) == getSumOfDividends",
+        "/earnings dividends total == ClientIndex dividends"
+      ],
+      "status": [
+        {
+          "function": "F-SEC",
+          "status": "delegates",
+          "code": "SecurityController.java L635-640 (ENFORCE_BASE_CURRENCY)"
+        },
+        {
+          "function": "F-EARN",
+          "status": "not_applicable",
+          "code": "sum only; EarningController.java L150-201",
+          "gap": "G-F2"
+        },
+        {
+          "function": "F-LAZY-REC",
+          "status": "ported",
+          "code": "LazySecurityPerformanceRecord.java L337-347"
+        }
+      ]
+    },
+    {
+      "id": "CC-08",
+      "title": "Missing historical quotes",
+      "upstream_commits": [
+        "e84e9d09f",
+        "c6181a7bd"
+      ],
+      "fork_commits": [
+        "5b6a79a77",
+        "f5ff589f3"
+      ],
+      "fork_pr": 69,
+      "changes_numbers": true,
+      "rule": "A security without a quote on a day is valued with the last known price.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/scenarios/SecurityTestCase",
+          "methods": [
+            "testSecurityPerformanceWithMissingHistoricalQuotes"
+          ],
+          "fixtures": [
+            "name.abuchen.portfolio.tests/src/scenarios/security_performance_with_missing_historical_quotes.xml"
+          ]
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-DAILY",
+        "F-SEC",
+        "F-CLIENTINDEX"
+      ],
+      "fields_must_agree": [
+        "F-DAILY unrealized gains per day",
+        "SecurityDto.totalHoldingValueSecurityCurrency"
+      ],
+      "status": [
+        {
+          "function": "F-DAILY",
+          "status": "delegates",
+          "code": "DailyCapitalGainsCalculation.java L464 getSecurityPrice"
+        },
+        {
+          "function": "F-SEC",
+          "status": "delegates",
+          "code": "Lazy record"
+        },
+        {
+          "function": "F-CLIENTINDEX",
+          "status": "delegates",
+          "code": "ClientSnapshotIterator"
+        }
+      ]
+    },
+    {
+      "id": "CC-09",
+      "title": "Shares held from holdings, even temporarily negative",
+      "upstream_commits": [
+        "92ee2d431"
+      ],
+      "fork_commits": [
+        "7888d4e06"
+      ],
+      "fork_pr": 69,
+      "changes_numbers": true,
+      "rule": "getSharesHeld comes from SharesHeldCalculation, not from the FIFO inventory.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/SharesHeldCalculationTest",
+          "methods": [
+            "testSharesHeldIfSecurityIsTemporarilyNegative"
+          ],
+          "fixtures": []
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-SEC",
+        "F-DAILY",
+        "F-SACC",
+        "F-TAX",
+        "F-W-REBAL",
+        "F-W-TAXCHART"
+      ],
+      "fields_must_agree": [
+        "SecurityDto.sharesHeld",
+        "F-DAILY valued shares == max(0, holdings)",
+        "taxonomy/rebalancing values"
+      ],
+      "status": [
+        {
+          "function": "F-SEC",
+          "status": "delegates",
+          "code": "SecurityController.java L616-617"
+        },
+        {
+          "function": "F-DAILY",
+          "status": "ported",
+          "code": "DailyCapitalGainsCalculation.java L84, L303/L310, L471 (#71)"
+        },
+        {
+          "function": "F-SACC",
+          "status": "delegates",
+          "code": "PortfolioSnapshot",
+          "gap": "G-F6"
+        },
+        {
+          "function": "F-TAX",
+          "status": "delegates",
+          "code": "TaxonomyModel / ClientSnapshot"
+        }
+      ]
+    },
+    {
+      "id": "CC-10",
+      "title": "Short positions: trade IRR/cost; fork rule covered short = proceeds - cover cost, unrealized 0",
+      "upstream_commits": [
+        "3d46df9cc"
+      ],
+      "fork_commits": [
+        "95f4d0a46"
+      ],
+      "fork_pr": 70,
+      "changes_numbers": true,
+      "rule": "No division by zero for short cost; closed short has no unrealized gain; cost per share 0 without long shares.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeTest",
+          "methods": [
+            "testShort",
+            "testShortMultipleSells",
+            "testLong",
+            "testLongMultipleBuys",
+            "testLongUnclosed"
+          ],
+          "fixtures": []
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-FIFO",
+        "F-DAILY",
+        "F-MA",
+        "F-LAZY-REC",
+        "F-SEC",
+        "F-OPT",
+        "F-PC-PERF"
+      ],
+      "fields_must_agree": [
+        "realized + unrealized per security and period",
+        "unrealized == 0 for a closed short",
+        "SecurityDto.unrealizedGains* == 0 for a closed short",
+        "SecurityDto.avgPricePerShare == 0 without long shares",
+        "/options/earnings totalAmount == proceeds - cover cost - fees"
+      ],
+      "status": [
+        {
+          "function": "F-FIFO",
+          "status": "ported",
+          "code": "CapitalGainsCalculation.java L150-184 (#72, CapitalGainsCalculationShortCoverTest)"
+        },
+        {
+          "function": "F-DAILY",
+          "status": "ported",
+          "code": "DailyCapitalGainsCalculation.java L334-349, L426-437 (#71)"
+        },
+        {
+          "function": "F-MA",
+          "status": "gap",
+          "code": "CapitalGainsCalculationMovingAverage.java L58-64",
+          "gap": "G-C5"
+        },
+        {
+          "function": "F-LAZY-REC",
+          "status": "ported",
+          "code": "LazySecurityPerformanceRecord.java L284-300 (#70, ShortPositionCostPerShareTest)"
+        },
+        {
+          "function": "F-SEC",
+          "status": "gap",
+          "code": "SecurityController.java L643-675 via CostCalculation",
+          "gap": "G-C1"
+        },
+        {
+          "function": "F-OPT",
+          "status": "ported",
+          "code": "OptionsController.java L172-177 cash flow"
+        },
+        {
+          "function": "F-PC-PERF",
+          "status": "delegates",
+          "code": "F-FIFO / F-MA"
+        }
+      ]
+    },
+    {
+      "id": "CC-11",
+      "title": "Dividend rate of return across currencies",
+      "upstream_commits": [
+        "feab3b86b"
+      ],
+      "fork_commits": [
+        "eb75b98a2"
+      ],
+      "fork_pr": 70,
+      "changes_numbers": true,
+      "rule": "DividendCalculation converts consistently when dividend and security currency differ.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/DividendCalculationTest",
+          "methods": [
+            "rateOfReturnWithCurrencyMismatchBugTest"
+          ],
+          "fixtures": []
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-SEC",
+        "F-EARN"
+      ],
+      "fields_must_agree": [
+        "(none served: no dividend rate of return in the API)"
+      ],
+      "status": [
+        {
+          "function": "F-SEC",
+          "status": "not_applicable",
+          "code": "totalEarnings is a sum, SecurityController.java L635-640"
+        },
+        {
+          "function": "F-EARN",
+          "status": "not_applicable",
+          "code": "no yield computed"
+        }
+      ]
+    },
+    {
+      "id": "CC-12",
+      "title": "Reverse split rounding",
+      "upstream_commits": [
+        "b4d94ce2c"
+      ],
+      "fork_commits": [
+        "c5b2c89e6"
+      ],
+      "fork_pr": 70,
+      "changes_numbers": true,
+      "rule": "The split wizard rewrites shares and prices without rounding errors.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.ui.tests/src/name/abuchen/portfolio/ui/wizards/splits/StockSplitModelTest",
+          "methods": [
+            "testReverseSplitNoRoundingError",
+            "testRoundTripSplitAndReverseSplit",
+            "testNonTrivialRatios"
+          ],
+          "fixtures": []
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-DAILY",
+        "F-SEC"
+      ],
+      "fields_must_agree": [
+        "sharesHeld after split",
+        "cost unchanged by split"
+      ],
+      "status": [
+        {
+          "function": "F-DAILY",
+          "status": "not_applicable",
+          "code": "reads rewritten transactions, L246-251"
+        },
+        {
+          "function": "F-SEC",
+          "status": "not_applicable",
+          "code": "reads rewritten transactions"
+        }
+      ]
+    },
+    {
+      "id": "CC-13",
+      "title": "FIFO uses the transaction's exchange rate",
+      "upstream_commits": [
+        "2566fd355"
+      ],
+      "fork_commits": [
+        "fe1634837"
+      ],
+      "fork_pr": 70,
+      "changes_numbers": true,
+      "rule": "Lot cost and sale proceeds from getGrossValue(converter); forex gain = relieved security-currency cost x sale rate - relieved term cost.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CapitalGainsCalculationTest",
+          "methods": [
+            "testFifoBuySellTransactions3",
+            "testFifoBuySellTransactions3ReportedInSecurityCurrency"
+          ],
+          "fixtures": []
+        },
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/ClientPerformanceSnapshotTest",
+          "methods": [
+            "testRealizedAndUnrealizedForexCapitalGainsWithMultiplePortfolios"
+          ],
+          "fixtures": []
+        },
+        {
+          "class": "name.abuchen.portfolio.tests/src/scenarios/CurrencyTestCase",
+          "methods": [
+            "testFIFOPurchasePriceWithForex",
+            "testClientSnapshot"
+          ],
+          "fixtures": [
+            "name.abuchen.portfolio.tests/src/scenarios/currency_sample.xml"
+          ]
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-DAILY",
+        "F-FIFO",
+        "F-CPS-FOREX",
+        "F-PC-PERF",
+        "F-SEC",
+        "F-W-CALC"
+      ],
+      "fields_must_agree": [
+        "realized capital gains",
+        "realized forex gains",
+        "CAPITAL_GAINS + FOREX_CAPITAL_GAINS == upstream unrealized",
+        "SecurityDto *SecurityCurrency fields",
+        "SecurityDto base-currency fields (ENFORCE_BASE_CURRENCY)"
+      ],
+      "status": [
+        {
+          "function": "F-DAILY",
+          "status": "ported",
+          "code": "DailyCapitalGainsCalculation.java L293-296, L398-409 (#71)"
+        },
+        {
+          "function": "F-FIFO",
+          "status": "ported",
+          "code": "CapitalGainsCalculation.java L262-270"
+        },
+        {
+          "function": "F-CPS-FOREX",
+          "status": "delegates",
+          "code": "ClientPerformanceSnapshot.java L398"
+        },
+        {
+          "function": "F-PC-PERF",
+          "status": "delegates",
+          "code": "F-CPS-FOREX"
+        },
+        {
+          "function": "F-SEC",
+          "status": "ported",
+          "code": "SecurityController.java L571-580 (#75)"
+        },
+        {
+          "function": "F-W-CALC",
+          "status": "gap",
+          "code": "PerformanceCalculationWidgetData.java L195-251 positional lines",
+          "gap": "G-F1"
+        }
+      ]
+    },
+    {
+      "id": "CC-14",
+      "title": "Trades use the transaction's exchange rate",
+      "upstream_commits": [
+        "29734ee58"
+      ],
+      "fork_commits": [
+        "6b255b7cf"
+      ],
+      "fork_pr": 70,
+      "changes_numbers": true,
+      "rule": "Foreign-currency portfolio transactions convert with their own unit rate.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeTest",
+          "methods": [
+            "testForeignCurrencySecurityReportedInAccountCurrency",
+            "testForeignCurrencySecurityReportedInSecurityCurrency",
+            "testForeignCurrencyClosedTradeReportedInSecurityCurrency"
+          ],
+          "fixtures": []
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-OPT",
+        "F-EARN",
+        "F-ACC",
+        "F-TRADE-MA"
+      ],
+      "fields_must_agree": [
+        "/options/earnings *InBaseCurrency",
+        "/earnings *InBaseCurrency (day rate, account transactions)"
+      ],
+      "status": [
+        {
+          "function": "F-OPT",
+          "status": "ported",
+          "code": "OptionsController.java L400-423 (#71, OptionsControllerCurrencyTest)"
+        },
+        {
+          "function": "F-EARN",
+          "status": "not_applicable",
+          "code": "account transactions at day rate, as upstream"
+        },
+        {
+          "function": "F-ACC",
+          "status": "not_applicable",
+          "code": "account transactions"
+        },
+        {
+          "function": "F-TRADE-MA",
+          "status": "delegates",
+          "code": "Trade.java"
+        }
+      ]
+    },
+    {
+      "id": "CC-15",
+      "title": "Account transfers are internal in the IRR",
+      "upstream_commits": [
+        "9f74f8065"
+      ],
+      "fork_commits": [
+        "b77ac6b2f"
+      ],
+      "fork_pr": 70,
+      "changes_numbers": true,
+      "rule": "ClientIRRYield treats transfers between accounts (also in another currency) as internal.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/ClientPerformanceSnapshotTest",
+          "methods": [
+            "testIRRWithTransferBetweenAccountsInOtherCurrency"
+          ],
+          "fixtures": []
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-W-IND",
+        "F-PC-PERF",
+        "F-CLIENTINDEX"
+      ],
+      "fields_must_agree": [
+        "IRR widget value == ClientPerformanceSnapshot.getPerformanceIRR"
+      ],
+      "status": [
+        {
+          "function": "F-W-IND",
+          "status": "delegates",
+          "code": "WidgetDataFactory.java L78-81, L272"
+        },
+        {
+          "function": "F-PC-PERF",
+          "status": "not_applicable",
+          "code": "no IRR field"
+        },
+        {
+          "function": "F-CLIENTINDEX",
+          "status": "not_applicable",
+          "code": "transfer does not change totals"
+        }
+      ]
+    },
+    {
+      "id": "CC-16",
+      "title": "Interval#capEnd: intervals ending in the future are capped at today",
+      "upstream_commits": [
+        "32f7cd872"
+      ],
+      "fork_commits": [
+        "459bd9ac1"
+      ],
+      "fork_pr": 70,
+      "changes_numbers": true,
+      "rule": "ClientIndex (and fork code) never computes beyond today.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/util/IntervalTest",
+          "methods": [
+            "testCapEnd"
+          ],
+          "fixtures": []
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-DAILY",
+        "F-CLIENTINDEX",
+        "F-PERFINDEX",
+        "F-CACHE",
+        "F-TAX",
+        "F-PC-PERF",
+        "F-W-CHART"
+      ],
+      "fields_must_agree": [
+        "no daily entries after today",
+        "annualized percentages use the capped interval",
+        "finalValueDate <= today"
+      ],
+      "status": [
+        {
+          "function": "F-DAILY",
+          "status": "ported",
+          "code": "DailyCapitalGainsCalculation.java L65 (#71)"
+        },
+        {
+          "function": "F-CLIENTINDEX",
+          "status": "delegates",
+          "code": "ClientIndex.java L37"
+        },
+        {
+          "function": "F-CACHE",
+          "status": "gap",
+          "code": "SecurityPerformanceSnapshotCacheService.java L335-341: today frozen at build",
+          "gap": "G-C6"
+        },
+        {
+          "function": "F-TAX",
+          "status": "gap",
+          "code": "TaxonomiesController.java L634-641",
+          "gap": "G-F9"
+        },
+        {
+          "function": "F-PC-PERF",
+          "status": "delegates",
+          "code": "ClientPerformanceSnapshot.java L196"
+        }
+      ]
+    },
+    {
+      "id": "CC-17",
+      "title": "No security valuation dated in the future; moving-average trade cost uncapped",
+      "upstream_commits": [
+        "71404a8f0"
+      ],
+      "fork_commits": [
+        "4b6f3430f"
+      ],
+      "fork_pr": 70,
+      "changes_numbers": true,
+      "rule": "LazySecurityPerformanceSnapshot.create caps the end at today; Trade moving-average cost uses createUncapped.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/SecurityPerformanceSnapshotTest",
+          "methods": [
+            "testReportingPeriodExtendingIntoTheFuture"
+          ],
+          "fixtures": []
+        },
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeTest",
+          "methods": [
+            "testMovingAverageCostIncludesPurchasesDatedInTheFuture"
+          ],
+          "fixtures": []
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-LAZY-SNAP",
+        "F-CACHE",
+        "F-SEC",
+        "F-TRADE-MA"
+      ],
+      "fields_must_agree": [
+        "record market value dated <= today",
+        "SecurityDto.totalHoldingValue*"
+      ],
+      "status": [
+        {
+          "function": "F-LAZY-SNAP",
+          "status": "ported",
+          "code": "LazySecurityPerformanceSnapshot.java L28-31"
+        },
+        {
+          "function": "F-CACHE",
+          "status": "gap",
+          "code": "build date frozen",
+          "gap": "G-C6"
+        },
+        {
+          "function": "F-TRADE-MA",
+          "status": "ported",
+          "code": "Trade.java L501"
+        }
+      ]
+    },
+    {
+      "id": "CC-18",
+      "title": "No client valuation at the end dated in the future",
+      "upstream_commits": [
+        "ca88b8da1"
+      ],
+      "fork_commits": [
+        "828fc78a0"
+      ],
+      "fork_pr": 70,
+      "changes_numbers": true,
+      "rule": "ClientPerformanceSnapshot caps its period at today.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/ClientPerformanceSnapshotTest",
+          "methods": [
+            "testReportingPeriodExtendingIntoTheFuture"
+          ],
+          "fixtures": []
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-PC-PERF",
+        "F-W-CALC",
+        "F-W-IND",
+        "F-ACC",
+        "F-SACC"
+      ],
+      "fields_must_agree": [
+        "/performanceCalculation finalValue and finalValueDate",
+        "calculation widget FINAL_VALUE"
+      ],
+      "status": [
+        {
+          "function": "F-PC-PERF",
+          "status": "delegates",
+          "code": "ClientPerformanceSnapshot.java L196"
+        },
+        {
+          "function": "F-W-CALC",
+          "status": "delegates",
+          "code": "same"
+        },
+        {
+          "function": "F-ACC",
+          "status": "not_applicable",
+          "code": "/values series to requested endDate by design"
+        },
+        {
+          "function": "F-SACC",
+          "status": "not_applicable",
+          "code": "same"
+        }
+      ]
+    },
+    {
+      "id": "CC-19",
+      "title": "Lot-based trades: one trade per lot, sale split across consumed lots",
+      "upstream_commits": [
+        "58690a075"
+      ],
+      "fork_commits": [
+        "ca463ecd2"
+      ],
+      "fork_pr": 73,
+      "changes_numbers": true,
+      "rule": "A sale consuming several lots becomes one trade per lot.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeCollector7Test",
+          "methods": [
+            "testOpenLotsCreateOneTradeEach",
+            "testSaleIsSplitAcrossAllConsumedLots",
+            "testPartiallyConsumedLot",
+            "testSingleLotSaleKeepsTheRealClosingTransaction",
+            "testDeliveriesAsOpeningAndClosingTransactions",
+            "testTotalsAreIdenticalIfNothingIsSplit",
+            "testMovingAverageCostUsesTheRealClosingTransaction"
+          ],
+          "fixtures": []
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-DAILY",
+        "F-FIFO",
+        "F-PC-PERF",
+        "F-TRADE-MA"
+      ],
+      "fields_must_agree": [
+        "sum of trade profit/loss of closed lots == FIFO realized gains (same period)"
+      ],
+      "status": [
+        {
+          "function": "F-DAILY",
+          "status": "not_applicable",
+          "code": "no trades; own FIFO relief L375-423"
+        },
+        {
+          "function": "F-FIFO",
+          "status": "delegates",
+          "code": "CapitalGainsCalculation unchanged by #73"
+        },
+        {
+          "function": "F-PC-PERF",
+          "status": "not_applicable",
+          "code": "API uses no Trade/TradeCollector"
+        },
+        {
+          "function": "F-TRADE-MA",
+          "status": "delegates",
+          "code": "Trade.java"
+        }
+      ]
+    },
+    {
+      "id": "CC-20",
+      "title": "Lot-based trades: same-day ordering",
+      "upstream_commits": [
+        "58690a075"
+      ],
+      "fork_commits": [
+        "ca463ecd2"
+      ],
+      "fork_pr": 73,
+      "changes_numbers": true,
+      "rule": "Same-day lot available to a same-day sale (buys before sells without time) but never preferred over an older lot; time counts only if both have one.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeCollector7Test",
+          "methods": [
+            "testSameDayLotIsAvailableButNotPreferred",
+            "testSameDayLotIsAvailableForSameDaySale",
+            "testSameDayTimeIsIgnoredIfOnlyOneTransactionHasATime",
+            "testSameDayLotsWithTimeAreSortedByTime",
+            "testSameDayLotsOfSameTypeKeepInputOrder",
+            "testBuyTransferAndSellOnOneDay"
+          ],
+          "fixtures": []
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-DAILY",
+        "F-FIFO"
+      ],
+      "fields_must_agree": [
+        "realized total of the day (Daily vs FIFO vs trades)"
+      ],
+      "status": [
+        {
+          "function": "F-DAILY",
+          "status": "gap",
+          "code": "DailyCapitalGainsCalculation.java L194 (totals agree; ordering only)",
+          "gap": "G-C3"
+        },
+        {
+          "function": "F-FIFO",
+          "status": "delegates",
+          "code": "CalculationLineItem.BY_DATE"
+        }
+      ]
+    },
+    {
+      "id": "CC-21",
+      "title": "Lot-based trades: short split per opening sale, partial cover",
+      "upstream_commits": [
+        "58690a075"
+      ],
+      "fork_commits": [
+        "ca463ecd2"
+      ],
+      "fork_pr": 73,
+      "changes_numbers": true,
+      "rule": "Each opening short sale is its own lot; a partial cover closes the oldest.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeCollector7Test",
+          "methods": [
+            "testShortPositionIsSplitPerOpeningSell",
+            "testShortPositionWithPartialCover"
+          ],
+          "fixtures": []
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-DAILY",
+        "F-FIFO"
+      ],
+      "fields_must_agree": [
+        "realized + unrealized per security (SHORT_CROSS_PORTFOLIO expected across portfolios)"
+      ],
+      "status": [
+        {
+          "function": "F-DAILY",
+          "status": "not_applicable",
+          "code": "open shorts per security L91, L436"
+        },
+        {
+          "function": "F-FIFO",
+          "status": "ported",
+          "code": "open shorts per portfolio CapitalGainsCalculation.java L91 (#72)"
+        }
+      ]
+    },
+    {
+      "id": "CC-22",
+      "title": "Lot-based trades: transfers attribute lots to the receiving portfolio",
+      "upstream_commits": [
+        "58690a075"
+      ],
+      "fork_commits": [
+        "ca463ecd2"
+      ],
+      "fork_pr": 73,
+      "changes_numbers": true,
+      "rule": "Whole-lot transfer attributed to the receiving portfolio; partial transfer splits the lot.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeCollector7Test",
+          "methods": [
+            "testWholeLotTransferIsAttributedToTheReceivingPortfolio",
+            "testPartialTransferOfBuySellEntry",
+            "testPartialTransferWithoutCrossEntry"
+          ],
+          "fixtures": []
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-DAILY",
+        "F-FIFO"
+      ],
+      "fields_must_agree": [
+        "realized gains per period after a transfer"
+      ],
+      "status": [
+        {
+          "function": "F-DAILY",
+          "status": "gap",
+          "code": "no per-portfolio lots",
+          "gap": "G-C2"
+        },
+        {
+          "function": "F-FIFO",
+          "status": "delegates",
+          "code": "CapitalGainsCalculation.java L278-341"
+        }
+      ]
+    },
+    {
+      "id": "CC-23",
+      "title": "Exact (lossless) apportionment of split trades",
+      "upstream_commits": [
+        "3b281287d",
+        "8ca89514f"
+      ],
+      "fork_commits": [
+        "f3433cc6a",
+        "73a3cb357"
+      ],
+      "fork_pr": 73,
+      "changes_numbers": true,
+      "rule": "Split trades conserve shares, amounts and units exactly.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/math/ApportionmentTest",
+          "methods": [
+            "(12 tests)"
+          ],
+          "fixtures": []
+        },
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeCollector7Test",
+          "methods": [
+            "testRepeatedPartialSalesConserveTheLot",
+            "testPartialTransferConservesTheLot",
+            "testTotalsAreIdenticalIfSalesAreSplit",
+            "testSplitSaleConservesSharesAmountAndUnits"
+          ],
+          "fixtures": []
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-DAILY",
+        "F-FIFO"
+      ],
+      "fields_must_agree": [
+        "realized total within 1 unit per relieved lot"
+      ],
+      "status": [
+        {
+          "function": "F-DAILY",
+          "status": "not_applicable",
+          "code": "Math.round per lot, like upstream FIFO"
+        },
+        {
+          "function": "F-FIFO",
+          "status": "delegates",
+          "code": "unchanged"
+        }
+      ]
+    },
+    {
+      "id": "CC-24",
+      "title": "Short-trade moving-average cost is undefined",
+      "upstream_commits": [
+        "913b67143"
+      ],
+      "fork_commits": [
+        "8f9d5bcdd"
+      ],
+      "fork_pr": 73,
+      "changes_numbers": true,
+      "rule": "Moving-average cost of a short trade is null/NaN, never divides by zero; long trades unchanged.",
+      "upstream_tests": [
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeCollector7Test",
+          "methods": [
+            "testMovingAverageCostOfShortTradesIsUndefined",
+            "testMovingAverageCostOfLongTradesStaysDefined"
+          ],
+          "fixtures": []
+        },
+        {
+          "class": "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeTest",
+          "methods": [
+            "testShortMovingAverageCostIsUndefinedAndDoesNotDivideByZero"
+          ],
+          "fixtures": []
+        }
+      ],
+      "fork_functions_to_check": [
+        "F-TRADE-MA",
+        "F-MA"
+      ],
+      "fields_must_agree": [
+        "(desktop only) trade moving-average cost",
+        "/performanceCalculation?useFifo=false realized for shorts"
+      ],
+      "status": [
+        {
+          "function": "F-TRADE-MA",
+          "status": "delegates",
+          "code": "Trade.java (desktop TradesTableViewer / TradesProfitLossWidget)"
+        },
+        {
+          "function": "F-MA",
+          "status": "gap",
+          "code": "not a Trade; oversold sale",
+          "gap": "G-C5"
+        }
+      ]
+    }
+  ],
+  "gaps": [
+    {
+      "id": "G-C7",
+      "severity": "high",
+      "kind": "corner-case",
+      "function": "F-DAILY",
+      "code": "DailyCapitalGainsCalculation.java L192, L238",
+      "corner_cases": [
+        "CC-16",
+        "CC-17",
+        "CC-18",
+        "CC-09"
+      ],
+      "scenario": "Transactions on the interval start day are in the start snapshot and processed again (YTD with a Dec 31 buy doubles shares).",
+      "fix_idea": "Filter transactions with isAfter(interval.getStart())."
+    },
+    {
+      "id": "G-C1",
+      "severity": "medium",
+      "kind": "corner-case",
+      "function": "F-SEC",
+      "code": "SecurityController.java L643-675; LazySecurityPerformanceRecord.java L253; CostCalculation.java L95-150",
+      "corner_cases": [
+        "CC-10"
+      ],
+      "scenario": "Covered short: sharesHeld 0, unrealizedGains* = -cover cost (expected 0).",
+      "fix_idea": "Serve short-aware getUnrealizedCapitalGains(FIFO), or make CostCalculation short-aware."
+    },
+    {
+      "id": "G-C6",
+      "severity": "medium",
+      "kind": "corner-case",
+      "function": "F-CACHE",
+      "code": "SecurityPerformanceSnapshotCacheService.java L335-341",
+      "corner_cases": [
+        "CC-16",
+        "CC-17"
+      ],
+      "scenario": "Cache intervals fixed at build; no rebuild on date change; YTD/daily stale after midnight or New Year.",
+      "fix_idea": "Store the build date and rebuild when LocalDate.now() differs."
+    },
+    {
+      "id": "G-C5",
+      "severity": "medium",
+      "kind": "corner-case",
+      "function": "F-MA",
+      "code": "CapitalGainsCalculationMovingAverage.java L58-64",
+      "corner_cases": [
+        "CC-10",
+        "CC-24"
+      ],
+      "scenario": "Buy 5 @100, sell 10 @120: moving average realized 1200, FIFO 700.",
+      "fix_idea": "Relieve held cost first, book proceeds x (sold-held)/sold as short gain."
+    },
+    {
+      "id": "G-C2",
+      "severity": "medium",
+      "kind": "corner-case",
+      "function": "F-DAILY",
+      "code": "DailyCapitalGainsCalculation.java L186-198, L313-316",
+      "corner_cases": [
+        "CC-05",
+        "CC-22"
+      ],
+      "scenario": "Buy 10 @100 in A, 10 @200 in B, sell 10 from B @250: Daily realizes 1500, FIFO 500.",
+      "fix_idea": "Key FIFO queue by (security, portfolio); move lots on TRANSFER_IN."
+    },
+    {
+      "id": "G-C3",
+      "severity": "low",
+      "kind": "corner-case",
+      "function": "F-DAILY",
+      "code": "DailyCapitalGainsCalculation.java L194",
+      "corner_cases": [
+        "CC-02",
+        "CC-20"
+      ],
+      "scenario": "Same-timestamp transactions not ordered by updatedAt; classification may differ, totals agree.",
+      "fix_idea": "Sort like CalculationLineItem.BY_DATE."
+    },
+    {
+      "id": "G-C4",
+      "severity": "low",
+      "kind": "expected-deviation",
+      "function": "F-MA",
+      "code": "CapitalGainsCalculationMovingAverage.java L58-64",
+      "corner_cases": [
+        "CC-10"
+      ],
+      "scenario": "Moving average books a cover as a lot (SHORT_COVER_MOVING_AVERAGE).",
+      "fix_idea": "Decide keep/fix with G-C5."
+    },
+    {
+      "id": "G-F1",
+      "severity": "medium",
+      "kind": "fork-only",
+      "function": "F-W-CALC",
+      "code": "PerformanceCalculationWidgetData.java L195-251",
+      "corner_cases": [
+        "CC-13"
+      ],
+      "scenario": "Reduced/Relevant layouts pick lines by index; FOREX_CAPITAL_GAINS shifts them, Relevant footer misses currency gains.",
+      "fix_idea": "Select lines by CategoryType."
+    },
+    {
+      "id": "G-F2",
+      "severity": "medium",
+      "kind": "fork-only",
+      "function": "F-EARN",
+      "code": "EarningController.java L98-108, L190-201",
+      "corner_cases": [],
+      "scenario": "Interest 100 + charge 30 -> total 130 (upstream 70).",
+      "fix_idea": "Negate INTEREST_CHARGE in totals."
+    },
+    {
+      "id": "G-F3",
+      "severity": "medium",
+      "kind": "fork-only",
+      "function": "F-PC-TOPMOVERS, F-CACHE",
+      "code": "PortfolioController.java L907-909; SecurityPerformanceSnapshotCacheService.java L341",
+      "corner_cases": [],
+      "scenario": "days=1 gives an empty interval; cache 'daily' spans 2 calendar days.",
+      "fix_idea": "Use minusDays(days); start daily at previous trading day."
+    },
+    {
+      "id": "G-F4",
+      "severity": "medium",
+      "kind": "fork-only",
+      "function": "F-PC-PERF, F-PC-TOTAL, F-SEC",
+      "code": "PortfolioController.java L656, L997; SecurityController.java L579-580, L639, L646-675",
+      "corner_cases": [],
+      "scenario": "long / factor() truncates: 12.99 -> 12 in double fields.",
+      "fix_idea": "Divide by Values.Money.divider() for double fields."
+    },
+    {
+      "id": "G-F5",
+      "severity": "medium",
+      "kind": "fork-only",
+      "function": "F-ACC",
+      "code": "AccountsController.java L225-241",
+      "corner_cases": [
+        "CC-01"
+      ],
+      "scenario": "Values in base currency labelled with the account currency.",
+      "fix_idea": "Use getUnconvertedFunds() or label with base currency."
+    },
+    {
+      "id": "G-F6",
+      "severity": "low",
+      "kind": "fork-only",
+      "function": "F-SACC",
+      "code": "SecurityAccountsController.java L485; PortfolioSnapshot.java L150",
+      "corner_cases": [
+        "CC-09"
+      ],
+      "scenario": "+100 in A, -100 in B: per-portfolio sum 1000 vs client 0.",
+      "fix_idea": "Document or value per portfolio like the joint portfolio."
+    },
+    {
+      "id": "G-F7",
+      "severity": "low",
+      "kind": "fork-only",
+      "function": "F-PC-PERF",
+      "code": "ClientIndex.java L281",
+      "corner_cases": [
+        "CC-03"
+      ],
+      "scenario": "useFifo=false: moving-average money values, FIFO percentages.",
+      "fix_idea": "Label percentages as FIFO or document."
+    },
+    {
+      "id": "G-F8",
+      "severity": "low",
+      "kind": "fork-only",
+      "function": "F-SEC",
+      "code": "SecurityController.java L621 vs L643",
+      "corner_cases": [
+        "CC-04"
+      ],
+      "scenario": "avgPricePerShare excludes fees, unrealized includes them.",
+      "fix_idea": "One TaxesAndFees basis or serve both."
+    },
+    {
+      "id": "G-F9",
+      "severity": "low",
+      "kind": "fork-only",
+      "function": "F-TAX",
+      "code": "TaxonomiesController.java L634-641",
+      "corner_cases": [
+        "CC-16"
+      ],
+      "scenario": "/dca?date= in the future is not capped.",
+      "fix_idea": "Cap the date at today."
+    },
+    {
+      "id": "G-F10",
+      "severity": "low",
+      "kind": "fork-only",
+      "function": "F-CLIENTINDEX",
+      "code": "ClientIndex.java L113-149",
+      "corner_cases": [],
+      "scenario": "Accumulated unrealized % includes forex, accumulated forex % adds it again.",
+      "fix_idea": "Subtract forex part or document."
+    }
+  ]
+}
