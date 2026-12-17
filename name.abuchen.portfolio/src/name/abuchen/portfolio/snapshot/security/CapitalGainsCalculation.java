@@ -90,6 +90,17 @@ import name.abuchen.portfolio.snapshot.trail.TrailRecord;
      */
     private final Map<TransactionOwner<?>, Long> openShortShares = new HashMap<>();
 
+    /**
+     * Whether a short position was open at the start or opened by a sale
+     * (INT-403).
+     */
+    private boolean shortActivity = false;
+
+    public boolean hasShortActivity()
+    {
+        return shortActivity;
+    }
+
     @Override
     public void visit(CurrencyConverter converter, CalculationLineItem.ValuationAtStart valuation)
     {
@@ -114,6 +125,7 @@ import name.abuchen.portfolio.snapshot.trail.TrailRecord;
         if (position.getShares() < 0)
         {
             openShortShares.merge(valuation.getOwner(), -position.getShares(), Long::sum);
+            shortActivity = true;
             return;
         }
 
@@ -271,6 +283,7 @@ import name.abuchen.portfolio.snapshot.trail.TrailRecord;
 
                     // a later purchase covers these shares
                     openShortShares.merge(transactionItem.getOwner(), sold, Long::sum);
+                    shortActivity = true;
                 }
 
                 break;

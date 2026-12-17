@@ -640,7 +640,7 @@ public class SecurityController extends BaseController {
                 }
                 
                 // Set all-time unrealized gains
-                Money capitalGainsSecurityCurrency = record.getCapitalGainsOnHoldings(CostMethod.FIFO);
+                Money capitalGainsSecurityCurrency = record.getUnrealizedGainsOnHoldingsFifo();
                 Money capitalGainsBaseCurrency = baseConverter.convert(today, capitalGainsSecurityCurrency);
                 dto.setUnrealizedGainsAllTimeSecurityCurrency(
                                 capitalGainsSecurityCurrency.getAmount() / Values.Money.factor());
@@ -655,7 +655,7 @@ public class SecurityController extends BaseController {
             if (ytdRecordOpt.isPresent()) {
                 LazySecurityPerformanceRecord ytdRecord = ytdRecordOpt.get();
                 // Set YTD unrealized gains
-                Money capitalGainsSecurityCurrency = ytdRecord.getCapitalGainsOnHoldings(CostMethod.FIFO);
+                Money capitalGainsSecurityCurrency = ytdRecord.getUnrealizedGainsOnHoldingsFifo();
                 Money capitalGainsBaseCurrency = baseConverter.convert(today, capitalGainsSecurityCurrency);
                 dto.setUnrealizedGainsYTDSecurityCurrency(
                                 capitalGainsSecurityCurrency.getAmount() / Values.Money.factor());
@@ -668,7 +668,7 @@ public class SecurityController extends BaseController {
             Optional<LazySecurityPerformanceRecord> dailyRecordOpt = snapshots.daily().getRecord(security);
             if (dailyRecordOpt.isPresent()) {
                 LazySecurityPerformanceRecord dailyRecord = dailyRecordOpt.get();
-                Money capitalGainsSecurityCurrency = dailyRecord.getCapitalGainsOnHoldings(CostMethod.FIFO);
+                Money capitalGainsSecurityCurrency = dailyRecord.getUnrealizedGainsOnHoldingsFifo();
                 Money capitalGainsBaseCurrency = baseConverter.convert(today, capitalGainsSecurityCurrency);
                 dto.setUnrealizedGainsDailySecurityCurrency(
                                 capitalGainsSecurityCurrency.getAmount() / Values.Money.factor());

@@ -1869,7 +1869,8 @@
         "CC-10"
       ],
       "scenario": "Covered short: sharesHeld 0, unrealizedGains* = -cover cost (expected 0).",
-      "fix_idea": "Serve short-aware getUnrealizedCapitalGains(FIFO), or make CostCalculation short-aware."
+      "fix_idea": "Serve short-aware getUnrealizedCapitalGains(FIFO), or make CostCalculation short-aware.",
+      "status": "fixed in INT-403"
     },
     {
       "id": "G-C6",
@@ -1895,7 +1896,8 @@
         "CC-24"
       ],
       "scenario": "Buy 5 @100, sell 10 @120: moving average realized 1200, FIFO 700.",
-      "fix_idea": "Relieve held cost first, book proceeds x (sold-held)/sold as short gain."
+      "fix_idea": "Relieve held cost first, book proceeds x (sold-held)/sold as short gain.",
+      "status": "fixed in INT-403"
     },
     {
       "id": "G-C2",
@@ -1933,7 +1935,8 @@
         "CC-10"
       ],
       "scenario": "Moving average books a cover as a lot (SHORT_COVER_MOVING_AVERAGE).",
-      "fix_idea": "Decide keep/fix with G-C5."
+      "fix_idea": "Decide keep/fix with G-C5.",
+      "status": "kept unchanged in INT-403 (product choice, ask the user)"
     },
     {
       "id": "G-F1",

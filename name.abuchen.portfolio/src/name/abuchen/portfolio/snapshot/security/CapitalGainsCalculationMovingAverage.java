@@ -54,22 +54,29 @@ import name.abuchen.portfolio.snapshot.SecurityPosition;
 
             case SELL, DELIVERY_OUTBOUND:
                 long sold = t.getShares();
-                long remaining = heldShares - sold;
-                if (remaining < 0)
-                {
-                    movingAverageNetCost = 0;
-                    movingAverageNetCostForex = 0;
-                    heldShares = 0;
+                long relieved = Math.max(0, Math.min(sold, heldShares));
+                long remaining = heldShares - relieved;
 
-                    realizedCapitalGains.addCapitalGains(Money.of(termCurrency, netAmount));
-                }
-                else
-                {
-                    var averageCosts = Math.round(movingAverageNetCost / (double) heldShares * sold);
-                    var averageCostsForex = Math.round(movingAverageNetCostForex / (double) heldShares * sold);
+                // a sale larger than the holding: the held shares relieve the
+                // average cost, the excess is a short sale whose proceeds are
+                // realized (as in CapitalGainsCalculation, INT-403)
+                long relievedAmount = relieved == sold ? netAmount
+                                : Math.round((double) relieved / sold * netAmount);
+                long shortAmount = netAmount - relievedAmount;
 
-                    long gain = netAmount - averageCosts;
-                    long gainForex = 0L;
+                long averageCosts = 0;
+                long averageCostsForex = 0;
+                long gain = shortAmount;
+                long gainForex = 0L;
+
+                if (relieved > 0)
+                {
+                    averageCosts = relieved == heldShares ? movingAverageNetCost
+                                    : Math.round(movingAverageNetCost / (double) heldShares * relieved);
+                    averageCostsForex = relieved == heldShares ? movingAverageNetCostForex
+                                    : Math.round(movingAverageNetCostForex / (double) heldShares * relieved);
+
+                    gain += relievedAmount - averageCosts;
 
                     // netAmountForex can be zero because an outbound delivery
                     // can be zero value
@@ -102,13 +109,14 @@ import name.abuchen.portfolio.snapshot.SecurityPosition;
                                         .subtract(BigDecimal.valueOf(averageCosts)) //
                                         .setScale(0, RoundingMode.HALF_DOWN).longValue();
                     }
-                    realizedCapitalGains.addCapitalGains(Money.of(termCurrency, gain));
-                    realizedCapitalGains.addForexCaptialGains(Money.of(termCurrency, gainForex));
-
-                    movingAverageNetCost -= averageCosts;
-                    movingAverageNetCostForex -= averageCostsForex;
-                    heldShares = remaining;
                 }
+
+                realizedCapitalGains.addCapitalGains(Money.of(termCurrency, gain));
+                realizedCapitalGains.addForexCaptialGains(Money.of(termCurrency, gainForex));
+
+                movingAverageNetCost -= averageCosts;
+                movingAverageNetCostForex -= averageCostsForex;
+                heldShares = remaining;
                 break;
             case TRANSFER_IN, TRANSFER_OUT:
                 // ignore --> not relevant for moving average
