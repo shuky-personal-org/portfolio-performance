@@ -552,6 +552,8 @@ public final class CrossCheckService
         var upSecDay = LazySecurityPerformanceSnapshot.create(client, ctx.converter, lastDay, false);
 
         Map<Security, ShortActivity> shorts = ShortActivity.analyze(client, allTime);
+        var shortsByPeriod = new PeriodShorts(shorts, ShortActivity.analyze(client, ytd),
+                        ShortActivity.analyze(client, lastDay));
 
         for (LazySecurityPerformanceRecord rec : upBase.getRecords())
         {
@@ -568,7 +570,7 @@ public final class CrossCheckService
             SecurityDto dto = served.get(security.getUUID());
             if (dto != null)
                 securityControllerRows(ctx, key, dto, rec, sec, sameCurrency, upBaseYtd, upSecYtd, upBaseDay,
-                                upSecDay, security);
+                                upSecDay, security, shortsByPeriod);
             else
                 ctx.rows.noUpstreamEquivalent(key.withField("securityController"), null,
                                 "not served by SecurityController (retired or options contract); daily and cache rows only");
@@ -596,7 +598,7 @@ public final class CrossCheckService
     private void securityControllerRows(Context ctx, Key key, SecurityDto dto, LazySecurityPerformanceRecord rec,
                     LazySecurityPerformanceRecord sec, boolean sameCurrency, LazySecurityPerformanceSnapshot upBaseYtd,
                     LazySecurityPerformanceSnapshot upSecYtd, LazySecurityPerformanceSnapshot upBaseDay,
-                    LazySecurityPerformanceSnapshot upSecDay, Security security)
+                    LazySecurityPerformanceSnapshot upSecDay, Security security, PeriodShorts periodShorts)
     {
         long shares = rec.getSharesHeld();
         ctx.rows.compare(key.withField("sharesHeld"), dto.getSharesHeld(), shares / Values.Share.divider(),
@@ -637,14 +639,13 @@ public final class CrossCheckService
         ctx.rows.compare(key.withField("marketValueBaseCurrency"), servedBase, upBaseValue, RowCollector.WHOLE, null,
                         baseNote);
 
+        var allTimeShort = periodShorts.allTime().get(security);
         compareCurrencyAware(ctx, key.withField("unrealizedGainAllTime"), toDouble(dto.getUnrealizedGainsAllTime()),
                         rec.getCapitalGainsOnHoldings(CostMethod.FIFO),
                         sec != null ? sec.getCapitalGainsOnHoldings(CostMethod.FIFO) : null, sameCurrency,
-                        RowCollector.WHOLE);
-        ctx.rows.compare(key.withField("unrealizedGainAllTimeSecurityCurrency"),
-                        toDouble(dto.getUnrealizedGainsAllTimeSecurityCurrency()),
-                        sec != null ? amount(sec.getCapitalGainsOnHoldings(CostMethod.FIFO)) : null,
-                        RowCollector.WHOLE);
+                        RowCollector.WHOLE, shortAware(allTimeShort, rec, sec));
+        compareSecurityCurrencyUnrealized(ctx, key.withField("unrealizedGainAllTimeSecurityCurrency"),
+                        toDouble(dto.getUnrealizedGainsAllTimeSecurityCurrency()), sec, allTimeShort);
 
         compareCurrencyAware(ctx, key.withField("dividends"), toDouble(dto.getTotalEarnings()),
                         rec.getSumOfDividends(), sec != null ? sec.getSumOfDividends() : null, sameCurrency,
@@ -652,15 +653,16 @@ public final class CrossCheckService
 
         periodGainRows(ctx, new Key(key.area(), key.itemUuid(), key.itemName(), null, "YTD"), security,
                         toDouble(dto.getUnrealizedGainsYTD()), toDouble(dto.getUnrealizedGainsYTDSecurityCurrency()),
-                        upBaseYtd, upSecYtd, sameCurrency);
+                        upBaseYtd, upSecYtd, sameCurrency, periodShorts.ytd().get(security));
         periodGainRows(ctx, new Key(key.area(), key.itemUuid(), key.itemName(), null, "DAILY"), security,
                         toDouble(dto.getUnrealizedGainsDaily()),
-                        toDouble(dto.getUnrealizedGainsDailySecurityCurrency()), upBaseDay, upSecDay, sameCurrency);
+                        toDouble(dto.getUnrealizedGainsDailySecurityCurrency()), upBaseDay, upSecDay, sameCurrency,
+                        periodShorts.day().get(security));
     }
 
     private void periodGainRows(Context ctx, Key key, Security security, Double servedBase, Double servedSecurity,
                     LazySecurityPerformanceSnapshot upBase, LazySecurityPerformanceSnapshot upSec,
-                    boolean sameCurrency)
+                    boolean sameCurrency, ShortActivity shortActivity)
     {
         var base = upBase.getRecord(security);
         var sec = upSec.getRecord(security);
@@ -677,11 +679,55 @@ public final class CrossCheckService
         compareCurrencyAware(ctx, key.withField("unrealizedGain"), servedBase,
                         base.get().getCapitalGainsOnHoldings(CostMethod.FIFO),
                         sec.map(r -> r.getCapitalGainsOnHoldings(CostMethod.FIFO)).orElse(null), sameCurrency,
-                        RowCollector.WHOLE);
-        ctx.rows.compare(key.withField("unrealizedGainSecurityCurrency"), servedSecurity,
-                        sec.map(r -> amount(r.getCapitalGainsOnHoldings(CostMethod.FIFO))).orElse(null),
-                        RowCollector.WHOLE);
+                        RowCollector.WHOLE, shortAware(shortActivity, base.get(), sec.orElse(null)));
+        compareSecurityCurrencyUnrealized(ctx, key.withField("unrealizedGainSecurityCurrency"), servedSecurity,
+                        sec.orElse(null), shortActivity);
     }
+
+    /** ShortActivity of the security in the all-time, YTD and daily windows */
+    private record PeriodShorts(Map<Security, ShortActivity> allTime, Map<Security, ShortActivity> ytd,
+                    Map<Security, ShortActivity> day)
+    {
+    }
+
+    /**
+     * The served unrealized gain of a security with a covered short
+     * (INT-403, G-C1): upstream's getter books the cover as a lot, the fork
+     * serves the short-aware value (cover against realized, a closed short has
+     * unrealized 0). The short-aware values of the engine's records are the
+     * candidates the served value is compared with.
+     */
+    private record ShortCandidate(ShortActivity activity, Money base, Money security)
+    {
+    }
+
+    private static ShortCandidate shortAware(ShortActivity activity, LazySecurityPerformanceRecord base,
+                    LazySecurityPerformanceRecord sec)
+    {
+        if (activity == null || !(activity.hadShort() || activity.coveredInside()))
+            return null;
+        return new ShortCandidate(activity, base.getUnrealizedGainsOnHoldingsFifo(),
+                        sec != null ? sec.getUnrealizedGainsOnHoldingsFifo() : null);
+    }
+
+    private void compareSecurityCurrencyUnrealized(Context ctx, Key key, Double served,
+                    LazySecurityPerformanceRecord sec, ShortActivity activity)
+    {
+        Double up = sec != null ? amount(sec.getCapitalGainsOnHoldings(CostMethod.FIFO)) : null;
+        var candidate = sec != null ? shortAware(activity, sec, sec) : null;
+        ExpectedDeviation expected = null;
+        String note = null;
+        if (candidate != null && !RowCollector.matches(served, up, RowCollector.WHOLE)
+                        && RowCollector.matches(served, amount(candidate.security()), RowCollector.WHOLE))
+        {
+            expected = ExpectedDeviation.SHORT_SELLING_SPLIT;
+            note = SHORT_UNREALIZED_NOTE + amount(candidate.security());
+        }
+        ctx.rows.compare(key, served, up, RowCollector.WHOLE, expected, note);
+    }
+
+    private static final String SHORT_UNREALIZED_NOTE = "covered short: upstream's getCapitalGainsOnHoldings books the cover "
+                    + "as a lot; the fork serves the short-aware FIFO unrealized (cover against realized): ";
 
     /**
      * Compares a base-currency value of the fork with upstream's engine in the
@@ -691,6 +737,12 @@ public final class CrossCheckService
      */
     private void compareCurrencyAware(Context ctx, Key key, Double fork, Money upstreamBase, Money upstreamSecurity,
                     boolean sameCurrency, double unit)
+    {
+        compareCurrencyAware(ctx, key, fork, upstreamBase, upstreamSecurity, sameCurrency, unit, null);
+    }
+
+    private void compareCurrencyAware(Context ctx, Key key, Double fork, Money upstreamBase, Money upstreamSecurity,
+                    boolean sameCurrency, double unit, ShortCandidate shortCandidate)
     {
         Double up = amountOrNull(upstreamBase);
         ExpectedDeviation expected = null;
@@ -703,6 +755,19 @@ public final class CrossCheckService
                 expected = ExpectedDeviation.ENFORCE_BASE_CURRENCY;
             note = "upstream engine in " + upstreamSecurity.getCurrencyCode() + ": " + amount(upstreamSecurity)
                             + ", at today's rate " + amount(converted) + " " + converted.getCurrencyCode();
+        }
+
+        if (expected == null && shortCandidate != null && !RowCollector.matches(fork, up, unit))
+        {
+            Double shortBase = amountOrNull(shortCandidate.base());
+            Double shortSecurity = shortCandidate.security() != null
+                            ? amount(ctx.converter.convert(ctx.today, shortCandidate.security()))
+                            : null;
+            if (RowCollector.matches(fork, shortBase, unit) || RowCollector.matches(fork, shortSecurity, unit))
+            {
+                expected = ExpectedDeviation.SHORT_SELLING_SPLIT;
+                note = SHORT_UNREALIZED_NOTE + shortBase;
+            }
         }
 
         ctx.rows.compare(key, fork, up, unit, expected, note);
