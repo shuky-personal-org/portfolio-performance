@@ -1,0 +1,48 @@
+<client id="1">
+  <version>66</version>
+  <baseCurrency>EUR</baseCurrency>
+  <securities/>
+  <watchlists/>
+  <accounts>
+    <account id="2">
+      <uuid>e678d4d4-c2b9-5c39-a47c-491755c19a1d</uuid>
+      <name>A</name>
+      <currencyCode>EUR</currencyCode>
+      <isRetired>false</isRetired>
+      <transactions>
+        <account-transaction id="3">
+          <uuid>33dc5dab-307b-55d3-8c23-8f126bce5a4a</uuid>
+          <date>2025-01-01T00:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>100000</amount>
+          <shares>0</shares>
+          <type>DEPOSIT</type>
+        </account-transaction>
+        <account-transaction id="4">
+          <uuid>9aaa14b0-92f9-5c01-af6c-7ee3aaacbf46</uuid>
+          <date>2025-01-10T00:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>10000</amount>
+          <shares>0</shares>
+          <type>INTEREST</type>
+        </account-transaction>
+        <account-transaction id="5">
+          <uuid>487bc493-d805-5fa3-8743-88d8b66892c3</uuid>
+          <date>2025-01-20T00:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>3000</amount>
+          <shares>0</shares>
+          <type>INTEREST_CHARGE</type>
+        </account-transaction>
+      </transactions>
+      <attributes>
+        <map/>
+      </attributes>
+    </account>
+  </accounts>
+  <portfolios/>
+  <plans/>
+  <taxonomies/>
+  <dashboards/>
+  <properties/>
+</client>
