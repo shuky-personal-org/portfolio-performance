@@ -231,6 +231,34 @@ public class MovingAverageShortCoverTest
         assertSameAsFifo(r);
     }
 
+    /**
+     * INT-411 (G-C8): the oversell rule (G-C5) applies per portfolio. B holds
+     * 10 @100 (cost 1000), A short-sells 4 @120 (480), price 110. Before: the
+     * holding was summed across portfolios, so A's sale relieved B's cost:
+     * realized 480 - 400 = 80, B's cost 600, unrealized 1100 - 600 = 500 (B's
+     * unrealized grew by 400). Now: A has no holding, so the whole sale is a
+     * short gain (realized 480) and B's cost stays 1000 (unrealized 100), as in
+     * the FIFO.
+     */
+    @Test
+    public void shortSaleInOnePortfolioDoesNotRelieveCostOfAnother()
+    {
+        var client = new Client();
+        var security = new SecurityBuilder().addPrice("2021-01-01", Values.Quote.factorize(100))
+                        .addPrice("2021-03-01", Values.Quote.factorize(110)).addTo(client);
+        new PortfolioBuilder(new AccountBuilder().addTo(client)) //
+                        .buy(security, "2021-01-01", sh(10), amt(1000)) //
+                        .addTo(client);
+        new PortfolioBuilder(new AccountBuilder().addTo(client)) //
+                        .sell(security, "2021-02-01", sh(4), amt(480)) //
+                        .addTo(client);
+
+        var r = record(client, security);
+        assertThat(r.getRealizedCapitalGains(CostMethod.MOVING_AVERAGE).getCapitalGains(), is(eur(480)));
+        assertThat(r.getUnrealizedCapitalGains(CostMethod.MOVING_AVERAGE).getCapitalGains(), is(eur(100)));
+        assertSameAsFifo(r);
+    }
+
     private static PortfolioTransaction tx(PortfolioTransaction.Type type, Security security, String date,
                     double shares, Money amount, Money gross, Money forex, double exchangeRate)
     {

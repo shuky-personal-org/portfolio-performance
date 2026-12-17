@@ -1,6 +1,6 @@
 # Corner-case scenario portfolios (INT-401)
 
-One small portfolio file per corner case (`CC-01`..`CC-24`) and per gap (`G-C1`..`G-C7`, `G-F1`..`G-F10`) of `docs/corner-cases.json`. `CC-12` has no file (written reason in the JSON).
+One small portfolio file per corner case (`CC-01`..`CC-24`) and per gap (`G-C1`..`G-C8`, `G-F1`..`G-F10`) of `docs/corner-cases.json`. `CC-12` has no file (written reason in the JSON).
 
 - Test data only. Nothing in the image reads this directory.
 - Fully deterministic: fixed prices only, quote feed `MANUAL` (or none), no `latest` price from a feed. Currency pairs (EUR/USD) are exchange-rate securities inside the file, so no ECB download is involved.

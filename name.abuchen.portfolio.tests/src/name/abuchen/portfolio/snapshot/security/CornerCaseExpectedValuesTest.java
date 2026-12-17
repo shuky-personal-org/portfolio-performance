@@ -358,8 +358,8 @@ public class CornerCaseExpectedValuesTest
             }
         }
 
-        // 24 corner cases CC-01..24 plus gaps G-C1..7 and G-F1..10
-        assertThat(entries, is(41));
+        // 24 corner cases CC-01..24 plus gaps G-C1..8 and G-F1..10
+        assertThat(entries, is(42));
         assertThat(String.join("\n", failures), failures.isEmpty(), is(true));
     }
 }
