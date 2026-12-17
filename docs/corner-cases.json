@@ -439,6 +439,16 @@
           "function": "F-SACC",
           "status": "ported",
           "code": "SecurityAccountsController.java L225-234 own loop"
+        },
+        {
+          "function": "F-W-IND",
+          "status": "delegates",
+          "code": "PerformanceIndex -> ClientIndex.java L69 ClientSnapshotIterator"
+        },
+        {
+          "function": "F-W-CHART",
+          "status": "delegates",
+          "code": "PerformanceIndex -> ClientIndex.java L69 ClientSnapshotIterator"
         }
       ]
     },
@@ -544,7 +554,9 @@
           "methods": [
             "(all)"
           ],
-          "fixtures": []
+          "fixtures": [
+            "name.abuchen.portfolio.ui.tests/src/name/abuchen/portfolio/ui/views/IssuePerformanceIndicatorsWithPartialAssignment.xml"
+          ]
         }
       ],
       "fork_functions_to_check": [
@@ -743,6 +755,12 @@
           "status": "delegates",
           "code": "SecurityAccountsController.java L485",
           "gap": "G-F6"
+        },
+        {
+          "function": "F-W-CHART",
+          "status": "delegates",
+          "code": "PerformanceIndex.forPortfolio/forClassification (PerformanceIndex.java L94-115) -> ClientIndex on a filtered client; capital-gains series via F-DAILY",
+          "gap": "G-C2"
         }
       ]
     },
@@ -961,6 +979,16 @@
           "function": "F-TAX",
           "status": "delegates",
           "code": "TaxonomyModel / ClientSnapshot"
+        },
+        {
+          "function": "F-W-REBAL",
+          "status": "delegates",
+          "code": "RebalancingChartWidgetData.java L59 TaxonomyModel (shorts valued 0, F-POSITION)"
+        },
+        {
+          "function": "F-W-TAXCHART",
+          "status": "delegates",
+          "code": "TaxonomyChartWidgetData.java L82 DonutChartBuilder -> TaxonomyModel (shorts valued 0, F-POSITION)"
         }
       ]
     },
@@ -1383,6 +1411,16 @@
           "function": "F-PC-PERF",
           "status": "delegates",
           "code": "ClientPerformanceSnapshot.java L196"
+        },
+        {
+          "function": "F-PERFINDEX",
+          "status": "delegates",
+          "code": "annualization uses getActualInterval() (capped by ClientIndex.java L37), PerformanceIndex.java L193-275"
+        },
+        {
+          "function": "F-W-CHART",
+          "status": "delegates",
+          "code": "ChartWidgetData.java L122 via PerformanceIndex/ClientIndex (capped); echoed reportingPeriod is the requested one"
         }
       ]
     },
@@ -1437,6 +1475,11 @@
           "gap": "G-C6"
         },
         {
+          "function": "F-SEC",
+          "status": "delegates",
+          "code": "SecurityController.java L571-580, L632 reads the capped cache records (end = today at build, see G-C6)"
+        },
+        {
           "function": "F-TRADE-MA",
           "status": "ported",
           "code": "Trade.java L501"
@@ -1485,6 +1528,11 @@
           "function": "F-W-CALC",
           "status": "delegates",
           "code": "same"
+        },
+        {
+          "function": "F-W-IND",
+          "status": "delegates",
+          "code": "IndicatorWidgetData.java L132 -> PerformanceIndex / ClientPerformanceSnapshot (capped)"
         },
         {
           "function": "F-ACC",
