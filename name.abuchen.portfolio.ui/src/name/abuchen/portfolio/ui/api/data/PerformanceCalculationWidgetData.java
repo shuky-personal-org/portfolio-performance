@@ -191,17 +191,12 @@ public class PerformanceCalculationWidgetData {
                     CategoryType.REALIZED_CAPITAL_GAINS, CategoryType.EARNINGS, CategoryType.FEES,
                     CategoryType.TAXES, CategoryType.CURRENCY_GAINS);
 
-    /** The snapshot's categories are in CategoryType order, one per type. */
-    static Category byType(List<Category> all, CategoryType type)
-    {
-        return all.get(type.ordinal());
-    }
-
-    static List<Category> byTypes(List<Category> all, List<CategoryType> types)
+    static List<Category> byTypes(java.util.function.Function<CategoryType, Category> lookup,
+                    List<CategoryType> types)
     {
         List<Category> answer = new ArrayList<>();
         for (CategoryType type : types)
-            answer.add(byType(all, type));
+            answer.add(lookup.apply(type));
         return answer;
     }
 
@@ -217,16 +212,15 @@ public class PerformanceCalculationWidgetData {
     
     private List<Map<String, Object>> createReducedCategories(ClientPerformanceSnapshot snapshot) {
         List<Map<String, Object>> categories = new ArrayList<>();
-        List<Category> allCategories = snapshot.getCategories();
         
         // select by CategoryType, not by position: FOREX_CAPITAL_GAINS shifts the lines (G-F1)
         for (CategoryType type : REDUCED_FIRST)
-            categories.add(createCategoryData(byType(allCategories, type), snapshot));
+            categories.add(createCategoryData(snapshot.getCategoryByType(type), snapshot));
         
         // Calculate and add "Other Movements" category
         Money misc = sumCategoryValuations(
                 snapshot.getValue(CategoryType.INITIAL_VALUE).getCurrencyCode(),
-                byTypes(allCategories, REDUCED_OTHER));
+                byTypes(snapshot::getCategoryByType, REDUCED_OTHER));
         
         Map<String, Object> miscCategory = new HashMap<>();
         miscCategory.put("sign", "+");
@@ -237,14 +231,13 @@ public class PerformanceCalculationWidgetData {
         categories.add(miscCategory);
         
         for (CategoryType type : REDUCED_LAST)
-            categories.add(createCategoryData(byType(allCategories, type), snapshot));
+            categories.add(createCategoryData(snapshot.getCategoryByType(type), snapshot));
         
         return categories;
     }
     
     private List<Map<String, Object>> createRelevantCategories(ClientPerformanceSnapshot snapshot) {
         List<Map<String, Object>> categories = new ArrayList<>();
-        List<Category> allCategories = snapshot.getCategories();
         
         // Header
         LocalDate startDate = snapshot.getStartClientSnapshot().getTime();
@@ -257,13 +250,13 @@ public class PerformanceCalculationWidgetData {
         
         // Categories 1-6 (relevant transactions)
         for (CategoryType type : RELEVANT)
-            categories.add(createCategoryData(byType(allCategories, type), snapshot));
+            categories.add(createCategoryData(snapshot.getCategoryByType(type), snapshot));
         
         // Footer
         LocalDate endDate = snapshot.getEndClientSnapshot().getTime();
         Money totalRelevantTransactions = sumCategoryValuations(
                 snapshot.getValue(CategoryType.INITIAL_VALUE).getCurrencyCode(),
-                byTypes(allCategories, RELEVANT));
+                byTypes(snapshot::getCategoryByType, RELEVANT));
         
         Map<String, Object> footer = new HashMap<>();
         footer.put("sign", "=");

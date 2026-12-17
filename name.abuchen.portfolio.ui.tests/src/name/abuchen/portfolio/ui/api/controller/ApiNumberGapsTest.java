@@ -70,11 +70,13 @@ public class ApiNumberGapsTest
     }
 
     /**
-     * G-F5. Before: 1000 USD in a EUR client was served as 846.53 with the label
-     * USD.
+     * G-F5. The series stays in the base currency (pp-web's interest projection
+     * divides base-currency interest by it); the label is the response field
+     * valueCurrencyCode. Before: 1000 USD in a EUR client was served as 846.53
+     * with only the account currency USD as label.
      */
     @Test
-    public void accountValuesAreInTheAccountCurrency()
+    public void accountValuesAreInTheBaseCurrency()
     {
         var client = new Client();
         var account = new AccountBuilder(CurrencyUnit.USD) //
@@ -84,8 +86,7 @@ public class ApiNumberGapsTest
         var snapshot = AccountSnapshot.create(account, new TestCurrencyConverter(CurrencyUnit.EUR),
                         LocalDate.parse("2015-01-09"));
 
-        assertThat(AccountsController.accountValue(snapshot), is(1000.0));
-        // the base-currency value is still available from the snapshot
-        assertThat(snapshot.getFunds().getCurrencyCode(), is("EUR"));
+        assertThat(AccountsController.accountValue(snapshot), closeTo(846.53, 0.00001));
+        assertThat(snapshot.getUnconvertedFunds().getCurrencyCode(), is("USD"));
     }
 }

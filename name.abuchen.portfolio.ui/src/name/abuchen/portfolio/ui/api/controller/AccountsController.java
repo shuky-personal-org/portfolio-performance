@@ -225,7 +225,6 @@ public class AccountsController extends BaseController {
             
             while (!currentDate.isAfter(end)) {
                 AccountSnapshot snapshot = AccountSnapshot.create(account, converter, currentDate);
-                // the series is labelled with the account currency, so use the unconverted funds (G-F5)
                 double value = accountValue(snapshot);
                 
                 valuePoints.add(new ValueDataPointDto(currentDate, value));
@@ -238,6 +237,9 @@ public class AccountsController extends BaseController {
             response.put("accountUuid", accountUuid);
             response.put("accountName", account.getName());
             response.put("currencyCode", account.getCurrencyCode());
+            // G-F5: the values are converted to the base currency (pp-web's interest
+            // projection relies on that), so label them explicitly
+            response.put("valueCurrencyCode", client.getBaseCurrency());
             response.put("startDate", start);
             response.put("endDate", end);
             response.put("dataPointsCount", valuePoints.size());
@@ -611,9 +613,9 @@ public class AccountsController extends BaseController {
         return dto;
     }
 
-    /** Funds in the account's own currency, matching the series label (G-F5). */
+    /** Funds converted to the client's base currency, as served in the series (G-F5). */
     static double accountValue(AccountSnapshot snapshot)
     {
-        return snapshot.getUnconvertedFunds().getAmount() / Values.Amount.divider();
+        return snapshot.getFunds().getAmount() / Values.Amount.divider();
     }
 }

@@ -3,8 +3,8 @@ package name.abuchen.portfolio.ui.api.data;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 
-import java.util.ArrayList;
-import java.util.List;
+import java.util.EnumMap;
+import java.util.Map;
 
 import org.junit.Test;
 
@@ -27,13 +27,13 @@ public class PerformanceCalculationWidgetCategoriesTest
     }
 
     /** One category per type in enum order, like ClientPerformanceSnapshot#getCategories. */
-    private static List<Category> categories()
+    private static Map<CategoryType, Category> categories()
     {
         double[] values = { 1000, 10, 20, 30, 40, 5, 3, 7, 0, 1100 };
         String[] signs = { "", "+", "+", "+", "+", "-", "-", "+", "+", "" };
-        List<Category> list = new ArrayList<>();
+        Map<CategoryType, Category> list = new EnumMap<>(CategoryType.class);
         for (CategoryType type : CategoryType.values())
-            list.add(new Category(type.name(), signs[type.ordinal()], eur(values[type.ordinal()])));
+            list.put(type, new Category(type.name(), signs[type.ordinal()], eur(values[type.ordinal()])));
         return list;
     }
 
@@ -42,7 +42,7 @@ public class PerformanceCalculationWidgetCategoriesTest
     {
         var all = categories();
         Money total = PerformanceCalculationWidgetData.sumCategoryValuations(CurrencyUnit.EUR,
-                        PerformanceCalculationWidgetData.byTypes(all, PerformanceCalculationWidgetData.RELEVANT));
+                        PerformanceCalculationWidgetData.byTypes(all::get, PerformanceCalculationWidgetData.RELEVANT));
 
         // 10 + 20 + 30 + 40 - 5 - 3 + 7. Before: positions 1..6 left out CURRENCY_GAINS: 92
         assertThat(total, is(eur(99)));
@@ -53,11 +53,11 @@ public class PerformanceCalculationWidgetCategoriesTest
     {
         var all = categories();
         Money other = PerformanceCalculationWidgetData.sumCategoryValuations(CurrencyUnit.EUR,
-                        PerformanceCalculationWidgetData.byTypes(all, PerformanceCalculationWidgetData.REDUCED_OTHER));
+                        PerformanceCalculationWidgetData.byTypes(all::get, PerformanceCalculationWidgetData.REDUCED_OTHER));
 
         // 40 - 5 - 3 + 7. Before: positions 3..7 started at REALIZED_CAPITAL_GAINS: 69
         assertThat(other, is(eur(39)));
-        assertThat(PerformanceCalculationWidgetData.byType(all, CategoryType.REALIZED_CAPITAL_GAINS).getValuation(),
+        assertThat(all.get(CategoryType.REALIZED_CAPITAL_GAINS).getValuation(),
                         is(eur(30)));
     }
 }
