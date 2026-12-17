@@ -542,7 +542,7 @@ public final class CrossCheckService
         // upstream's engine, same intervals as the cache
         Interval allTime = Interval.of(ALL_TIME_START, today);
         Interval ytd = Interval.of(LocalDate.of(today.getYear(), 1, 1).minusDays(1), today);
-        Interval lastDay = Interval.of(today.minusDays(2), today);
+        Interval lastDay = SecurityPerformanceSnapshotCacheService.dailyInterval(today);
 
         var upBase = LazySecurityPerformanceSnapshot.create(client, ctx.converter, allTime);
         var upSec = LazySecurityPerformanceSnapshot.create(client, ctx.converter, allTime, false);
