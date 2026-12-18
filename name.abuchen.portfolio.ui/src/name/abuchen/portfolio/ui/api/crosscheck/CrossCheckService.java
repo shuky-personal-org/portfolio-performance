@@ -573,19 +573,6 @@ public final class CrossCheckService
         return changed;
     }
 
-    /**
-     * Runs one comparison (a period, a widget, an area) so that the fork and
-     * the upstream values come from the same prices. The canary's
-     * RedisPriceUpdateListener keeps applying live prices to the open client
-     * (PP_BACKGROUND_JOBS=off does not stop it), so a price that changes
-     * between the upstream and the fork calculation of the same comparison
-     * shows up as a difference in the unrealized gains and the holding values
-     * only (the realized gains don't depend on today's price). If any price
-     * changed while the comparison ran, its rows are dropped and it is run
-     * again; after {@value #PRICE_MOMENT_ATTEMPTS} attempts (or at the
-     * deadline) the rows stay, their mismatches name the securities whose
-     * price changed, and a diagnostics row records it.
-     */
     /** for tests: runs the work at one price moment on a fresh context and returns its rows */
     static List<CrossCheckRow> atOnePriceMoment(Client client, String unit,
                     java.util.function.Consumer<RowCollector> work)
@@ -595,6 +582,19 @@ public final class CrossCheckService
         return ctx.rows.getRows();
     }
 
+    /**
+     * Runs one comparison (a period, a widget, an area) so that the fork and
+     * the upstream values come from the same prices. The canary's
+     * RedisPriceUpdateListener can apply live prices to the open client
+     * (PP_BACKGROUND_JOBS=off does not stop it), so a price that changes
+     * between the upstream and the fork calculation of the same comparison
+     * shows up as a difference in the unrealized gains and the holding values
+     * only (the realized gains don't depend on today's price). If any price
+     * changed while the comparison ran, its rows are dropped and it is run
+     * again; after {@value #PRICE_MOMENT_ATTEMPTS} attempts (or at the
+     * deadline) the rows stay, their mismatches name the securities whose
+     * price changed, and a diagnostics row records it.
+     */
     static void atOnePriceMoment(Context ctx, String unit, Runnable work)
     {
         atOnePriceMoment(ctx, unit, work, PRICE_MOMENT_ATTEMPTS);
@@ -1899,15 +1899,32 @@ public final class CrossCheckService
                                 amount(cps.getValue(type)), RowCollector.CENTS, null, seriesNote);
                 if (type == CategoryType.FINAL_VALUE && CrossCheckRow.MISMATCH.equals(row.getStatus()))
                 {
-                    // the widget's data has no per-security final values: the
-                    // breakdown compares the holdings of the widget's series
-                    // (fresh) with those of the whole client at the same end
+                    // the widget's data has no per-security final values:
+                    // these rows only compare the holdings of the widget's
+                    // series with those of the whole client at the same end
+                    // (a security set difference); the breakdown's sum and
+                    // fresh rows don't apply, because their deltas are not
+                    // the widget's difference
                     var wholeClient = ClientSnapshot.create(ctx.client, ctx.converter,
                                     cps.getEndClientSnapshot().getTime());
-                    breakdown(ctx.rows, row, Part.UNREALIZED, holdings(cps.getEndClientSnapshot()),
-                                    holdings(wholeClient), "holdings of the widget's " + seriesNote,
-                                    "holdings of the whole client at " + wholeClient.getTime(),
-                                    amount(cps.getValue(type)));
+                    Gains series = holdings(cps.getEndClientSnapshot());
+                    Gains whole = holdings(wholeClient);
+                    Set<Security> vehicles = new LinkedHashSet<>(series.bySecurity().keySet());
+                    vehicles.addAll(whole.bySecurity().keySet());
+                    int listed = 0;
+                    for (Security security : vehicles)
+                    {
+                        double inSeries = series.amount(Part.UNREALIZED, security);
+                        double inWhole = whole.amount(Part.UNREALIZED, security);
+                        if (RowCollector.matches(inSeries, inWhole, RowCollector.NONE)
+                                        || listed++ >= MAX_BREAKDOWN_ROWS)
+                            continue;
+                        ctx.rows.compare(new Key(AREA_DIAGNOSTICS, security.getUUID(), label(security),
+                                        "FINAL_VALUE holding: widget's series vs the whole client", k.period()),
+                                        inSeries, inWhole, RowCollector.CENTS, null,
+                                        "a holding the widget's " + seriesNote + " values differently from the "
+                                                        + "whole client at " + wholeClient.getTime());
+                    }
                     ctx.rows.compare(new Key(AREA_DIAGNOSTICS, k.itemUuid(), k.itemName(),
                                     "FINAL_VALUE vs the whole client's assets", k.period()), forkByLabel.get(label),
                                     amount(wholeClient.getMonetaryAssets()), RowCollector.CENTS, null,
