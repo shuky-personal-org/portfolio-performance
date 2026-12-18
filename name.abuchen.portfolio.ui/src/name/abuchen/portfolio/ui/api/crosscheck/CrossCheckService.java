@@ -1776,8 +1776,9 @@ public final class CrossCheckService
                 Key key = new Key(area, portfolio.getUUID(), portfolio.getName(), "securityAccount.currentValue",
                                 "today");
                 PortfolioDto dto = served.get(portfolio.getUUID());
+                boolean hasShort = ps.getPositions().stream().anyMatch(p -> p.getShares() < 0);
                 ctx.rows.compare(key, dto != null ? dto.getCurrentValue() : null, amount(ps.getValue()),
-                                RowCollector.CENTS);
+                                RowCollector.CENTS, hasShort ? ExpectedDeviation.SHORT_VALUED_NEGATIVE : null, null);
             }
         }
         catch (RuntimeException e)

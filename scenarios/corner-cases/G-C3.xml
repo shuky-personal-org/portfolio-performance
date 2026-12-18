@@ -135,6 +135,25 @@
   </portfolios>
   <plans/>
   <taxonomies/>
-  <dashboards/>
+  <dashboards>
+    <dashboard name="Corner cases">
+      <id>corner-cases-dashboard</id>
+      <configuration/>
+      <columns>
+        <column>
+          <weight>1</weight>
+          <widgets>
+            <widget type="ASSET_CHART">
+              <label>Accumulated realized/unrealized capital gains</label>
+              <configuration>
+            <entry><string>DATA_SERIES</string><string>Client-realized_capital_gains_accumulated,Client-unrealized_capital_gains_accumulated</string></entry>
+            <entry><string>REPORTING_PERIOD</string><string>F2025-01-30_2025-02-10</string></entry>
+              </configuration>
+            </widget>
+          </widgets>
+        </column>
+      </columns>
+    </dashboard>
+  </dashboards>
   <properties/>
 </client>

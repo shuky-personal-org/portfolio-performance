@@ -41,7 +41,15 @@ public enum ExpectedDeviation
      * per security (DECISIONS 2026-12-16 18:13).
      */
     SHORT_CROSS_PORTFOLIO("Fork-internal difference (PR #72, DECISIONS 2026-12-16 18:13): a short in one portfolio is covered "
-                    + "by a buy in another portfolio; FIFO matches shorts per portfolio, DailyCapitalGainsCalculation nets per security");
+                    + "by a buy in another portfolio; FIFO matches shorts per portfolio, DailyCapitalGainsCalculation nets per security"),
+
+    /**
+     * INT-422 (G-F6): /securityaccounts values a short position as a negative
+     * amount so the securities accounts add up to the client total;
+     * PortfolioSnapshot#getValue (upstream) skips positions with shares <= 0.
+     */
+    SHORT_VALUED_NEGATIVE("Fork (INT-422, G-F6): a short position in the securities account is valued as a negative amount so the "
+                    + "securities accounts add up to the client total; upstream's PortfolioSnapshot#getValue skips shorts");
 
     private final String reason;
 

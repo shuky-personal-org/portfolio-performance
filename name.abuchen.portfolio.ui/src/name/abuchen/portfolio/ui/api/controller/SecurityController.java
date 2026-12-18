@@ -562,6 +562,15 @@ public class SecurityController extends BaseController {
     }
     
     /**
+     * CC-10: FIFO cost per share held, without fees and taxes, in the security
+     * currency; 0 when no long shares are held.
+     */
+    static Double avgPricePerShare(LazySecurityPerformanceRecord record) {
+        Quote avgPrice = record.getCostPerSharesHeld(CostMethod.FIFO, TaxesAndFees.NOT_INCLUDED);
+        return avgPrice == null ? null : avgPrice.getAmount() / (double) Values.Quote.factor();
+    }
+
+    /**
      * Sets the market value of a holding in the security and in the base
      * currency. The cached record is calculated with enforceBaseCurrency=false,
      * i.e. its market value is in the security currency; the base-currency
@@ -618,11 +627,10 @@ public class SecurityController extends BaseController {
                 
                 // Set average price per share (FIFO cost per share, without
                 // fees and taxes)
-                Quote avgPrice = record.getCostPerSharesHeld(CostMethod.FIFO, TaxesAndFees.NOT_INCLUDED);
-                if (avgPrice != null && sharesHeld > 0) {
-                    // Convert from internal representation (Value.Quote) to actual price
-                    dto.setAvgPricePerShare(avgPrice.getAmount() / (double) Values.Quote.factor());
-                }
+                // CC-10: a closed (or short) position has no long shares;
+                // upstream's getCostPerSharesHeld returns 0 then, so the
+                // field is served as 0 (it used to be left out).
+                dto.setAvgPricePerShare(avgPricePerShare(record));
                 
                 // Set total holding value. The cached record is calculated
                 // with enforceBaseCurrency=false, i.e. in the security
