@@ -517,7 +517,7 @@
           "widget": {
             "dashboard": "Corner cases",
             "dashboardId": "corner-cases-dashboard",
-            "type": "CHART",
+            "type": "ASSET_CHART",
             "columnIndex": 0,
             "widgetIndex": 0,
             "config": {
@@ -527,7 +527,7 @@
             "read": "the value of the last data point of the series Client-unrealized_capital_gains_accumulated (accumulated daily unrealized gains of DailyCapitalGainsCalculation over the reporting period, base currency, whole units with decimals)",
             "note": "/performanceCalculation accumulatedPerformance serves the same daily series only as percentages (ratio of the total), not as an amount, so it cannot be compared with this amount."
           },
-          "served_by": "ChartWidgetData (REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED, from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
+          "served_by": "ChartWidgetData (ASSET_CHART widget: REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED exist only in the statement-of-assets series set; from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
         }
       ],
       "oracle": [
@@ -671,7 +671,7 @@
           "widget": {
             "dashboard": "Corner cases",
             "dashboardId": "corner-cases-dashboard",
-            "type": "CHART",
+            "type": "ASSET_CHART",
             "columnIndex": 0,
             "widgetIndex": 0,
             "config": {
@@ -681,7 +681,7 @@
             "read": "the value of the last data point of the series Client-realized_capital_gains_accumulated (accumulated daily realized gains of DailyCapitalGainsCalculation over the reporting period, base currency, whole units with decimals)",
             "note": "/performanceCalculation accumulatedPerformance serves the same daily series only as percentages (ratio of the total), not as an amount, so it cannot be compared with this amount."
           },
-          "served_by": "ChartWidgetData (REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED, from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
+          "served_by": "ChartWidgetData (ASSET_CHART widget: REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED exist only in the statement-of-assets series set; from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
         }
       ],
       "oracle": [
@@ -3942,7 +3942,7 @@
           "widget": {
             "dashboard": "Corner cases",
             "dashboardId": "corner-cases-dashboard",
-            "type": "CHART",
+            "type": "ASSET_CHART",
             "columnIndex": 0,
             "widgetIndex": 0,
             "config": {
@@ -3952,7 +3952,7 @@
             "read": "the value of the last data point of the series Client-unrealized_capital_gains_accumulated (accumulated daily unrealized gains of DailyCapitalGainsCalculation over the reporting period, base currency, whole units with decimals)",
             "note": "/performanceCalculation accumulatedPerformance serves the same daily series only as percentages (ratio of the total), not as an amount, so it cannot be compared with this amount."
           },
-          "served_by": "ChartWidgetData (REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED, from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
+          "served_by": "ChartWidgetData (ASSET_CHART widget: REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED exist only in the statement-of-assets series set; from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
         },
         {
           "endpoint": "/api/v1/portfolios/{id}/dashboards/{dashboardId}/widgets/data?columnIndex=0&widgetIndex=0",
@@ -3972,7 +3972,7 @@
           "widget": {
             "dashboard": "Corner cases",
             "dashboardId": "corner-cases-dashboard",
-            "type": "CHART",
+            "type": "ASSET_CHART",
             "columnIndex": 0,
             "widgetIndex": 0,
             "config": {
@@ -3982,7 +3982,7 @@
             "read": "the value of the last data point of the series Client-realized_capital_gains_accumulated (accumulated daily realized gains of DailyCapitalGainsCalculation over the reporting period, base currency, whole units with decimals)",
             "note": "/performanceCalculation accumulatedPerformance serves the same daily series only as percentages (ratio of the total), not as an amount, so it cannot be compared with this amount."
           },
-          "served_by": "ChartWidgetData (REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED, from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
+          "served_by": "ChartWidgetData (ASSET_CHART widget: REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED exist only in the statement-of-assets series set; from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
         },
         {
           "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?start=2024-12-31&end=2025-01-02",
@@ -4280,7 +4280,7 @@
           "widget": {
             "dashboard": "Corner cases",
             "dashboardId": "corner-cases-dashboard",
-            "type": "CHART",
+            "type": "ASSET_CHART",
             "columnIndex": 0,
             "widgetIndex": 0,
             "config": {
@@ -4290,7 +4290,7 @@
             "read": "the value of the last data point of the series Client-realized_capital_gains_accumulated (accumulated daily realized gains of DailyCapitalGainsCalculation over the reporting period, base currency, whole units with decimals)",
             "note": "/performanceCalculation accumulatedPerformance serves the same daily series only as percentages (ratio of the total), not as an amount, so it cannot be compared with this amount."
           },
-          "served_by": "ChartWidgetData (REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED, from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
+          "served_by": "ChartWidgetData (ASSET_CHART widget: REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED exist only in the statement-of-assets series set; from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
         },
         {
           "endpoint": "/api/v1/portfolios/{id}/dashboards/{dashboardId}/widgets/data?columnIndex=0&widgetIndex=0",
@@ -4310,7 +4310,7 @@
           "widget": {
             "dashboard": "Corner cases",
             "dashboardId": "corner-cases-dashboard",
-            "type": "CHART",
+            "type": "ASSET_CHART",
             "columnIndex": 0,
             "widgetIndex": 0,
             "config": {
@@ -4320,7 +4320,7 @@
             "read": "the value of the last data point of the series Client-unrealized_capital_gains_accumulated (accumulated daily unrealized gains of DailyCapitalGainsCalculation over the reporting period, base currency, whole units with decimals)",
             "note": "/performanceCalculation accumulatedPerformance serves the same daily series only as percentages (ratio of the total), not as an amount, so it cannot be compared with this amount."
           },
-          "served_by": "ChartWidgetData (REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED, from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
+          "served_by": "ChartWidgetData (ASSET_CHART widget: REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED exist only in the statement-of-assets series set; from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
         },
         {
           "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
@@ -4395,7 +4395,7 @@
           "widget": {
             "dashboard": "Corner cases",
             "dashboardId": "corner-cases-dashboard",
-            "type": "CHART",
+            "type": "ASSET_CHART",
             "columnIndex": 0,
             "widgetIndex": 0,
             "config": {
@@ -4405,7 +4405,7 @@
             "read": "the value of the last data point of the series Client-realized_capital_gains_accumulated (accumulated daily realized gains of DailyCapitalGainsCalculation over the reporting period, base currency, whole units with decimals)",
             "note": "/performanceCalculation accumulatedPerformance serves the same daily series only as percentages (ratio of the total), not as an amount, so it cannot be compared with this amount."
           },
-          "served_by": "ChartWidgetData (REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED, from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
+          "served_by": "ChartWidgetData (ASSET_CHART widget: REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED exist only in the statement-of-assets series set; from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
         },
         {
           "endpoint": "/api/v1/portfolios/{id}/dashboards/{dashboardId}/widgets/data?columnIndex=0&widgetIndex=0",
@@ -4425,7 +4425,7 @@
           "widget": {
             "dashboard": "Corner cases",
             "dashboardId": "corner-cases-dashboard",
-            "type": "CHART",
+            "type": "ASSET_CHART",
             "columnIndex": 0,
             "widgetIndex": 0,
             "config": {
@@ -4435,7 +4435,7 @@
             "read": "the value of the last data point of the series Client-unrealized_capital_gains_accumulated (accumulated daily unrealized gains of DailyCapitalGainsCalculation over the reporting period, base currency, whole units with decimals)",
             "note": "/performanceCalculation accumulatedPerformance serves the same daily series only as percentages (ratio of the total), not as an amount, so it cannot be compared with this amount."
           },
-          "served_by": "ChartWidgetData (REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED, from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
+          "served_by": "ChartWidgetData (ASSET_CHART widget: REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED exist only in the statement-of-assets series set; from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
         },
         {
           "endpoint": "/api/v1/portfolios/{id}/securities",
@@ -4989,7 +4989,7 @@
         "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
         "canaryOnly": false,
         "noFileReason": null,
-        "notes": "Low severity; decision open."
+        "notes": "Fixed in INT-422: shorts are valued negative per securities account."
       },
       "fix_idea": "Fixed (INT-422): /securityaccounts/{id}/values values short positions as a negative amount, so the securities accounts add up to the client total. Cash was not counted twice (one deposit account); the 1000 too much was the unvalued short.",
       "periods": [

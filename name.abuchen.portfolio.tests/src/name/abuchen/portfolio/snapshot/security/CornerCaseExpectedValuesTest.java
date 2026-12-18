@@ -368,6 +368,11 @@ public class CornerCaseExpectedValuesTest
             if (!entry.getValue().getAsString().equals(widget.getConfiguration().get(entry.getKey())))
                 failures.add(where + ": widget config " + entry.getKey() + " is "
                                 + widget.getConfiguration().get(entry.getKey()));
+        // the accumulated realized/unrealized series exist only in the
+        // statement-of-assets series set (ASSET_CHART); the performance CHART
+        // widget would silently fall back to Client-totals
+        if (str(c, "field").startsWith("series[") && !"ASSET_CHART".equals(widget.getType()))
+            failures.add(where + ": the series is only offered by an ASSET_CHART widget, not " + widget.getType());
         if (!endpoint.endsWith("widgetIndex=" + index))
             failures.add(where + ": endpoint does not name widget index " + index);
     }

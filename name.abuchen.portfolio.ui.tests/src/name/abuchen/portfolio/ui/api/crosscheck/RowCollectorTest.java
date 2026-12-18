@@ -71,6 +71,6 @@ public class RowCollectorTest
     public void everyExpectedDeviationNamesItsSource()
     {
         for (ExpectedDeviation d : ExpectedDeviation.values())
-            assertThat(d.name(), d.getReason().matches(".*(PR #7\\d|[0-9a-f]{9}).*"), is(true));
+            assertThat(d.name(), d.getReason().matches(".*(PR #7\\d|INT-\\d+|[0-9a-f]{9}).*"), is(true));
     }
 }

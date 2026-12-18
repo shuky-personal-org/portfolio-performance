@@ -310,7 +310,7 @@ The first Corner cases run (main e239147e9 vs canary d56047323, 42 cases, 133 fi
 
 | Rows | Request | Field |
 |---|---|---|
-| CC-01 `totalUnrealizedGains`; CC-02, G-C2, G-C3, G-C7 `totalRealizedGains` / `totalUnrealizedGains` (8 rows, the daily capital gains of `DailyCapitalGainsCalculation`, #78) | `GET /api/v1/portfolios/{id}/dashboards/{dashboardId}/widgets/data?columnIndex=0&widgetIndex=0` (CHART widget with the two accumulated series) | `series[Client-realized_capital_gains_accumulated].data[last].value` and `series[Client-unrealized_capital_gains_accumulated].data[last].value` |
+| CC-01 `totalUnrealizedGains`; CC-02, G-C2, G-C3, G-C7 `totalRealizedGains` / `totalUnrealizedGains` (8 rows, the daily capital gains of `DailyCapitalGainsCalculation`, #78) | `GET /api/v1/portfolios/{id}/dashboards/{dashboardId}/widgets/data?columnIndex=0&widgetIndex=0` (ASSET_CHART widget with the two accumulated series; the performance CHART widget does not offer them and falls back to Client-totals) | `series[Client-realized_capital_gains_accumulated].data[last].value` and `series[Client-unrealized_capital_gains_accumulated].data[last].value` |
 | CC-15 IRR indicator | same URL (IRR widget) | `rawValue` |
 | G-F1 Performance Calculation widget lines | same URL, widget 0 (FULL) and 1 (RELEVANT) | the "Currency gains" category `rawValue` (cents) |
 

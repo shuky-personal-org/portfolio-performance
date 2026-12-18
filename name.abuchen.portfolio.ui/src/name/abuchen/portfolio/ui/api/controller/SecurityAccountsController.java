@@ -511,7 +511,8 @@ public class SecurityAccountsController extends BaseController {
         // Calculate current value (already in base currency)
         try {
             PortfolioSnapshot snapshot = PortfolioSnapshot.create(portfolio, converter, today);
-            Money value = snapshot.getValue();
+            // G-F6: shorts count as a negative amount, like in /values
+            Money value = netValue(snapshot, converter, today);
             // Convert from internal representation (multiplied by 100) to decimal
             dto.setCurrentValue(value.getAmount() / 100.0);
         } catch (Exception e) {
