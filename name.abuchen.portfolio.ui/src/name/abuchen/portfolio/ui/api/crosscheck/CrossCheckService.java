@@ -1907,15 +1907,15 @@ public final class CrossCheckService
                     // the widget's difference
                     var wholeClient = ClientSnapshot.create(ctx.client, ctx.converter,
                                     cps.getEndClientSnapshot().getTime());
-                    Gains series = holdings(cps.getEndClientSnapshot());
-                    Gains whole = holdings(wholeClient);
-                    Set<Security> vehicles = new LinkedHashSet<>(series.bySecurity().keySet());
-                    vehicles.addAll(whole.bySecurity().keySet());
+                    Gains seriesHoldings = holdings(cps.getEndClientSnapshot());
+                    Gains wholeHoldings = holdings(wholeClient);
+                    Set<Security> vehicles = new LinkedHashSet<>(seriesHoldings.bySecurity().keySet());
+                    vehicles.addAll(wholeHoldings.bySecurity().keySet());
                     int listed = 0;
                     for (Security security : vehicles)
                     {
-                        double inSeries = series.amount(Part.UNREALIZED, security);
-                        double inWhole = whole.amount(Part.UNREALIZED, security);
+                        double inSeries = seriesHoldings.amount(Part.UNREALIZED, security);
+                        double inWhole = wholeHoldings.amount(Part.UNREALIZED, security);
                         if (RowCollector.matches(inSeries, inWhole, RowCollector.NONE)
                                         || listed++ >= MAX_BREAKDOWN_ROWS)
                             continue;
