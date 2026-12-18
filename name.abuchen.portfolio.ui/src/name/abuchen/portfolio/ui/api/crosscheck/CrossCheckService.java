@@ -74,6 +74,7 @@ import name.abuchen.portfolio.ui.views.dataseries.DataSeries.ClientDataSeries;
 import name.abuchen.portfolio.ui.views.dataseries.DataSeriesCache;
 import name.abuchen.portfolio.ui.views.dataseries.DataSeriesSet;
 import name.abuchen.portfolio.ui.views.dataseries.DerivedDataSeries;
+import name.abuchen.portfolio.ui.views.taxonomy.DonutChartBuilder;
 import name.abuchen.portfolio.ui.views.taxonomy.TaxonomyModel;
 import name.abuchen.portfolio.ui.views.taxonomy.TaxonomyNode;
 import name.abuchen.portfolio.util.ArraysUtil;
@@ -111,9 +112,20 @@ public final class CrossCheckService
     public static final String AREA_EARNINGS = "earnings";
     public static final String AREA_ACCOUNTS = "accounts";
     public static final String AREA_TAXONOMIES = "taxonomies";
+    /** per-security realized gains of each compared period (INT-421 (e)) */
+    public static final String AREA_REALIZED = "realized";
+    /**
+     * Breakdown rows of portfolio-level mismatches (INT-421 (b), (c)): not an
+     * area of its own (it can't be selected), not counted in the summary's
+     * statuses.
+     */
+    public static final String AREA_DIAGNOSTICS = "diagnostics";
 
-    public static final List<String> AREAS = List.of(AREA_SECURITIES, AREA_PERFORMANCE, AREA_DAILY, AREA_WIDGETS,
-                    AREA_OPTIONS, AREA_EARNINGS, AREA_ACCOUNTS, AREA_TAXONOMIES);
+    public static final List<String> AREAS = List.of(AREA_SECURITIES, AREA_PERFORMANCE, AREA_REALIZED, AREA_DAILY,
+                    AREA_WIDGETS, AREA_OPTIONS, AREA_EARNINGS, AREA_ACCOUNTS, AREA_TAXONOMIES);
+
+    /** at most this many breakdown rows per portfolio-level mismatch */
+    static final int MAX_BREAKDOWN_ROWS = 25;
 
     public static final int DEFAULT_DAILY_SAMPLES = 120;
     public static final int MAX_DAILY_SAMPLES = 400;
@@ -153,6 +165,8 @@ public final class CrossCheckService
         final long deadline;
         final RowCollector rows = new RowCollector();
         final List<String> skipped = new ArrayList<>();
+        /** the FIFO gains per security of each period, shared by performance and realized */
+        final Map<String, PeriodGains> periodGains = new HashMap<>();
         boolean timedOut;
 
         Context(String portfolioId, Client client, LocalDate today, Duration timeout)
@@ -163,6 +177,12 @@ public final class CrossCheckService
             this.converter = new CurrencyConverterImpl(factory, client.getBaseCurrency());
             this.today = today;
             this.deadline = System.nanoTime() + timeout.toNanos();
+        }
+
+        /** true once the deadline passed (without recording anything) */
+        boolean pastDeadline()
+        {
+            return System.nanoTime() > deadline;
         }
 
         /** true (and records what was skipped) once the deadline passed */
@@ -210,6 +230,7 @@ public final class CrossCheckService
 
         runArea(ctx, areas, AREA_SECURITIES, () -> securities(ctx));
         runArea(ctx, areas, AREA_PERFORMANCE, () -> performance(ctx, periods));
+        runArea(ctx, areas, AREA_REALIZED, () -> realized(ctx, periods));
         runArea(ctx, areas, AREA_DAILY, () -> daily(ctx, dailySamples));
         runArea(ctx, areas, AREA_WIDGETS, () -> widgets(ctx, widgetPeriodCode));
         runArea(ctx, areas, AREA_OPTIONS, () -> options(ctx, periods));
@@ -219,11 +240,15 @@ public final class CrossCheckService
 
         List<CrossCheckRow> rows = ctx.rows.getRows();
 
+        // the diagnostics rows explain other rows' mismatches; they are not
+        // counted again
+        List<CrossCheckRow> checked = rows.stream().filter(r -> !AREA_DIAGNOSTICS.equals(r.getArea())).toList();
         Map<String, Long> summary = new LinkedHashMap<>();
         for (String status : List.of(CrossCheckRow.MATCH, CrossCheckRow.EXPECTED, CrossCheckRow.MISMATCH,
                         CrossCheckRow.NO_UPSTREAM_EQUIVALENT, CrossCheckRow.ERROR))
-            summary.put(status, rows.stream().filter(r -> status.equals(r.getStatus())).count());
-        summary.put("total", (long) rows.size());
+            summary.put(status, checked.stream().filter(r -> status.equals(r.getStatus())).count());
+        summary.put("total", (long) checked.size());
+        summary.put(AREA_DIAGNOSTICS, (long) (rows.size() - checked.size()));
 
         Map<String, Object> response = new LinkedHashMap<>();
         response.put("portfolioId", portfolioId);
@@ -261,6 +286,9 @@ public final class CrossCheckService
         return answer;
     }
 
+    /** the areas that keep one price moment per period or widget themselves */
+    private static final Set<String> AREAS_WITH_UNITS = Set.of(AREA_PERFORMANCE, AREA_REALIZED, AREA_WIDGETS);
+
     private static void runArea(Context ctx, Set<String> areas, String area, Runnable task)
     {
         if (!areas.contains(area))
@@ -269,7 +297,12 @@ public final class CrossCheckService
             return;
         try
         {
-            task.run();
+            if (AREAS_WITH_UNITS.contains(area))
+                task.run();
+            else
+                // the two long areas are run at most twice
+                atOnePriceMoment(ctx, area, task,
+                                AREA_SECURITIES.equals(area) || AREA_DAILY.equals(area) ? 2 : PRICE_MOMENT_ATTEMPTS);
         }
         catch (RuntimeException e)
         {
@@ -338,7 +371,7 @@ public final class CrossCheckService
     /** the parts of a gains row; amounts are [realized, realized forex, unrealized, unrealized forex] */
     enum Part
     {
-        REALIZED, UNREALIZED, TOTAL, FOREX, UNREALIZED_FOREX, UNREALIZED_WITHOUT_FOREX;
+        REALIZED, UNREALIZED, TOTAL, FOREX, REALIZED_FOREX, UNREALIZED_FOREX, UNREALIZED_WITHOUT_FOREX;
 
         long of(long[] a)
         {
@@ -348,6 +381,7 @@ public final class CrossCheckService
                 case UNREALIZED -> a[2];
                 case TOTAL -> a[0] + a[2];
                 case FOREX -> a[1] + a[3];
+                case REALIZED_FOREX -> a[1];
                 case UNREALIZED_FOREX -> a[3];
                 case UNREALIZED_WITHOUT_FOREX -> a[2] - a[3];
             };
@@ -501,6 +535,206 @@ public final class CrossCheckService
     {
         return shorts.entrySet().stream().filter(e -> predicate.test(e.getValue())).map(Map.Entry::getKey)
                         .collect(Collectors.toSet());
+    }
+
+    // ------------------------------------------------------------------
+    // one price moment (INT-421 (b), (c))
+    // ------------------------------------------------------------------
+
+    /** a comparison is run at most this often while prices change under it */
+    static final int PRICE_MOMENT_ATTEMPTS = 3;
+
+    /** the latest and the last historical price of a security, as text */
+    static String priceState(Security security)
+    {
+        var latest = security.getLatest();
+        var prices = security.getPrices();
+        var last = prices.isEmpty() ? null : prices.get(prices.size() - 1);
+        return (latest != null ? latest.getDate() + "@" + latest.getValue() : "-") + "|" + prices.size() + "|"
+                        + (last != null ? last.getDate() + "@" + last.getValue() : "-");
+    }
+
+    static Map<Security, String> priceStates(Client client)
+    {
+        Map<Security, String> answer = new HashMap<>();
+        for (Security security : client.getSecurities())
+            answer.put(security, priceState(security));
+        return answer;
+    }
+
+    static Set<Security> changedPrices(Map<Security, String> before, Map<Security, String> after)
+    {
+        Set<Security> changed = new LinkedHashSet<>();
+        after.forEach((s, state) -> {
+            if (!state.equals(before.get(s)))
+                changed.add(s);
+        });
+        before.keySet().stream().filter(s -> !after.containsKey(s)).forEach(changed::add);
+        return changed;
+    }
+
+    /** for tests: runs the work at one price moment on a fresh context and returns its rows */
+    static List<CrossCheckRow> atOnePriceMoment(Client client, String unit,
+                    java.util.function.Consumer<RowCollector> work)
+    {
+        Context ctx = new Context("price-moment", client, LocalDate.now(), DEFAULT_TIMEOUT);
+        atOnePriceMoment(ctx, unit, () -> work.accept(ctx.rows));
+        return ctx.rows.getRows();
+    }
+
+    /**
+     * Runs one comparison (a period, a widget, an area) so that the fork and
+     * the upstream values come from the same prices. The canary's
+     * RedisPriceUpdateListener can apply live prices to the open client
+     * (PP_BACKGROUND_JOBS=off does not stop it), so a price that changes
+     * between the upstream and the fork calculation of the same comparison
+     * shows up as a difference in the unrealized gains and the holding values
+     * only (the realized gains don't depend on today's price). If any price
+     * changed while the comparison ran, its rows are dropped and it is run
+     * again; after {@value #PRICE_MOMENT_ATTEMPTS} attempts (or at the
+     * deadline) the rows stay, their mismatches name the securities whose
+     * price changed, and a diagnostics row records it.
+     */
+    static void atOnePriceMoment(Context ctx, String unit, Runnable work)
+    {
+        atOnePriceMoment(ctx, unit, work, PRICE_MOMENT_ATTEMPTS);
+    }
+
+    static void atOnePriceMoment(Context ctx, String unit, Runnable work, int maxAttempts)
+    {
+        for (int attempt = 1;; attempt++)
+        {
+            int mark = ctx.rows.size();
+            int skipped = ctx.skipped.size();
+            Map<Security, String> before = priceStates(ctx.client);
+
+            work.run();
+
+            Set<Security> changed = changedPrices(before, priceStates(ctx.client));
+            if (changed.isEmpty())
+            {
+                if (attempt > 1)
+                    ctx.rows.bothAbsent(new Key(AREA_DIAGNOSTICS, null, "portfolio", "price moment", unit),
+                                    "run " + attempt + " times: prices changed during the earlier runs (live "
+                                                    + "price updates); the rows are from one price moment");
+                return;
+            }
+
+            String names = changed.stream().limit(10).map(Security::getName).collect(Collectors.joining(", "))
+                            + (changed.size() > 10 ? " and " + (changed.size() - 10) + " more" : "");
+            if (attempt < maxAttempts && !ctx.pastDeadline())
+            {
+                ctx.rows.rollbackTo(mark);
+                while (ctx.skipped.size() > skipped)
+                    ctx.skipped.remove(ctx.skipped.size() - 1);
+                continue;
+            }
+
+            String note = "the price of " + names + " changed during this comparison (live price updates): fork "
+                            + "and upstream may be from different price moments";
+            ctx.rows.annotateMismatchesFrom(mark, note);
+            ctx.rows.noUpstreamEquivalent(new Key(AREA_DIAGNOSTICS, null, "portfolio", "price moment", unit),
+                            (double) changed.size(), note + " (" + attempt + " attempts)");
+            return;
+        }
+    }
+
+    // ------------------------------------------------------------------
+    // diagnostics (INT-421)
+    // ------------------------------------------------------------------
+
+    /** the FIFO gains per security of one period on the paths the performance area compares */
+    record PeriodGains(Gains performanceCalculation, Gains dailySeries, Gains upstream,
+                    Map<Security, String> priceStates)
+    {
+    }
+
+    /** options contracts as SecurityController recognises them (6 digits + C/P + 8 digits) */
+    static boolean isOptionsContract(Security security)
+    {
+        String ticker = security.getTickerSymbol();
+        return ticker != null && ticker.replaceAll("\\s+", "").matches(".*\\d{6}[CP]\\d{8}");
+    }
+
+    /** the security's name, marked if SecurityController does not serve it */
+    static String label(Security security)
+    {
+        String name = security.getName();
+        if (isOptionsContract(security))
+            return name + " [option]";
+        if (security.isRetired())
+            return name + " [retired]";
+        return name;
+    }
+
+    /**
+     * For a portfolio-level mismatch: one diagnostics row per security whose
+     * contribution differs (largest difference first), then a row that
+     * compares the sum of these differences with the portfolio-level
+     * difference (a remainder is not per security, e.g. a portfolio total
+     * that is not the sum of its securities), and a row with the fork value
+     * calculated again from scratch ({@code fresh}, without any cache): if
+     * the served value differs from it, the difference is staleness, not
+     * calculation.
+     *
+     * @param fresh
+     *            the fork value calculated again without a cache, or null if
+     *            the served value is itself calculated from scratch
+     */
+    static void breakdown(RowCollector rows, CrossCheckRow row, Part part, Gains fork, Gains upstream, String forkLabel,
+                    String upstreamLabel, Double fresh)
+    {
+        if (row == null || !CrossCheckRow.MISMATCH.equals(row.getStatus()))
+            return;
+
+        String parent = row.getArea() + " / " + row.getItemName() + " / " + row.getField();
+        Set<Security> securities = new LinkedHashSet<>(fork.bySecurity().keySet());
+        securities.addAll(upstream.bySecurity().keySet());
+
+        record Item(Security security, double fork, double upstream)
+        {
+            double delta()
+            {
+                return fork - upstream;
+            }
+        }
+
+        List<Item> differing = securities.stream()
+                        .map(s -> new Item(s, fork.amount(part, s), upstream.amount(part, s)))
+                        .filter(i -> !RowCollector.matches(i.fork(), i.upstream(), RowCollector.NONE))
+                        .sorted((a, b) -> Double.compare(Math.abs(b.delta()), Math.abs(a.delta()))).toList();
+
+        String note = "breakdown of " + parent + " (portfolio delta " + row.getDelta() + "); fork: " + forkLabel
+                        + "; upstream: " + upstreamLabel;
+        for (int i = 0; i < differing.size() && i < MAX_BREAKDOWN_ROWS; i++)
+        {
+            Item item = differing.get(i);
+            rows.compare(new Key(AREA_DIAGNOSTICS, item.security().getUUID(), label(item.security()),
+                            "breakdown " + row.getField() + " [" + part + "]", row.getPeriod()), item.fork(),
+                            item.upstream(), RowCollector.CENTS, null, note);
+        }
+        if (differing.size() > MAX_BREAKDOWN_ROWS)
+            rows.noUpstreamEquivalent(new Key(AREA_DIAGNOSTICS, null, "portfolio",
+                            "breakdown " + row.getField() + " [more securities]", row.getPeriod()),
+                            (double) (differing.size() - MAX_BREAKDOWN_ROWS),
+                            "further securities with a difference are not listed (" + parent + ")");
+
+        double sumOfDeltas = differing.stream().mapToDouble(Item::delta).sum();
+        rows.compare(new Key(AREA_DIAGNOSTICS, null, "portfolio",
+                        "breakdown " + row.getField() + " [sum of the security deltas vs the portfolio delta]",
+                        row.getPeriod()), sumOfDeltas, row.getDelta(), RowCollector.WHOLE, null,
+                        "match: the listed securities explain the portfolio-level difference; mismatch: part of it "
+                                        + "is not in the per-security values (" + parent + ")");
+
+        double forkParts = fork.amount(part);
+        rows.compare(new Key(AREA_DIAGNOSTICS, null, "portfolio",
+                        "breakdown " + row.getField() + " [fork served vs fork (fresh)]", row.getPeriod()),
+                        row.getForkValue(), fresh != null ? fresh : forkParts, RowCollector.WHOLE, null,
+                        "fork (fresh): " + (fresh != null ? "calculated again without the snapshot cache"
+                                        : "the sum of the fork's per-security values, calculated again (this path "
+                                                        + "reads no cache)")
+                                        + "; mismatch with a matching security breakdown: the served value is stale "
+                                        + "(cache), not a calculation difference (" + parent + ")");
     }
 
     // ------------------------------------------------------------------
@@ -888,169 +1122,363 @@ public final class CrossCheckService
     private void performance(Context ctx, List<CrossCheckPeriod> periods)
     {
         String area = AREA_PERFORMANCE;
-        Client client = ctx.client;
 
         for (CrossCheckPeriod period : periods)
         {
             if (ctx.expired(area + ": " + period.label() + " and later periods"))
                 return;
+            atOnePriceMoment(ctx, area + " " + period.label(), () -> performancePeriod(ctx, period));
+        }
+    }
 
-            Interval interval = period.interval();
-            Key key = new Key(area, null, "portfolio", null, period.label());
+    private void performancePeriod(Context ctx, CrossCheckPeriod period)
+    {
+        String area = AREA_PERFORMANCE;
+        Client client = ctx.client;
 
-            var upstreamRecords = LazySecurityPerformanceSnapshot.create(client, ctx.converter, interval);
-            var shorts = ShortActivity.analyze(client, interval);
-            Set<Security> shortSecurities = securitiesWith(shorts, ShortActivity::hadShort);
-            Set<Security> crossSecurities = securitiesWith(shorts, ShortActivity::crossPortfolio);
+        Interval interval = period.interval();
+        Key key = new Key(area, null, "portfolio", null, period.label());
 
-            // the fork's ClientIndex (DailyCapitalGainsCalculation series),
-            // as the charts, widgets and /performanceCalculation use it
-            PerformanceIndex forkIndex = PerformanceIndex.forClient(client, ctx.converter, interval,
-                            new ArrayList<>());
-            double seriesRealized = sumFromSecond(forkIndex.getRealizedCapitalGains()) / Values.Amount.divider();
-            double seriesUnrealized = sumFromSecond(forkIndex.getUnrealizedCapitalGains()) / Values.Amount.divider();
+        var upstreamRecords = LazySecurityPerformanceSnapshot.create(client, ctx.converter, interval);
+        var shorts = ShortActivity.analyze(client, interval);
+        Set<Security> shortSecurities = securitiesWith(shorts, ShortActivity::hadShort);
+        Set<Security> crossSecurities = securitiesWith(shorts, ShortActivity::crossPortfolio);
 
-            // the same series per security (same interval as ClientIndex,
-            // without the valuation day before the period, which ClientIndex
-            // leaves out of its sums)
-            DailyCapitalGainsCalculation periodDaily = new DailyCapitalGainsCalculation(client, ctx.converter,
-                            interval);
-            periodDaily.setTrackedDays(List.of(interval.getStart()));
-            periodDaily.calculate();
-            Gains seriesParts = Gains.of(periodDaily, client.getSecurities(), null)
-                            .minus(Gains.of(periodDaily, client.getSecurities(), interval.getStart()));
+        // the fork's ClientIndex (DailyCapitalGainsCalculation series),
+        // as the charts, widgets and /performanceCalculation use it
+        PerformanceIndex forkIndex = PerformanceIndex.forClient(client, ctx.converter, interval,
+                        new ArrayList<>());
+        double seriesRealized = sumFromSecond(forkIndex.getRealizedCapitalGains()) / Values.Amount.divider();
+        double seriesUnrealized = sumFromSecond(forkIndex.getUnrealizedCapitalGains()) / Values.Amount.divider();
 
-            Gains upFifo = Gains.of(upstreamRecords, CostMethod.FIFO);
-            boolean seriesTotalMatches = RowCollector.matches(seriesRealized + seriesUnrealized, upFifo.totalAmount(),
-                            2 * RowCollector.CENTS);
+        // the same series per security (same interval as ClientIndex,
+        // without the valuation day before the period, which ClientIndex
+        // leaves out of its sums)
+        DailyCapitalGainsCalculation periodDaily = new DailyCapitalGainsCalculation(client, ctx.converter,
+                        interval);
+        periodDaily.setTrackedDays(List.of(interval.getStart()));
+        periodDaily.calculate();
+        Gains seriesParts = Gains.of(periodDaily, client.getSecurities(), null)
+                        .minus(Gains.of(periodDaily, client.getSecurities(), interval.getStart()));
 
-            for (boolean fifo : new boolean[] { true, false })
+        Gains upFifo = Gains.of(upstreamRecords, CostMethod.FIFO);
+        boolean seriesTotalMatches = RowCollector.matches(seriesRealized + seriesUnrealized, upFifo.totalAmount(),
+                        2 * RowCollector.CENTS);
+
+        for (boolean fifo : new boolean[] { true, false })
+        {
+            CostMethod method = fifo ? CostMethod.FIFO : CostMethod.MOVING_AVERAGE;
+            String prefix = fifo ? "fifo." : "movingAverage.";
+
+            PerformanceCalculationDto dto;
+            try
             {
-                CostMethod method = fifo ? CostMethod.FIFO : CostMethod.MOVING_AVERAGE;
-                String prefix = fifo ? "fifo." : "movingAverage.";
+                dto = (PerformanceCalculationDto) entity(new PortfolioController().getPerformanceCalculation(
+                                ctx.portfolioId, null, interval.getStart().toString(),
+                                interval.getEnd().toString(), fifo), "GET performanceCalculation");
+            }
+            catch (RuntimeException e)
+            {
+                ctx.rows.error(key.withField(prefix + "performanceCalculation"), e.getMessage());
+                continue;
+            }
 
-                PerformanceCalculationDto dto;
-                try
+            Gains up = fifo ? upFifo : Gains.of(upstreamRecords, method);
+            var cps = new ClientPerformanceSnapshot(client, ctx.converter, interval, fifo);
+            // per security, the positions behind the served lines
+            Gains forkParts = Gains.of(cps);
+
+            Double forkCapitalGains = raw(dto.getCapitalGains());
+            Double forkForex = raw(dto.getForexCapitalGains());
+            Double forkRealized = raw(dto.getRealizedCapitalGains());
+            double forkUnrealized = sum(forkCapitalGains, forkForex);
+
+            boolean unrealizedSumMatches = RowCollector.matches(forkUnrealized, up.unrealizedAmount(),
+                            2 * RowCollector.WHOLE);
+            boolean totalMatches = RowCollector.matches(forkUnrealized + sum(forkRealized), up.totalAmount(),
+                            3 * RowCollector.WHOLE);
+            Candidate shortSplit = new Candidate(ExpectedDeviation.SHORT_SELLING_SPLIT, shortSecurities,
+                            totalMatches);
+
+            if (fifo)
+                ctx.periodGains.put(period.label(),
+                                new PeriodGains(forkParts, seriesParts, up, priceStates(client)));
+
+            String cpsLabel = "ClientPerformanceSnapshot positions (/performanceCalculation)";
+            String upLabel = "lazy records (" + method + ")";
+
+            var row = ctx.rows.compare(key.withField(prefix + "unrealizedCapitalGains"), forkUnrealized,
+                            up.unrealizedAmount(), 2 * RowCollector.WHOLE,
+                            scoped(forkUnrealized, up.unrealizedAmount(), 2 * RowCollector.WHOLE, Part.UNREALIZED,
+                                            forkParts, up, shortSplit),
+                            "fork: CAPITAL_GAINS + FOREX_CAPITAL_GAINS (forex split); upstream: sum of the lazy records");
+            breakdown(ctx.rows, row, Part.UNREALIZED, forkParts, up, cpsLabel, upLabel, null);
+            row = ctx.rows.compare(key.withField(prefix + "capitalGainsWithoutForex"), forkCapitalGains,
+                            up.amount(Part.UNREALIZED_WITHOUT_FOREX), RowCollector.WHOLE,
+                            unrealizedSumMatches ? ExpectedDeviation.FOREX_SPLIT : null, null);
+            breakdown(ctx.rows, row, Part.UNREALIZED_WITHOUT_FOREX, forkParts, up, cpsLabel, upLabel, null);
+            row = ctx.rows.compare(key.withField(prefix + "forexCapitalGains"), forkForex,
+                            up.amount(Part.UNREALIZED_FOREX), RowCollector.WHOLE,
+                            unrealizedSumMatches ? ExpectedDeviation.FOREX_SPLIT : null, null);
+            breakdown(ctx.rows, row, Part.UNREALIZED_FOREX, forkParts, up, cpsLabel, upLabel, null);
+            row = ctx.rows.compare(key.withField(prefix + "realizedCapitalGains"), forkRealized, up.realizedAmount(),
+                            RowCollector.WHOLE, scoped(sum(forkRealized), up.realizedAmount(), RowCollector.WHOLE,
+                                            Part.REALIZED, forkParts, up, shortSplit),
+                            null);
+            breakdown(ctx.rows, row, Part.REALIZED, forkParts, up, cpsLabel, upLabel, null);
+            row = ctx.rows.compare(key.withField(prefix + "totalCapitalGains"), forkUnrealized + sum(forkRealized),
+                            up.totalAmount(), 3 * RowCollector.WHOLE);
+            breakdown(ctx.rows, row, Part.TOTAL, forkParts, up, cpsLabel, upLabel, null);
+
+            if (fifo)
+            {
+                categoryRow(ctx, key.withField("initialValue"), dto.getInitialValue(), cps,
+                                CategoryType.INITIAL_VALUE);
+                categoryRow(ctx, key.withField("earnings"), dto.getEarnings(), cps, CategoryType.EARNINGS);
+                categoryRow(ctx, key.withField("fees"), dto.getFees(), cps, CategoryType.FEES);
+                categoryRow(ctx, key.withField("taxes"), dto.getTaxes(), cps, CategoryType.TAXES);
+                categoryRow(ctx, key.withField("cashCurrencyGains"), dto.getCashCurrencyGains(), cps,
+                                CategoryType.CURRENCY_GAINS);
+                categoryRow(ctx, key.withField("performanceNeutralTransfers"),
+                                dto.getPerformanceNeutralTransfers(), cps, CategoryType.TRANSFERS);
+                categoryRow(ctx, key.withField("finalValue"), dto.getFinalValue(), cps,
+                                CategoryType.FINAL_VALUE);
+
+                var acc = dto.getAccumulatedPerformance();
+                ctx.rows.compare(key.withField("ttwror"), acc != null ? acc.getTotal() : null,
+                                forkIndex.getFinalAccumulatedPercentage(), RowCollector.NONE);
+                ctx.rows.compare(key.withField("ttwrorAnnualized"), acc != null ? acc.getTotalAnnualized() : null,
+                                forkIndex.getFinalAccumulatedAnnualizedPercentage(), RowCollector.NONE);
+                ctx.rows.compare(key.withField("irr"), forkIndex.getPerformanceIRR(), cps.getPerformanceIRR(),
+                                RowCollector.NONE, null,
+                                "fork: PerformanceIndex#getPerformanceIRR (IRR widget); upstream: ClientPerformanceSnapshot");
+
+                if (acc != null)
                 {
-                    dto = (PerformanceCalculationDto) entity(new PortfolioController().getPerformanceCalculation(
-                                    ctx.portfolioId, null, interval.getStart().toString(),
-                                    interval.getEnd().toString(), fifo), "GET performanceCalculation");
+                    ctx.rows.noUpstreamEquivalent(key.withField("accumulated.unrealizedCapitalGains"),
+                                    acc.getUnrealizedCapitalGains(), "fork-only TTWROR split (ClientIndex)");
+                    ctx.rows.noUpstreamEquivalent(key.withField("accumulated.realizedCapitalGains"),
+                                    acc.getRealizedCapitalGains(), "fork-only TTWROR split (ClientIndex)");
+                    ctx.rows.noUpstreamEquivalent(key.withField("accumulated.forexGains"), acc.getForexGains(),
+                                    "fork-only TTWROR split (ClientIndex)");
+                    ctx.rows.noUpstreamEquivalent(key.withField("accumulated.earnings"), acc.getEarnings(),
+                                    "fork-only TTWROR split (ClientIndex)");
                 }
-                catch (RuntimeException e)
-                {
-                    ctx.rows.error(key.withField(prefix + "performanceCalculation"), e.getMessage());
-                    continue;
-                }
 
-                Gains up = fifo ? upFifo : Gains.of(upstreamRecords, method);
-                var cps = new ClientPerformanceSnapshot(client, ctx.converter, interval, fifo);
-                // per security, the positions behind the served lines
-                Gains forkParts = Gains.of(cps);
-
-                Double forkCapitalGains = raw(dto.getCapitalGains());
-                Double forkForex = raw(dto.getForexCapitalGains());
-                Double forkRealized = raw(dto.getRealizedCapitalGains());
-                double forkUnrealized = sum(forkCapitalGains, forkForex);
-
-                boolean unrealizedSumMatches = RowCollector.matches(forkUnrealized, up.unrealizedAmount(),
-                                2 * RowCollector.WHOLE);
-                boolean totalMatches = RowCollector.matches(forkUnrealized + sum(forkRealized), up.totalAmount(),
-                                3 * RowCollector.WHOLE);
-                Candidate shortSplit = new Candidate(ExpectedDeviation.SHORT_SELLING_SPLIT, shortSecurities,
-                                totalMatches);
-
-                ctx.rows.compare(key.withField(prefix + "unrealizedCapitalGains"), forkUnrealized,
-                                up.unrealizedAmount(), 2 * RowCollector.WHOLE,
-                                scoped(forkUnrealized, up.unrealizedAmount(), 2 * RowCollector.WHOLE, Part.UNREALIZED,
-                                                forkParts, up, shortSplit),
-                                "fork: CAPITAL_GAINS + FOREX_CAPITAL_GAINS (forex split); upstream: sum of the lazy records");
-                ctx.rows.compare(key.withField(prefix + "capitalGainsWithoutForex"), forkCapitalGains,
-                                up.amount(Part.UNREALIZED_WITHOUT_FOREX), RowCollector.WHOLE,
-                                unrealizedSumMatches ? ExpectedDeviation.FOREX_SPLIT : null, null);
-                ctx.rows.compare(key.withField(prefix + "forexCapitalGains"), forkForex,
-                                up.amount(Part.UNREALIZED_FOREX), RowCollector.WHOLE,
-                                unrealizedSumMatches ? ExpectedDeviation.FOREX_SPLIT : null, null);
-                ctx.rows.compare(key.withField(prefix + "realizedCapitalGains"), forkRealized, up.realizedAmount(),
-                                RowCollector.WHOLE, scoped(sum(forkRealized), up.realizedAmount(), RowCollector.WHOLE,
-                                                Part.REALIZED, forkParts, up, shortSplit),
-                                null);
-                ctx.rows.compare(key.withField(prefix + "totalCapitalGains"), forkUnrealized + sum(forkRealized),
-                                up.totalAmount(), 3 * RowCollector.WHOLE);
-
-                if (fifo)
-                {
-                    categoryRow(ctx, key.withField("initialValue"), dto.getInitialValue(), cps,
-                                    CategoryType.INITIAL_VALUE);
-                    categoryRow(ctx, key.withField("earnings"), dto.getEarnings(), cps, CategoryType.EARNINGS);
-                    categoryRow(ctx, key.withField("fees"), dto.getFees(), cps, CategoryType.FEES);
-                    categoryRow(ctx, key.withField("taxes"), dto.getTaxes(), cps, CategoryType.TAXES);
-                    categoryRow(ctx, key.withField("cashCurrencyGains"), dto.getCashCurrencyGains(), cps,
-                                    CategoryType.CURRENCY_GAINS);
-                    categoryRow(ctx, key.withField("performanceNeutralTransfers"),
-                                    dto.getPerformanceNeutralTransfers(), cps, CategoryType.TRANSFERS);
-                    categoryRow(ctx, key.withField("finalValue"), dto.getFinalValue(), cps,
-                                    CategoryType.FINAL_VALUE);
-
-                    var acc = dto.getAccumulatedPerformance();
-                    ctx.rows.compare(key.withField("ttwror"), acc != null ? acc.getTotal() : null,
-                                    forkIndex.getFinalAccumulatedPercentage(), RowCollector.NONE);
-                    ctx.rows.compare(key.withField("ttwrorAnnualized"), acc != null ? acc.getTotalAnnualized() : null,
-                                    forkIndex.getFinalAccumulatedAnnualizedPercentage(), RowCollector.NONE);
-                    ctx.rows.compare(key.withField("irr"), forkIndex.getPerformanceIRR(), cps.getPerformanceIRR(),
-                                    RowCollector.NONE, null,
-                                    "fork: PerformanceIndex#getPerformanceIRR (IRR widget); upstream: ClientPerformanceSnapshot");
-
-                    if (acc != null)
-                    {
-                        ctx.rows.noUpstreamEquivalent(key.withField("accumulated.unrealizedCapitalGains"),
-                                        acc.getUnrealizedCapitalGains(), "fork-only TTWROR split (ClientIndex)");
-                        ctx.rows.noUpstreamEquivalent(key.withField("accumulated.realizedCapitalGains"),
-                                        acc.getRealizedCapitalGains(), "fork-only TTWROR split (ClientIndex)");
-                        ctx.rows.noUpstreamEquivalent(key.withField("accumulated.forexGains"), acc.getForexGains(),
-                                        "fork-only TTWROR split (ClientIndex)");
-                        ctx.rows.noUpstreamEquivalent(key.withField("accumulated.earnings"), acc.getEarnings(),
-                                        "fork-only TTWROR split (ClientIndex)");
-                    }
-
-                    // the fork's daily series (DailyCapitalGainsCalculation)
-                    // summed over the period vs upstream's FIFO
-                    Candidate cross = new Candidate(ExpectedDeviation.SHORT_CROSS_PORTFOLIO, crossSecurities, true);
-                    Candidate split = new Candidate(ExpectedDeviation.SHORT_SELLING_SPLIT, shortSecurities,
-                                    seriesTotalMatches);
-                    String note = "fork: ClientIndex daily series (DailyCapitalGainsCalculation); upstream: CapitalGainsCalculation (FIFO)";
-                    ctx.rows.compare(key.withField("dailySeries.realizedCapitalGains"), seriesRealized,
-                                    up.realizedAmount(), RowCollector.CENTS,
-                                    scoped(seriesRealized, up.realizedAmount(), RowCollector.CENTS, Part.REALIZED,
-                                                    seriesParts, up, cross, split),
-                                    note);
-                    ctx.rows.compare(key.withField("dailySeries.unrealizedCapitalGains"), seriesUnrealized,
-                                    up.unrealizedAmount(), RowCollector.CENTS,
-                                    scoped(seriesUnrealized, up.unrealizedAmount(), RowCollector.CENTS,
-                                                    Part.UNREALIZED, seriesParts, up, cross, split),
-                                    note);
-                    ctx.rows.compare(key.withField("dailySeries.totalCapitalGains"), seriesRealized + seriesUnrealized,
-                                    up.totalAmount(), 2 * RowCollector.CENTS,
-                                    scoped(seriesRealized + seriesUnrealized, up.totalAmount(),
-                                                    2 * RowCollector.CENTS, Part.TOTAL, seriesParts, up, cross),
-                                    note);
-                }
-                else
-                {
-                    // moving average books a cover against the realized gain
-                    // of the short like FIFO and the daily series (INT-409,
-                    // G-C4), so the two must agree; there is no waiver for
-                    // covered shorts any more. Only a short covered by a buy
-                    // in another portfolio can still differ.
-                    double seriesTotal = seriesRealized + seriesUnrealized;
-                    ExpectedDeviation expected = scoped(seriesTotal, up.totalAmount(), 2 * RowCollector.CENTS,
-                                    Part.TOTAL, seriesParts, up,
-                                    new Candidate(ExpectedDeviation.SHORT_CROSS_PORTFOLIO, crossSecurities, true));
-                    ctx.rows.compare(key.withField("dailySeries.totalCapitalGainsVsMovingAverage"), seriesTotal,
-                                    up.totalAmount(), 2 * RowCollector.CENTS, expected,
-                                    "fork: ClientIndex daily series (FIFO-like); upstream: CapitalGainsCalculationMovingAverage total");
-                }
+                // the fork's daily series (DailyCapitalGainsCalculation)
+                // summed over the period vs upstream's FIFO
+                Candidate cross = new Candidate(ExpectedDeviation.SHORT_CROSS_PORTFOLIO, crossSecurities, true);
+                Candidate split = new Candidate(ExpectedDeviation.SHORT_SELLING_SPLIT, shortSecurities,
+                                seriesTotalMatches);
+                String note = "fork: ClientIndex daily series (DailyCapitalGainsCalculation); upstream: CapitalGainsCalculation (FIFO)";
+                String seriesLabel = "DailyCapitalGainsCalculation per security over the period";
+                var row2 = ctx.rows.compare(key.withField("dailySeries.realizedCapitalGains"), seriesRealized,
+                                up.realizedAmount(), RowCollector.CENTS,
+                                scoped(seriesRealized, up.realizedAmount(), RowCollector.CENTS, Part.REALIZED,
+                                                seriesParts, up, cross, split),
+                                note);
+                breakdown(ctx.rows, row2, Part.REALIZED, seriesParts, up, seriesLabel, upLabel, null);
+                row2 = ctx.rows.compare(key.withField("dailySeries.unrealizedCapitalGains"), seriesUnrealized,
+                                up.unrealizedAmount(), RowCollector.CENTS,
+                                scoped(seriesUnrealized, up.unrealizedAmount(), RowCollector.CENTS,
+                                                Part.UNREALIZED, seriesParts, up, cross, split),
+                                note);
+                breakdown(ctx.rows, row2, Part.UNREALIZED, seriesParts, up, seriesLabel, upLabel, null);
+                row2 = ctx.rows.compare(key.withField("dailySeries.totalCapitalGains"),
+                                seriesRealized + seriesUnrealized, up.totalAmount(), 2 * RowCollector.CENTS,
+                                scoped(seriesRealized + seriesUnrealized, up.totalAmount(),
+                                                2 * RowCollector.CENTS, Part.TOTAL, seriesParts, up, cross),
+                                note);
+                breakdown(ctx.rows, row2, Part.TOTAL, seriesParts, up, seriesLabel, upLabel, null);
+            }
+            else
+            {
+                // moving average books a cover against the realized gain
+                // of the short like FIFO and the daily series (INT-409,
+                // G-C4), so the two must agree; there is no waiver for
+                // covered shorts any more. Only a short covered by a buy
+                // in another portfolio can still differ.
+                double seriesTotal = seriesRealized + seriesUnrealized;
+                ExpectedDeviation expected = scoped(seriesTotal, up.totalAmount(), 2 * RowCollector.CENTS,
+                                Part.TOTAL, seriesParts, up,
+                                new Candidate(ExpectedDeviation.SHORT_CROSS_PORTFOLIO, crossSecurities, true));
+                ctx.rows.compare(key.withField("dailySeries.totalCapitalGainsVsMovingAverage"), seriesTotal,
+                                up.totalAmount(), 2 * RowCollector.CENTS, expected,
+                                "fork: ClientIndex daily series (FIFO-like); upstream: CapitalGainsCalculationMovingAverage total");
             }
         }
+    }
+
+    /**
+     * Realized gains per security for each compared period (INT-421 (e)):
+     * which securities carry a period's realized gains on the fork's paths
+     * (the /performanceCalculation positions and the daily series) and in
+     * upstream's engine (FIFO lazy records), retired and options contracts
+     * included. Only securities with a realized gain on one of the paths.
+     */
+    private void realized(Context ctx, List<CrossCheckPeriod> periods)
+    {
+        for (CrossCheckPeriod period : periods)
+        {
+            if (ctx.expired(AREA_REALIZED + ": " + period.label() + " and later periods"))
+                return;
+            atOnePriceMoment(ctx, AREA_REALIZED + " " + period.label(), () -> realizedPeriod(ctx, period));
+        }
+    }
+
+    private void realizedPeriod(Context ctx, CrossCheckPeriod period)
+    {
+        Client client = ctx.client;
+
+        // the performance area's gains if they are from the current prices,
+        // else calculated again
+        PeriodGains cached = ctx.periodGains.get(period.label());
+        PeriodGains gains = cached != null && cached.priceStates().equals(priceStates(client)) ? cached
+                        : periodGains(ctx, period.interval());
+
+        var shorts = ShortActivity.analyze(client, period.interval());
+        Set<Security> crossSecurities = securitiesWith(shorts, ShortActivity::crossPortfolio);
+
+        Set<Security> securities = new LinkedHashSet<>();
+        for (Gains g : List.of(gains.performanceCalculation(), gains.dailySeries(), gains.upstream()))
+            g.bySecurity().forEach((s, a) -> {
+                if (Part.REALIZED.of(a) != 0)
+                    securities.add(s);
+            });
+
+        List<Security> sorted = new ArrayList<>(securities);
+        sorted.sort((a, b) -> Double.compare(Math.abs(gains.upstream().amount(Part.REALIZED, b)),
+                        Math.abs(gains.upstream().amount(Part.REALIZED, a))));
+
+        for (Security security : sorted)
+        {
+            Key key = new Key(AREA_REALIZED, security.getUUID(), label(security), null, period.label());
+            double up = gains.upstream().amount(Part.REALIZED, security);
+            double upTotalOfSecurity = gains.upstream().amount(Part.TOTAL, security);
+            ShortActivity activity = shorts.getOrDefault(security, ShortActivity.NONE);
+            ctx.rows.compare(key.withField("realized (performanceCalculation FIFO)"),
+                            gains.performanceCalculation().amount(Part.REALIZED, security), up, RowCollector.CENTS,
+                            shortWaiver(activity, gains.performanceCalculation().amount(Part.TOTAL, security),
+                                            upTotalOfSecurity),
+                            "fork: ClientPerformanceSnapshot realized position; upstream: lazy record (FIFO)");
+            ctx.rows.compare(key.withField("realized (daily series)"),
+                            gains.dailySeries().amount(Part.REALIZED, security), up, RowCollector.CENTS,
+                            shortWaiver(activity, gains.dailySeries().amount(Part.TOTAL, security), upTotalOfSecurity),
+                            "fork: DailyCapitalGainsCalculation over the period; upstream: lazy record (FIFO)");
+            ctx.rows.compare(key.withField("realizedForex (performanceCalculation FIFO)"),
+                            gains.performanceCalculation().amount(Part.REALIZED_FOREX, security),
+                            gains.upstream().amount(Part.REALIZED_FOREX, security), RowCollector.CENTS, null,
+                            "realized forex part of the realized gain");
+        }
+
+        double forkTotal = gains.dailySeries().realizedAmount();
+        double upTotal = gains.upstream().realizedAmount();
+        ctx.rows.compare(new Key(AREA_REALIZED, null, "portfolio", "realized (daily series), all securities",
+                        period.label()), forkTotal, upTotal, RowCollector.CENTS,
+                        scoped(forkTotal, upTotal, RowCollector.CENTS, Part.REALIZED, gains.dailySeries(),
+                                        gains.upstream(),
+                                        new Candidate(ExpectedDeviation.SHORT_CROSS_PORTFOLIO, crossSecurities, true),
+                                        new Candidate(ExpectedDeviation.SHORT_SELLING_SPLIT,
+                                                        securitiesWith(shorts, ShortActivity::hadShort),
+                                                        RowCollector.matches(gains.dailySeries().totalAmount(),
+                                                                        gains.upstream().totalAmount(),
+                                                                        2 * RowCollector.CENTS))),
+                        "the sum of the rows above");
+
+        stableVsCanary(ctx, period);
+    }
+
+    /**
+     * Attribution of Deep compare's realized difference between stable and
+     * canary (INT-421 (e)): per security, the canary's realized FIFO gain
+     * (the lazy record) next to stable's logic ({@link StableRealizedGains},
+     * a replica of main's calculation on the same line items), the canary's
+     * short covers labelled with their cost, and what remains of the
+     * difference after the covers. Diagnostics rows: a difference here is
+     * intended (G-C1, 2566fd355, G-C4), not a cross-check mismatch.
+     */
+    private static void stableVsCanary(Context ctx, CrossCheckPeriod period)
+    {
+        var snapshot = LazySecurityPerformanceSnapshot.create(ctx.client, ctx.converter, period.interval());
+
+        record Line(Security security, double canary, double stable, double coverCost, long coveredShares)
+        {
+            double remainder()
+            {
+                return canary - stable + coverCost;
+            }
+        }
+
+        List<Line> lines = new ArrayList<>();
+        for (LazySecurityPerformanceRecord rec : snapshot.getRecords())
+        {
+            var result = StableRealizedGains.of(rec, ctx.converter);
+            double canary = amount(rec.getRealizedCapitalGains(CostMethod.FIFO).getCapitalGains());
+            double stable = result.stableRealized() / Values.Amount.divider();
+            if (canary == 0 && stable == 0 && !result.hasCover())
+                continue;
+            lines.add(new Line(rec.getSecurity(), canary, stable, result.coverCost() / Values.Amount.divider(),
+                            result.coveredShares()));
+        }
+        lines.sort((a, b) -> Double.compare(Math.abs(b.canary() - b.stable()), Math.abs(a.canary() - a.stable())));
+
+        String field = "realized: canary (fork column) vs stable logic (upstream column)";
+        for (Line line : lines)
+        {
+            String name = label(line.security()) + (line.coveredShares() > 0 ? " [short cover]" : "");
+            String reason = line.coveredShares() > 0
+                            ? "short cover: " + Values.Share.format(line.coveredShares()) + " shares bought back for "
+                                            + line.coverCost() + ", booked as realized -" + line.coverCost()
+                                            + " on the canary and as a lot on stable; remainder after the cover "
+                                            + line.remainder()
+                            : "no short cover; the difference (if any) is from other batch-2 fixes, e.g. the "
+                                            + "transaction's exchange rate in FIFO (2566fd355)";
+            ctx.rows.compare(new Key(AREA_DIAGNOSTICS, line.security().getUUID(), name, field, period.label()),
+                            line.canary(), line.stable(), RowCollector.CENTS, null, reason);
+        }
+
+        double canaryTotal = lines.stream().mapToDouble(Line::canary).sum();
+        double stableTotal = lines.stream().mapToDouble(Line::stable).sum();
+        double covers = lines.stream().mapToDouble(Line::coverCost).sum();
+        ctx.rows.compare(new Key(AREA_DIAGNOSTICS, null, "portfolio", field, period.label()), canaryTotal, stableTotal,
+                        RowCollector.CENTS, null, "all securities; short covers on the canary: " + covers);
+
+        List<Line> rest = lines.stream().filter(l -> Math.abs(l.remainder()) >= 0.005).toList();
+        String remainders = rest.isEmpty() ? "none"
+                        : rest.stream().limit(15).map(l -> label(l.security()) + " " + l.remainder())
+                                        .collect(Collectors.joining(", "))
+                                        + (rest.size() > 15 ? " and " + (rest.size() - 15) + " more" : "");
+        ctx.rows.compare(new Key(AREA_DIAGNOSTICS, null, "portfolio",
+                        "realized canary - stable: explained by short covers (fork: -cover cost; upstream: the "
+                                        + "difference)",
+                        period.label()), -covers, canaryTotal - stableTotal, RowCollector.CENTS * Math.max(1, lines.size()),
+                        null, "match: the short covers explain the whole difference; remainder per security: "
+                                        + remainders);
+    }
+
+    /** the documented deviation of a security's realized row with a short in the period, if its condition holds */
+    private static ExpectedDeviation shortWaiver(ShortActivity activity, double forkTotal, double upstreamTotal)
+    {
+        if (activity.crossPortfolio())
+            return ExpectedDeviation.SHORT_CROSS_PORTFOLIO;
+        if (activity.hadShort() && RowCollector.matches(forkTotal, upstreamTotal, 2 * RowCollector.CENTS))
+            return ExpectedDeviation.SHORT_SELLING_SPLIT;
+        return null;
+    }
+
+    /** the gains of {@link PeriodGains} for an interval the performance area has not computed */
+    private static PeriodGains periodGains(Context ctx, Interval interval)
+    {
+        Client client = ctx.client;
+        var cps = new ClientPerformanceSnapshot(client, ctx.converter, interval, true);
+        DailyCapitalGainsCalculation daily = new DailyCapitalGainsCalculation(client, ctx.converter, interval);
+        daily.setTrackedDays(List.of(interval.getStart()));
+        daily.calculate();
+        Gains series = Gains.of(daily, client.getSecurities(), null)
+                        .minus(Gains.of(daily, client.getSecurities(), interval.getStart()));
+        return new PeriodGains(Gains.of(cps), series,
+                        Gains.of(LazySecurityPerformanceSnapshot.create(client, ctx.converter, interval), CostMethod.FIFO),
+                        priceStates(client));
     }
 
     private static void categoryRow(Context ctx, Key key, MoneyValueDto served, ClientPerformanceSnapshot cps,
@@ -1112,8 +1540,8 @@ public final class CrossCheckService
                         .anyMatch(s -> s.getCurrencyCode() != null && !client.getBaseCurrency().equals(s.getCurrencyCode()));
         String note = "fork: daily series over (" + start + ", " + ctx.today + "]; upstream: FIFO over (" + start
                         + ", D] minus (" + start + ", D-1]"
-                        + (foreignSecurities ? "; the daily series values holdings at the rate of the window end"
-                                        + " (UPSTREAM-SYNC-NOTES observation)" : "");
+                        + (foreignSecurities ? "; both value each day's holdings and the forex gain at that day's rate"
+                                        + " (INT-398, INT-421)" : "");
 
         Map<LocalDate, Gains> cumulative = new HashMap<>();
         final LocalDate windowStart = start;
@@ -1152,14 +1580,18 @@ public final class CrossCheckService
                             RowCollector.CENTS, scoped(forkUnrealized, up.unrealizedAmount(), RowCollector.CENTS,
                                             Part.UNREALIZED, forkParts, up, cross, split),
                             note);
-            ctx.rows.compare(key.withField("forexGains"), forkForex, up.forexAmount(), RowCollector.CENTS,
+            String dayLabel = "DailyCapitalGainsCalculation of the day";
+            String upDayLabel = "FIFO over (" + start + ", D] minus (" + start + ", D-1]";
+            var row = ctx.rows.compare(key.withField("forexGains"), forkForex, up.forexAmount(), RowCollector.CENTS,
                             scoped(forkForex, up.forexAmount(), RowCollector.CENTS, Part.FOREX, forkParts, up, cross,
                                             split),
                             note);
-            ctx.rows.compare(key.withField("totalCapitalGains"), forkRealized + forkUnrealized, up.totalAmount(),
+            breakdown(ctx.rows, row, Part.FOREX, forkParts, up, dayLabel, upDayLabel, null);
+            row = ctx.rows.compare(key.withField("totalCapitalGains"), forkRealized + forkUnrealized, up.totalAmount(),
                             2 * RowCollector.CENTS, scoped(forkRealized + forkUnrealized, up.totalAmount(),
                                             2 * RowCollector.CENTS, Part.TOTAL, forkParts, up, cross),
                             note);
+            breakdown(ctx.rows, row, Part.TOTAL, forkParts, up, dayLabel, upDayLabel, null);
         }
     }
 
@@ -1220,6 +1652,9 @@ public final class CrossCheckService
 
         WidgetDataService widgetDataService = new WidgetDataService();
         int count = 0;
+        // the prices the upstream cache was filled with: a widget that is run
+        // again after a price change must not reuse indices of older prices
+        List<Map<Security, String>> cachePrices = new ArrayList<>(List.of(priceStates(client)));
 
         for (Dashboard dashboard : client.getDashboards().toList())
         {
@@ -1243,15 +1678,23 @@ public final class CrossCheckService
                     if (ctx.expired(area + ": " + name + " and later widgets"))
                         return;
 
-                    try
-                    {
-                        Map<String, Object> data = widgetDataService.getWidgetData(widget, client, periodCode);
-                        widget(ctx, key, widget, data, periodCode, setFor, upstreamCache);
-                    }
-                    catch (RuntimeException e)
-                    {
-                        ctx.rows.error(key, e.toString());
-                    }
+                    atOnePriceMoment(ctx, area + " " + name, () -> {
+                        Map<Security, String> prices = priceStates(client);
+                        if (!prices.equals(cachePrices.get(0)))
+                        {
+                            upstreamCache.clear();
+                            cachePrices.set(0, prices);
+                        }
+                        try
+                        {
+                            Map<String, Object> data = widgetDataService.getWidgetData(widget, client, periodCode);
+                            widget(ctx, key, widget, data, periodCode, setFor, upstreamCache);
+                        }
+                        catch (RuntimeException e)
+                        {
+                            ctx.rows.error(key, e.toString());
+                        }
+                    });
                 }
                 columnIndex++;
             }
@@ -1277,7 +1720,7 @@ public final class CrossCheckService
         if ("indicator".equals(type))
             indicatorWidget(ctx, key, widget, data, periodCode, setFor, cache);
         else if ("performanceCalculation".equals(type))
-            calculationWidget(ctx, key, data);
+            calculationWidget(ctx, key, widget, data, setFor, cache);
         else if ("chart".equals(type))
             chartWidget(ctx, key, data, setFor, cache);
         else if ("taxonomyChart".equals(type) || "rebalancingChart".equals(type))
@@ -1300,12 +1743,7 @@ public final class CrossCheckService
             return;
         }
 
-        DataSeriesSet set = setFor.apply(DataSeries.UseCase.RETURN_VOLATILITY);
-        String seriesUuid = widget.getConfiguration().get(Dashboard.Config.DATA_SERIES.name());
-        DataSeries series = seriesUuid != null && !seriesUuid.isEmpty() ? set.lookup(seriesUuid) : null;
-        if (series == null)
-            series = set.getAvailableSeries().stream().filter(ds -> ds.getType() == DataSeries.Type.CLIENT)
-                            .findFirst().orElse(null);
+        DataSeries series = widgetSeries(widget, setFor);
         if (series == null)
         {
             ctx.rows.error(key, "no data series");
@@ -1335,13 +1773,82 @@ public final class CrossCheckService
         throw new IllegalStateException("widget data has no reportingPeriod");
     }
 
-    private void calculationWidget(Context ctx, Key key, Map<String, Object> data)
+    /**
+     * The data series of a widget as the fork's *WidgetData resolve it (the
+     * configured DATA_SERIES, else the first client series of the desktop's
+     * RETURN_VOLATILITY set, as DashboardData uses it).
+     */
+    private static DataSeries widgetSeries(Dashboard.Widget widget,
+                    java.util.function.Function<DataSeries.UseCase, DataSeriesSet> setFor)
+    {
+        DataSeriesSet set = setFor.apply(DataSeries.UseCase.RETURN_VOLATILITY);
+        String seriesUuid = widget.getConfiguration().get(Dashboard.Config.DATA_SERIES.name());
+        DataSeries series = seriesUuid != null && !seriesUuid.isEmpty() ? set.lookup(seriesUuid) : null;
+        if (series == null)
+            series = set.getAvailableSeries().stream().filter(ds -> ds.getType() == DataSeries.Type.CLIENT)
+                            .findFirst().orElse(null);
+        return series;
+    }
+
+    /** per security, the positions of the widget's CAPITAL_GAINS and FOREX_CAPITAL_GAINS lines */
+    private static Gains widgetUnrealizedPositions(Context ctx, Object categories, Set<String> labels)
+    {
+        Map<String, Security> byUuid = new HashMap<>();
+        ctx.client.getSecurities().forEach(s -> byUuid.put(s.getUUID(), s));
+
+        Map<Security, long[]> map = new HashMap<>();
+        if (categories instanceof List<?> list)
+            for (Object c : list)
+                if (c instanceof Map<?, ?> m && labels.contains(String.valueOf(m.get("label")))
+                                && m.get("positions") instanceof List<?> positions)
+                    for (Object p : positions)
+                        if (p instanceof Map<?, ?> pos && pos.get("rawValue") instanceof Number n
+                                        && byUuid.get(String.valueOf(pos.get("securityUuid"))) != null)
+                            map.computeIfAbsent(byUuid.get(String.valueOf(pos.get("securityUuid"))),
+                                            x -> new long[4])[2] += n.longValue();
+        return new Gains(map);
+    }
+
+    /** the market value per security of a client snapshot, as gains rows (unrealized part) */
+    private static Gains holdings(ClientSnapshot snapshot)
+    {
+        Map<Security, long[]> map = new HashMap<>();
+        snapshot.getPositionsByVehicle().forEach((vehicle, position) -> {
+            if (vehicle instanceof Security security)
+                map.computeIfAbsent(security, x -> new long[4])[2] += position.getValuation().getAmount();
+        });
+        return new Gains(map);
+    }
+
+    /**
+     * The performance calculation widget vs upstream's engine. The upstream
+     * side uses the widget's own data series (DataSeriesCache, as the
+     * desktop's widget does): a widget on a pre-tax or filtered series values
+     * a different client than the whole portfolio (INT-421 (c)).
+     */
+    private void calculationWidget(Context ctx, Key key, Dashboard.Widget widget, Map<String, Object> data,
+                    java.util.function.Function<DataSeries.UseCase, DataSeriesSet> setFor, DataSeriesCache cache)
     {
         Interval interval = intervalOf(data.get("reportingPeriod"));
         boolean fifo = !"MOVING_AVERAGE".equals(data.get("costMethod"));
-        var cps = new ClientPerformanceSnapshot(ctx.client, ctx.converter, interval, fifo);
-        Gains up = Gains.of(LazySecurityPerformanceSnapshot.create(ctx.client, ctx.converter, interval),
-                        fifo ? CostMethod.FIFO : CostMethod.MOVING_AVERAGE);
+        CostMethod method = fifo ? CostMethod.FIFO : CostMethod.MOVING_AVERAGE;
+
+        DataSeries series = widgetSeries(widget, setFor);
+        ClientPerformanceSnapshot cps = series != null
+                        ? cache.lookup(series, interval).getClientPerformanceSnapshot(fifo).orElse(null)
+                        : null;
+        String seriesNote = series != null ? "data series '" + series.getLabel() + "' (" + series.getType() + ")"
+                        : "no data series";
+        if (cps == null)
+        {
+            ctx.rows.noUpstreamEquivalent(key.withField("performanceCalculation"), null,
+                            "the widget's " + seriesNote + " has no ClientPerformanceSnapshot");
+            return;
+        }
+        // the client the widget's series values (the filtered client of a
+        // pre-tax or client-filter series)
+        Client seriesClient = cps.getClient();
+        Gains up = Gains.of(LazySecurityPerformanceSnapshot.create(seriesClient, ctx.converter, interval), method);
 
         Map<String, Double> forkByLabel = new HashMap<>();
         if (data.get("categories") instanceof List<?> categories)
@@ -1367,8 +1874,14 @@ public final class CrossCheckService
                 if (!forkByLabel.containsKey(capitalGainsLabel))
                     continue;
                 double fork = forkByLabel.get(capitalGainsLabel) + forkByLabel.getOrDefault(forexLabel, 0d);
-                ctx.rows.compare(k.withField("CAPITAL_GAINS + FOREX_CAPITAL_GAINS"), fork, up.unrealizedAmount(),
-                                RowCollector.CENTS, null, ExpectedDeviation.FOREX_SPLIT.getReason());
+                var row = ctx.rows.compare(k.withField("CAPITAL_GAINS + FOREX_CAPITAL_GAINS"), fork,
+                                up.unrealizedAmount(), RowCollector.CENTS, null,
+                                ExpectedDeviation.FOREX_SPLIT.getReason() + "; " + seriesNote);
+                breakdown(ctx.rows, row, Part.UNREALIZED,
+                                widgetUnrealizedPositions(ctx, data.get("categories"),
+                                                Set.of(capitalGainsLabel, forexLabel)),
+                                up, "the widget's CAPITAL_GAINS + FOREX_CAPITAL_GAINS positions",
+                                "lazy records (" + method + ") of the " + seriesNote, Gains.of(cps).unrealizedAmount());
                 compared.add(capitalGainsLabel);
                 compared.add(forexLabel);
                 continue;
@@ -1376,14 +1889,49 @@ public final class CrossCheckService
             if (type == CategoryType.REALIZED_CAPITAL_GAINS && forkByLabel.containsKey(label))
             {
                 ctx.rows.compare(k.withField(type.name()), forkByLabel.get(label), up.realizedAmount(),
-                                RowCollector.CENTS);
+                                RowCollector.CENTS, null, seriesNote);
                 compared.add(label);
                 continue;
             }
             if (forkByLabel.containsKey(label))
             {
-                ctx.rows.compare(k.withField(type.name()), forkByLabel.get(label), amount(cps.getValue(type)),
-                                RowCollector.CENTS);
+                var row = ctx.rows.compare(k.withField(type.name()), forkByLabel.get(label),
+                                amount(cps.getValue(type)), RowCollector.CENTS, null, seriesNote);
+                if (type == CategoryType.FINAL_VALUE && CrossCheckRow.MISMATCH.equals(row.getStatus()))
+                {
+                    // the widget's data has no per-security final values:
+                    // these rows only compare the holdings of the widget's
+                    // series with those of the whole client at the same end
+                    // (a security set difference); the breakdown's sum and
+                    // fresh rows don't apply, because their deltas are not
+                    // the widget's difference
+                    var wholeClient = ClientSnapshot.create(ctx.client, ctx.converter,
+                                    cps.getEndClientSnapshot().getTime());
+                    Gains seriesHoldings = holdings(cps.getEndClientSnapshot());
+                    Gains wholeHoldings = holdings(wholeClient);
+                    Set<Security> vehicles = new LinkedHashSet<>(seriesHoldings.bySecurity().keySet());
+                    vehicles.addAll(wholeHoldings.bySecurity().keySet());
+                    int listed = 0;
+                    for (Security security : vehicles)
+                    {
+                        double inSeries = seriesHoldings.amount(Part.UNREALIZED, security);
+                        double inWhole = wholeHoldings.amount(Part.UNREALIZED, security);
+                        if (RowCollector.matches(inSeries, inWhole, RowCollector.NONE)
+                                        || listed++ >= MAX_BREAKDOWN_ROWS)
+                            continue;
+                        ctx.rows.compare(new Key(AREA_DIAGNOSTICS, security.getUUID(), label(security),
+                                        "FINAL_VALUE holding: widget's series vs the whole client", k.period()),
+                                        inSeries, inWhole, RowCollector.CENTS, null,
+                                        "a holding the widget's " + seriesNote + " values differently from the "
+                                                        + "whole client at " + wholeClient.getTime());
+                    }
+                    ctx.rows.compare(new Key(AREA_DIAGNOSTICS, k.itemUuid(), k.itemName(),
+                                    "FINAL_VALUE vs the whole client's assets", k.period()), forkByLabel.get(label),
+                                    amount(wholeClient.getMonetaryAssets()), RowCollector.CENTS, null,
+                                    "match: the widget's value is the whole client's, so the difference is "
+                                                    + "between the whole client and the " + seriesNote
+                                                    + "; mismatch: the widget values neither");
+                }
                 compared.add(label);
             }
         }
@@ -1528,6 +2076,20 @@ public final class CrossCheckService
         return answer;
     }
 
+    /**
+     * The rows of one taxonomy or rebalancing chart widget for the given fork
+     * widget data (for tests: the widget area otherwise needs the UI thread).
+     */
+    static List<CrossCheckRow> taxonomyWidgetRows(Client client, Dashboard.Widget widget, Map<String, Object> data,
+                    boolean rebalancing)
+    {
+        Context ctx = new Context("taxonomy-widget", client, LocalDate.now(), DEFAULT_TIMEOUT);
+        new CrossCheckService().taxonomyWidget(ctx,
+                        new Key(AREA_WIDGETS, "widget", widget.getLabel(), widget.getType(), "today"), widget, data,
+                        rebalancing);
+        return ctx.rows.getRows();
+    }
+
     private void taxonomyWidget(Context ctx, Key key, Dashboard.Widget widget, Map<String, Object> data,
                     boolean rebalancing)
     {
@@ -1550,8 +2112,10 @@ public final class CrossCheckService
         // upstream: the desktop's TaxonomyModel, built here independently
         TaxonomyModel model = new TaxonomyModel(ctx.factory, ctx.client, taxonomy);
         Map<String, TaxonomyNode> byId = new HashMap<>();
-        Map<String, TaxonomyNode> byPairId = new HashMap<>();
-        index(model.getVirtualRootNode(), byId, byPairId);
+        index(model.getVirtualRootNode(), byId);
+        Map<String, TaxonomyNode> bySliceId = rebalancing ? Map.of()
+                        : sliceIndex(model, !Boolean.FALSE.equals(data.get("includeUnassigned")),
+                                        !Boolean.FALSE.equals(data.get("includeSecurities")));
 
         Key k = new Key(key.area(), key.itemUuid(), key.itemName() + " (" + taxonomy.getName() + ")", null,
                         "today");
@@ -1565,7 +2129,7 @@ public final class CrossCheckService
                 continue;
             String id = String.valueOf(m.get("id"));
             String label = String.valueOf(m.get(rebalancing ? "name" : "label"));
-            TaxonomyNode node = rebalancing ? byId.get(id) : byPairId.get(id);
+            TaxonomyNode node = rebalancing ? byId.get(id) : bySliceId.get(id);
             Key row = new Key(k.area(), k.itemUuid() + "#" + id, k.itemName() + " / " + label, null, k.period());
             if (node == null)
             {
@@ -1580,15 +2144,33 @@ public final class CrossCheckService
         }
     }
 
-    /** by node id, and by parent id + child id (the taxonomy chart's slice id) */
-    private static void index(TaxonomyNode node, Map<String, TaxonomyNode> byId, Map<String, TaxonomyNode> byPairId)
+    /** by node id (the rebalancing chart's category id) */
+    private static void index(TaxonomyNode node, Map<String, TaxonomyNode> byId)
     {
         byId.putIfAbsent(node.getId(), node);
         for (TaxonomyNode child : node.getChildren())
-        {
-            byPairId.putIfAbsent(node.getId() + child.getId(), child);
-            index(child, byId, byPairId);
-        }
+            index(child, byId);
+    }
+
+    /**
+     * The taxonomy chart's slices by slice id, from upstream's
+     * DonutChartBuilder#computeNodeList (the desktop's donut chart), with the
+     * widget's flags. The slice id is the id of the pair's left node plus the
+     * id of its right node. For a top-level classification without its
+     * securities the builder pairs the node with itself (id + id), and
+     * investment vehicles assigned several times are merged into a new node,
+     * so the slices can't be found by walking the model's tree (INT-421 (a)).
+     */
+    static Map<String, TaxonomyNode> sliceIndex(TaxonomyModel model, boolean includeUnassigned,
+                    boolean includeSecurities)
+    {
+        model.setExcludeUnassignedCategoryInCharts(!includeUnassigned);
+        model.setExcludeSecuritiesInPieChart(!includeSecurities);
+
+        Map<String, TaxonomyNode> answer = new HashMap<>();
+        for (var pair : new DonutChartBuilder().computeNodeList(model))
+            answer.putIfAbsent(pair.getLeft().getId() + pair.getRight().getId(), pair.getRight());
+        return answer;
     }
 
     // ------------------------------------------------------------------

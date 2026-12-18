@@ -1,5 +1,6 @@
 package name.abuchen.portfolio.ui.api.crosscheck;
 
+import static org.hamcrest.CoreMatchers.containsString;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.MatcherAssert.assertThat;
 
@@ -43,7 +44,7 @@ import name.abuchen.portfolio.ui.api.service.PortfolioFileService;
 @SuppressWarnings("nls")
 public class CrossCheckServiceTest
 {
-    private static final String AREAS = "securities,performance,daily,options,earnings,accounts,taxonomies";
+    private static final String AREAS = "securities,performance,realized,daily,options,earnings,accounts,taxonomies";
 
     private static final LocalDate TODAY = LocalDate.now();
 
@@ -176,6 +177,8 @@ public class CrossCheckServiceTest
         assertThat("timed out: " + result.get("skipped"), result.get("timedOut"), is(false));
 
         var failing = rows.stream()
+                        // diagnostics rows explain differences (e.g. canary vs stable), they are no check
+                        .filter(r -> !CrossCheckService.AREA_DIAGNOSTICS.equals(r.getArea()))
                         .filter(r -> CrossCheckRow.MISMATCH.equals(r.getStatus())
                                         || CrossCheckRow.ERROR.equals(r.getStatus()))
                         .map(CrossCheckRow::toString).collect(Collectors.joining("\n"));
@@ -195,5 +198,90 @@ public class CrossCheckServiceTest
         for (String name : List.of("Long EUR stock", "Short EUR stock"))
             assertThat(name, rows.stream().anyMatch(r -> AREAS.startsWith(r.getArea()) && name.equals(r.getItemName())),
                             is(true));
+    }
+
+    /**
+     * INT-421 (e): the realized area lists the realized gains of each compared
+     * period per security, on both fork paths and upstream's engine; the sum
+     * row of each period equals upstream's total.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void realizedGainsArePerSecurityAndPeriod()
+    {
+        System.setProperty(CrossCheckController.PROPERTY_FLAG, "on");
+        var response = new CrossCheckController().crossCheck(portfolioId, "1Y,SINCE_INCEPTION", "realized", 60, 170,
+                        null);
+        assertThat(String.valueOf(response.getEntity()), response.getStatus(), is(200));
+        var rows = (List<CrossCheckRow>) ((Map<String, Object>) response.getEntity()).get("rows");
+
+        for (String period : List.of("1Y", "SINCE_INCEPTION"))
+        {
+            // the partial sales of the long stock are realized in both periods
+            var longRows = rows.stream().filter(r -> "Long EUR stock".equals(r.getItemName())
+                            && r.getPeriod().startsWith(period + " ")).toList();
+            assertThat(period + " " + longRows, longRows.stream()
+                            .anyMatch(r -> "realized (performanceCalculation FIFO)".equals(r.getField())
+                                            && r.getUpstreamValue() != null && r.getUpstreamValue() != 0),
+                            is(true));
+            assertThat(period + " " + longRows,
+                            longRows.stream().anyMatch(r -> "realized (daily series)".equals(r.getField())), is(true));
+
+            var sum = rows.stream().filter(r -> CrossCheckService.AREA_REALIZED.equals(r.getArea())
+                            && "portfolio".equals(r.getItemName())
+                            && r.getPeriod().startsWith(period + " ")).findFirst().orElseThrow();
+            assertThat(sum.toString(), CrossCheckRow.MISMATCH.equals(sum.getStatus()), is(false));
+        }
+
+        var failing = rows.stream().filter(r -> !CrossCheckService.AREA_DIAGNOSTICS.equals(r.getArea()))
+                        .filter(r -> CrossCheckRow.MISMATCH.equals(r.getStatus())
+                                        || CrossCheckRow.ERROR.equals(r.getStatus()))
+                        .map(CrossCheckRow::toString)
+                        .collect(Collectors.joining("\n"));
+        assertThat(failing, failing.isEmpty(), is(true));
+    }
+
+    /**
+     * INT-421 (e), Deep compare attribution: a short bought back inside the
+     * period is booked against realized on the canary and as a lot on stable
+     * (main), so canary - stable is minus the cover cost for that security,
+     * and the covers explain the whole difference. The test portfolio's
+     * short (sold 400 days ago, covered 50 days ago) is open at the start of
+     * the custom window around the cover; since inception the sale is in the
+     * window as well.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void shortCoversExplainCanaryVsStableRealized()
+    {
+        System.setProperty(CrossCheckController.PROPERTY_FLAG, "on");
+        String window = TODAY.minusDays(60) + "_" + TODAY.minusDays(40);
+        var response = new CrossCheckController().crossCheck(portfolioId, window + ",SINCE_INCEPTION", "realized", 60,
+                        170, null);
+        assertThat(String.valueOf(response.getEntity()), response.getStatus(), is(200));
+        var rows = (List<CrossCheckRow>) ((Map<String, Object>) response.getEntity()).get("rows");
+
+        var client = PortfolioFileService.getInstance().getPortfolio(portfolioId);
+        Security shortStock = client.getSecurities().stream().filter(s -> "Short EUR stock".equals(s.getName()))
+                        .findFirst().orElseThrow();
+        // the cover's purchase amount as the test portfolio books it
+        double coverCost = Math.round(10 * price(shortStock, daysAgo(50)) * 100) / 100d;
+
+        for (String period : List.of(window, "SINCE_INCEPTION"))
+        {
+            var attribution = rows.stream().filter(r -> CrossCheckService.AREA_DIAGNOSTICS.equals(r.getArea())
+                            && r.getPeriod().startsWith(period + " (")).toList();
+
+            var shortRow = attribution.stream().filter(r -> shortStock.getUUID().equals(r.getItemUuid()))
+                            .findFirst().orElseThrow(() -> new AssertionError(period + " " + attribution));
+            assertThat(shortRow.getItemName(), is("Short EUR stock [short cover]"));
+            // canary - stable = - cover cost
+            assertThat(shortRow.toString(), Math.abs(shortRow.getDelta() + coverCost) < 0.015, is(true));
+
+            var explained = attribution.stream().filter(r -> r.getField().startsWith("realized canary - stable"))
+                            .findFirst().orElseThrow();
+            assertThat(explained.toString(), explained.getStatus(), is(CrossCheckRow.MATCH));
+            assertThat(explained.getReason(), containsString("remainder per security: none"));
+        }
     }
 }

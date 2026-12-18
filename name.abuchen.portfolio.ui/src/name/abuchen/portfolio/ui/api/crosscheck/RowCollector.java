@@ -113,6 +113,39 @@ public final class RowCollector
         return row;
     }
 
+    /** the number of rows so far (a mark for {@link #rollbackTo(int)}) */
+    public int size()
+    {
+        return rows.size();
+    }
+
+    /** removes the rows added after the mark (a comparison that is run again) */
+    public void rollbackTo(int mark)
+    {
+        synchronized (rows)
+        {
+            while (rows.size() > mark)
+                rows.remove(rows.size() - 1);
+        }
+    }
+
+    /** appends the note to the reason of the mismatches added after the mark */
+    public void annotateMismatchesFrom(int mark, String note)
+    {
+        synchronized (rows)
+        {
+            for (int i = mark; i < rows.size(); i++)
+            {
+                CrossCheckRow r = rows.get(i);
+                if (!CrossCheckRow.MISMATCH.equals(r.getStatus()))
+                    continue;
+                rows.set(i, new CrossCheckRow(r.getArea(), r.getItemUuid(), r.getItemName(), r.getField(),
+                                r.getPeriod(), r.getForkValue(), r.getUpstreamValue(), r.getStatus(),
+                                r.getReason() != null ? r.getReason() + "; " + note : note));
+            }
+        }
+    }
+
     public List<CrossCheckRow> getRows()
     {
         synchronized (rows)
