@@ -10,12 +10,17 @@ import java.util.List;
 import org.junit.Test;
 
 import name.abuchen.portfolio.junit.AccountBuilder;
+import name.abuchen.portfolio.junit.PortfolioBuilder;
+import name.abuchen.portfolio.junit.SecurityBuilder;
 import name.abuchen.portfolio.junit.TestCurrencyConverter;
 import name.abuchen.portfolio.model.Client;
 import name.abuchen.portfolio.money.CurrencyUnit;
 import name.abuchen.portfolio.money.Money;
 import name.abuchen.portfolio.money.Values;
 import name.abuchen.portfolio.snapshot.AccountSnapshot;
+import name.abuchen.portfolio.snapshot.PortfolioSnapshot;
+import name.abuchen.portfolio.snapshot.security.LazySecurityPerformanceSnapshot;
+import name.abuchen.portfolio.util.Interval;
 import name.abuchen.portfolio.ui.api.dto.EarningsTransactionDto;
 import name.abuchen.portfolio.ui.api.dto.SecurityDto;
 
@@ -90,5 +95,77 @@ public class ApiNumberGapsTest
         // the label of the series: base currency EUR next to the account currency USD
         assertThat(account.getCurrencyCode(), is("USD"));
         assertThat(AccountsController.valueCurrencyCode(client), is("EUR"));
+    }
+
+    /**
+     * G-F6. Two securities accounts share one deposit account (cash 2000 - 1000
+     * + 1000 = 2000). PA holds +10 shares, PB -10. Before: the securities
+     * account values were 1000 + 0 (shares &lt;= 0 not valued), so the client total
+     * (securities accounts + cash accounts) was 3000 instead of 2000. The cash is
+     * counted once (one deposit account); the extra 1000 was the unvalued short.
+     */
+    @Test
+    public void securitiesAccountValuesAddUpToTheClientTotal()
+    {
+        var client = new Client();
+        client.setBaseCurrency(CurrencyUnit.EUR);
+        var security = new SecurityBuilder(CurrencyUnit.EUR) //
+                        .addPrice("2025-01-02", Values.Quote.factorize(100)) //
+                        .addPrice("2025-01-31", Values.Quote.factorize(100)) //
+                        .addTo(client);
+        var account = new AccountBuilder(CurrencyUnit.EUR) //
+                        .deposit_("2025-01-01", Values.Amount.factorize(2000)) //
+                        .addTo(client);
+        var pa = new PortfolioBuilder(account) //
+                        .buy(security, "2025-01-02", Values.Share.factorize(10), Values.Amount.factorize(1000)) //
+                        .addTo(client);
+        var pb = new PortfolioBuilder(account) //
+                        .sell(security, "2025-01-02", Values.Share.factorize(10), Values.Amount.factorize(1000)) //
+                        .addTo(client);
+
+        var converter = new TestCurrencyConverter(CurrencyUnit.EUR);
+        var date = LocalDate.parse("2025-01-31");
+        double securities = SecurityAccountsController.netValue(PortfolioSnapshot.create(pa, converter, date), converter, date)
+                        .getAmount() / Values.Amount.divider()
+                        + SecurityAccountsController.netValue(PortfolioSnapshot.create(pb, converter, date), converter, date)
+                                        .getAmount() / Values.Amount.divider();
+        double cash = AccountsController.accountValue(AccountSnapshot.create(account, converter, date));
+
+        assertThat(cash, closeTo(2000, 0.001));
+        assertThat(securities, closeTo(0, 0.001)); // before: 1000
+        assertThat(securities + cash, closeTo(2000, 0.001)); // before: 3000
+    }
+
+    /**
+     * CC-10. Before: avgPricePerShare was left out (null) for a closed position;
+     * upstream's getCostPerSharesHeld returns 0 without long shares and the API
+     * now serves it.
+     */
+    @Test
+    public void closedPositionServesAvgPricePerShareZero()
+    {
+        var client = new Client();
+        client.setBaseCurrency(CurrencyUnit.EUR);
+        var security = new SecurityBuilder(CurrencyUnit.EUR) //
+                        .addPrice("2025-01-02", Values.Quote.factorize(50)) //
+                        .addPrice("2025-02-28", Values.Quote.factorize(50)) //
+                        .addTo(client);
+        var account = new AccountBuilder(CurrencyUnit.EUR) //
+                        .deposit_("2025-01-01", Values.Amount.factorize(1000)) //
+                        .addTo(client);
+        new PortfolioBuilder(account) //
+                        .sell(security, "2025-01-02", Values.Share.factorize(10), Values.Amount.factorize(500)) //
+                        .buy(security, "2025-02-01", Values.Share.factorize(10), Values.Amount.factorize(400)) //
+                        .addTo(client);
+
+        var converter = new TestCurrencyConverter(CurrencyUnit.EUR);
+        var snapshot = LazySecurityPerformanceSnapshot.create(client, converter,
+                        Interval.of(LocalDate.parse("1900-01-01"), LocalDate.parse("2025-02-28")));
+        var record = snapshot.getRecord(security).orElseThrow();
+
+        assertThat(record.getSharesHeld(), is(0L));
+        var avg = SecurityController.avgPricePerShare(record);
+        assertThat(avg == null, is(false)); // before: not served
+        assertThat(avg, closeTo(0, 0.00001));
     }
 }

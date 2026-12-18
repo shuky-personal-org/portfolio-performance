@@ -1,5 +1,7 @@
 package name.abuchen.portfolio.ui.api.controller;
 
+import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.util.ArrayList;
@@ -30,6 +32,7 @@ import name.abuchen.portfolio.money.ExchangeRateProviderFactory;
 import name.abuchen.portfolio.money.Money;
 import name.abuchen.portfolio.money.Values;
 import name.abuchen.portfolio.snapshot.PortfolioSnapshot;
+import name.abuchen.portfolio.snapshot.SecurityPosition;
 import name.abuchen.portfolio.ui.api.dto.ValueDataPointDto;
 import name.abuchen.portfolio.ui.api.dto.SecurityAccountMutationDto;
 import name.abuchen.portfolio.ui.api.service.SecurityAccountManagementService;
@@ -224,7 +227,7 @@ public class SecurityAccountsController extends BaseController {
             
             while (!currentDate.isAfter(end)) {
                 PortfolioSnapshot snapshot = PortfolioSnapshot.create(portfolio, converter, currentDate);
-                Money marketValue = snapshot.getValue();
+                Money marketValue = netValue(snapshot, converter, currentDate);
                 
                 // Convert to double value
                 double value = marketValue.getAmount() / Values.Amount.divider();
@@ -259,6 +262,31 @@ public class SecurityAccountsController extends BaseController {
         }
     }
     
+    /**
+     * G-F6: market value of one securities account, with short positions
+     * (negative shares) valued as a negative amount. PortfolioSnapshot#getValue
+     * skips positions with shares &lt;= 0, so a long position in one account and
+     * the same short in another added up to the long value, while the client
+     * (joint portfolio) holds net 0. With the shorts counted, the account values
+     * add up to the client's net holding value; the reference (deposit) account is
+     * not part of this value at all, so cash is counted once, by /accounts.
+     */
+    static Money netValue(PortfolioSnapshot snapshot, CurrencyConverter converter, LocalDate date) {
+        Money total = snapshot.getValue();
+        for (SecurityPosition position : snapshot.getPositions()) {
+            if (position.getShares() >= 0)
+                continue;
+            long amount = BigDecimal.valueOf(-position.getShares()) //
+                            .movePointLeft(Values.Share.precision())
+                            .multiply(BigDecimal.valueOf(position.getPrice().getValue()), Values.MC)
+                            .movePointLeft(Values.Quote.precisionDeltaToMoney()) //
+                            .setScale(0, RoundingMode.HALF_UP).longValue();
+            var currency = position.getInvestmentVehicle().getCurrencyCode();
+            total = total.subtract(Money.of(currency, amount).with(converter.at(date)));
+        }
+        return total;
+    }
+
     /**
      * Create a new security account.
      * TODO: Implement security account creation

@@ -305,6 +305,8 @@ public class CornerCaseExpectedValuesTest
             if (str(c, "derivation") == null || str(c, "derivation").isBlank())
                 failures.add(where + ": derivation missing");
 
+            checkServing(client, c, where, failures);
+
             JsonElement check = c.get("engineCheck");
             JsonElement expected = c.get("expected");
             if (check == null || check.isJsonNull() || expected == null || expected.isJsonNull())
@@ -316,6 +318,58 @@ public class CornerCaseExpectedValuesTest
             if (Math.abs(engine - want) > tolerance + 1e-9)
                 failures.add(where + ": expected " + want + " but upstream's engine gives " + engine);
         }
+    }
+
+    /**
+     * INT-422: a row served by a dashboard widget names the widget (in the
+     * scenario file's dashboard); a row the API does not serve names the reason
+     * and the tests that cover it.
+     */
+    private static void checkServing(Client client, JsonObject c, String where, List<String> failures)
+    {
+        String endpoint = str(c, "endpoint");
+
+        if (endpoint.startsWith("trade") || endpoint.startsWith("record") || endpoint.startsWith("reference"))
+        {
+            String reason = str(c, "not_served_reason");
+            if (reason == null || reason.isBlank())
+                failures.add(where + ": not_served_reason missing");
+            JsonElement covered = c.get("covered_by");
+            if (covered == null || !covered.isJsonArray() || covered.getAsJsonArray().isEmpty())
+                failures.add(where + ": covered_by (the unit test) missing");
+        }
+
+        JsonElement widgetElement = c.get("widget");
+        if (widgetElement == null)
+            return;
+
+        JsonObject w = widgetElement.getAsJsonObject();
+        var dashboard = client.getDashboards().filter(d -> str(w, "dashboard").equals(d.getName())).findFirst();
+        if (dashboard.isEmpty())
+        {
+            failures.add(where + ": dashboard not in the scenario file: " + str(w, "dashboard"));
+            return;
+        }
+        if (!str(w, "dashboardId").equals(dashboard.get().getId()))
+            failures.add(where + ": dashboard id is " + dashboard.get().getId());
+
+        var columns = dashboard.get().getColumns();
+        int column = w.get("columnIndex").getAsInt();
+        int index = w.get("widgetIndex").getAsInt();
+        if (column >= columns.size() || index >= columns.get(column).getWidgets().size())
+        {
+            failures.add(where + ": widget " + column + "/" + index + " not in the dashboard");
+            return;
+        }
+        var widget = columns.get(column).getWidgets().get(index);
+        if (!str(w, "type").equals(widget.getType()))
+            failures.add(where + ": widget type is " + widget.getType());
+        for (var entry : w.getAsJsonObject("config").entrySet())
+            if (!entry.getValue().getAsString().equals(widget.getConfiguration().get(entry.getKey())))
+                failures.add(where + ": widget config " + entry.getKey() + " is "
+                                + widget.getConfiguration().get(entry.getKey()));
+        if (!endpoint.endsWith("widgetIndex=" + index))
+            failures.add(where + ": endpoint does not name widget index " + index);
     }
 
     @Test

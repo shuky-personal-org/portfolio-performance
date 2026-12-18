@@ -463,7 +463,7 @@
         "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
         "canaryOnly": false,
         "noFileReason": null,
-        "notes": null
+        "notes": "Contains a dashboard \"Corner cases\" (id corner-cases-dashboard) with the widgets that serve the widget rows of this case; main opens it."
       },
       "periods": [
         {
@@ -500,8 +500,8 @@
           }
         },
         {
-          "endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
-          "field": "totalUnrealizedGains",
+          "endpoint": "/api/v1/portfolios/{id}/dashboards/{dashboardId}/widgets/data?columnIndex=0&widgetIndex=0",
+          "field": "series[Client-unrealized_capital_gains_accumulated].data[last].value",
           "period": "p1",
           "expected": 50.0,
           "unit": "EUR",
@@ -512,7 +512,22 @@
             "method": "fifo",
             "period": "p1",
             "category": "CAPITAL_GAINS"
-          }
+          },
+          "served_by_old_endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
+          "widget": {
+            "dashboard": "Corner cases",
+            "dashboardId": "corner-cases-dashboard",
+            "type": "CHART",
+            "columnIndex": 0,
+            "widgetIndex": 0,
+            "config": {
+              "DATA_SERIES": "Client-realized_capital_gains_accumulated,Client-unrealized_capital_gains_accumulated",
+              "REPORTING_PERIOD": "F2025-01-01_2025-01-06"
+            },
+            "read": "the value of the last data point of the series Client-unrealized_capital_gains_accumulated (accumulated daily unrealized gains of DailyCapitalGainsCalculation over the reporting period, base currency, whole units with decimals)",
+            "note": "/performanceCalculation accumulatedPerformance serves the same daily series only as percentages (ratio of the total), not as an amount, so it cannot be compared with this amount."
+          },
+          "served_by": "ChartWidgetData (REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED, from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
         }
       ],
       "oracle": [
@@ -598,7 +613,7 @@
         "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
         "canaryOnly": false,
         "noFileReason": null,
-        "notes": "The two same-day transactions differ only by updatedAt; the file lists the sale first."
+        "notes": "The two same-day transactions differ only by updatedAt; the file lists the sale first. Contains a dashboard \"Corner cases\" (id corner-cases-dashboard) with the widgets that serve the widget rows of this case; main opens it."
       },
       "periods": [
         {
@@ -639,8 +654,8 @@
           }
         },
         {
-          "endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
-          "field": "totalRealizedGains",
+          "endpoint": "/api/v1/portfolios/{id}/dashboards/{dashboardId}/widgets/data?columnIndex=0&widgetIndex=0",
+          "field": "series[Client-realized_capital_gains_accumulated].data[last].value",
           "period": "all",
           "expected": 200.0,
           "unit": "EUR",
@@ -651,7 +666,22 @@
             "method": "fifo",
             "period": "all",
             "category": "REALIZED_CAPITAL_GAINS"
-          }
+          },
+          "served_by_old_endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
+          "widget": {
+            "dashboard": "Corner cases",
+            "dashboardId": "corner-cases-dashboard",
+            "type": "CHART",
+            "columnIndex": 0,
+            "widgetIndex": 0,
+            "config": {
+              "DATA_SERIES": "Client-realized_capital_gains_accumulated,Client-unrealized_capital_gains_accumulated",
+              "REPORTING_PERIOD": "F2025-01-29_2025-02-05"
+            },
+            "read": "the value of the last data point of the series Client-realized_capital_gains_accumulated (accumulated daily realized gains of DailyCapitalGainsCalculation over the reporting period, base currency, whole units with decimals)",
+            "note": "/performanceCalculation accumulatedPerformance serves the same daily series only as percentages (ratio of the total), not as an amount, so it cannot be compared with this amount."
+          },
+          "served_by": "ChartWidgetData (REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED, from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
         }
       ],
       "oracle": [
@@ -970,7 +1000,13 @@
             "security": "Basf SE",
             "period": "upstream",
             "metric": "fees"
-          }
+          },
+          "not_served_reason": "A record figure of upstream's engine (LazySecurityPerformanceRecord) that the fork API does not serve as a field.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck record)",
+            "name.abuchen.portfolio.tests/src/scenarios/SecurityTaxAndFeeAccountTransactionsTestCase (testAdidas)",
+            "name.abuchen.portfolio.tests/src/scenarios/SecurityPerformanceTaxRefundTestCase (testSecurityPerformanceTaxRefund, testSecurityPerformanceTaxRefundAllSold)"
+          ]
         },
         {
           "endpoint": "record (not served): taxes",
@@ -986,7 +1022,13 @@
             "security": "Basf SE",
             "period": "upstream",
             "metric": "taxes"
-          }
+          },
+          "not_served_reason": "A record figure of upstream's engine (LazySecurityPerformanceRecord) that the fork API does not serve as a field.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck record)",
+            "name.abuchen.portfolio.tests/src/scenarios/SecurityTaxAndFeeAccountTransactionsTestCase (testAdidas)",
+            "name.abuchen.portfolio.tests/src/scenarios/SecurityPerformanceTaxRefundTestCase (testSecurityPerformanceTaxRefund, testSecurityPerformanceTaxRefundAllSold)"
+          ]
         }
       ],
       "oracle": [
@@ -1136,7 +1178,16 @@
             "security": "ADIDAS AG NA O.N.",
             "metric": "first.entryValue",
             "grouping": "COMBINED"
-          }
+          },
+          "not_served_reason": "The fork API serves no trade list: TradeCollector/Trade are used by the desktop trades views only (docs/CORNER-CASES.md section 1). Core only.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck trades)",
+            "name.abuchen.portfolio.tests/src/issues/Issue371PurchaseValueWithTransfersTest (testPurchaseValueOfSecurityPositionWithTransfers)",
+            "name.abuchen.portfolio.tests/src/issues/Issue672CapitalGainsIfSecurityIsTransferredTest (testPurchaseValueOfSecurityPositionWithTransfers)",
+            "name.abuchen.portfolio.tests/src/issues/Issue1498FifoCrossPortfolioTest (testPurchaseValueOfSecurityPositionWithTransfers)",
+            "name.abuchen.portfolio.tests/src/issues/Issue4446FIFOMultipleTransfers (testDefaultSnapshot, testFIFOWithTransferAndSameDayPurchase)",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CapitalGainsCalculationTest (testPartialTransfersAndTrailMatches)"
+          ]
         },
         {
           "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
@@ -1344,7 +1395,13 @@
             "security": "ADIDAS AG NA O.N.",
             "period": "all",
             "metric": "onHoldings.ma"
-          }
+          },
+          "not_served_reason": "A record figure of upstream's engine (LazySecurityPerformanceRecord) that the fork API does not serve as a field.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck record)",
+            "name.abuchen.portfolio.tests/src/issues/Issue1909FIFOCalculationOfSecurityPositionTest (testDefaultSnapshot)",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/SecurityPerformanceSnapshotTest (testBigPurchases, testBigPurchases2)"
+          ]
         }
       ],
       "oracle": [
@@ -1488,7 +1545,12 @@
             "security": "Public Joint Stock Company Gazprom",
             "period": "upstream",
             "metric": "dividends"
-          }
+          },
+          "not_served_reason": "A record figure of upstream's engine (LazySecurityPerformanceRecord) that the fork API does not serve as a field.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck record)",
+            "name.abuchen.portfolio.tests/src/issues/Issue1879DividendRateOfReturnPerYearWithSecurityInMultipleAccountsTest (testPurchaseValueOfSecurityPositionWithTransfers)"
+          ]
         },
         {
           "endpoint": "record (dividends in the period)",
@@ -1504,7 +1566,12 @@
             "security": "Public Joint Stock Company Gazprom",
             "period": "upstream",
             "metric": "dividendCount"
-          }
+          },
+          "not_served_reason": "A record figure of upstream's engine (LazySecurityPerformanceRecord) that the fork API does not serve as a field.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck record)",
+            "name.abuchen.portfolio.tests/src/issues/Issue1879DividendRateOfReturnPerYearWithSecurityInMultipleAccountsTest (testPurchaseValueOfSecurityPositionWithTransfers)"
+          ]
         },
         {
           "endpoint": "record (dividend rate of return)",
@@ -1521,7 +1588,12 @@
             "period": "upstream",
             "metric": "totalRateOfReturnDiv.fifo"
           },
-          "tolerance": 0.0001
+          "tolerance": 0.0001,
+          "not_served_reason": "A record figure of upstream's engine (LazySecurityPerformanceRecord) that the fork API does not serve as a field.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck record)",
+            "name.abuchen.portfolio.tests/src/issues/Issue1879DividendRateOfReturnPerYearWithSecurityInMultipleAccountsTest (testPurchaseValueOfSecurityPositionWithTransfers)"
+          ]
         }
       ],
       "oracle": [
@@ -1904,7 +1976,7 @@
         "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
         "canaryOnly": false,
         "noFileReason": null,
-        "notes": "avgPricePerShare is absent (null) for sharesHeld = 0 in /securities; 0 and absent count as equal."
+        "notes": "avgPricePerShare is served as 0 for sharesHeld = 0 (INT-422; before it was left out on main and upstream-sync)."
       },
       "periods": [
         {
@@ -1981,8 +2053,13 @@
           "expected": 0.0,
           "unit": "EUR",
           "oracle": "upstream-engine",
-          "derivation": "no long shares: cost per share 0 (not served / null)",
-          "engineCheck": null
+          "derivation": "no long shares: cost per share 0 (upstream getCostPerSharesHeld returns 0). INT-422: /securities now serves 0 instead of leaving the field out for a closed position.",
+          "engineCheck": {
+            "kind": "record",
+            "security": "S",
+            "period": "all",
+            "metric": "costPerShare.fifo"
+          }
         }
       ],
       "oracle": [
@@ -1990,7 +2067,8 @@
         "upstream-engine"
       ],
       "useJsonValueInsteadOfCrosscheck": true,
-      "valuesProvedBy": "CornerCaseExpectedValuesTest"
+      "valuesProvedBy": "CornerCaseExpectedValuesTest",
+      "fixed_in": "INT-422 (avgPricePerShare served as 0)"
     },
     {
       "id": "CC-11",
@@ -2068,7 +2146,12 @@
             "period": "all",
             "metric": "totalRateOfReturnDiv.fifo"
           },
-          "tolerance": 0.0001
+          "tolerance": 0.0001,
+          "not_served_reason": "A record figure of upstream's engine (LazySecurityPerformanceRecord) that the fork API does not serve as a field.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck record)",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/DividendCalculationTest (rateOfReturnWithCurrencyMismatchBugTest)"
+          ]
         },
         {
           "endpoint": "/api/v1/portfolios/{id}/securities",
@@ -2307,7 +2390,14 @@
             "security": "S",
             "period": "all",
             "metric": "realizedForex.fifo"
-          }
+          },
+          "not_served_reason": "A record figure of upstream's engine (LazySecurityPerformanceRecord) that the fork API does not serve as a field.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck record)",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CapitalGainsCalculationTest (testFifoBuySellTransactions3, testFifoBuySellTransactions3ReportedInSecurityCurrency)",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/ClientPerformanceSnapshotTest (testRealizedAndUnrealizedForexCapitalGainsWithMultiplePortfolios)",
+            "name.abuchen.portfolio.tests/src/scenarios/CurrencyTestCase (testFIFOPurchasePriceWithForex, testClientSnapshot)"
+          ]
         },
         {
           "endpoint": "/api/v1/portfolios/{id}/securities",
@@ -2420,7 +2510,12 @@
             "security": "S",
             "metric": "closed.profitLoss.sum",
             "grouping": "COMBINED"
-          }
+          },
+          "not_served_reason": "The fork API serves no trade list: TradeCollector/Trade are used by the desktop trades views only (docs/CORNER-CASES.md section 1). Core only.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck trades)",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeTest (testForeignCurrencySecurityReportedInAccountCurrency, testForeignCurrencySecurityReportedInSecurityCurrency, testForeignCurrencyClosedTradeReportedInSecurityCurrency)"
+          ]
         },
         {
           "endpoint": "trade (core only, not served by the API)",
@@ -2435,7 +2530,12 @@
             "security": "S",
             "metric": "first.entryValue",
             "grouping": "COMBINED"
-          }
+          },
+          "not_served_reason": "The fork API serves no trade list: TradeCollector/Trade are used by the desktop trades views only (docs/CORNER-CASES.md section 1). Core only.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck trades)",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeTest (testForeignCurrencySecurityReportedInAccountCurrency, testForeignCurrencySecurityReportedInSecurityCurrency, testForeignCurrencyClosedTradeReportedInSecurityCurrency)"
+          ]
         },
         {
           "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
@@ -2516,7 +2616,7 @@
         "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
         "canaryOnly": false,
         "noFileReason": null,
-        "notes": null
+        "notes": "Contains a dashboard \"Corner cases\" (id corner-cases-dashboard) with the widgets that serve the widget rows of this case; main opens it."
       },
       "periods": [
         {
@@ -2557,8 +2657,8 @@
           }
         },
         {
-          "endpoint": "widget: indicator IRR",
-          "field": "irr",
+          "endpoint": "/api/v1/portfolios/{id}/dashboards/{dashboardId}/widgets/data?columnIndex=0&widgetIndex=0",
+          "field": "rawValue",
           "period": "p",
           "expected": 0.0,
           "unit": "ratio",
@@ -2570,7 +2670,20 @@
             "period": "p",
             "category": "IRR"
           },
-          "tolerance": 0.0001
+          "tolerance": 0.0001,
+          "widget": {
+            "dashboard": "Corner cases",
+            "dashboardId": "corner-cases-dashboard",
+            "type": "IRR",
+            "columnIndex": 0,
+            "widgetIndex": 0,
+            "config": {
+              "DATA_SERIES": "Client-totals",
+              "REPORTING_PERIOD": "F2025-01-01_2025-01-31"
+            },
+            "read": "rawValue of the indicator (ratio, 0.0 = 0 %)"
+          },
+          "served_by": "IndicatorWidgetData (WidgetDataFactory.IRR)"
         }
       ],
       "oracle": [
@@ -3040,7 +3153,12 @@
             "security": "S",
             "metric": "count",
             "grouping": "PER_LOT"
-          }
+          },
+          "not_served_reason": "The fork API serves no trade list: TradeCollector/Trade are used by the desktop trades views only (docs/CORNER-CASES.md section 1). Core only.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck trades)",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeCollector7Test (testOpenLotsCreateOneTradeEach, testSaleIsSplitAcrossAllConsumedLots, testPartiallyConsumedLot, testSingleLotSaleKeepsTheRealClosingTransaction, testDeliveriesAsOpeningAndClosingTransactions, testTotalsAreIdenticalIfNothingIsSplit, testMovingAverageCostUsesTheRealClosingTransaction)"
+          ]
         },
         {
           "endpoint": "trade (PER_LOT)",
@@ -3056,7 +3174,12 @@
             "security": "S",
             "metric": "closed.profitLoss.sum",
             "grouping": "PER_LOT"
-          }
+          },
+          "not_served_reason": "The fork API serves no trade list: TradeCollector/Trade are used by the desktop trades views only (docs/CORNER-CASES.md section 1). Core only.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck trades)",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeCollector7Test (testOpenLotsCreateOneTradeEach, testSaleIsSplitAcrossAllConsumedLots, testPartiallyConsumedLot, testSingleLotSaleKeepsTheRealClosingTransaction, testDeliveriesAsOpeningAndClosingTransactions, testTotalsAreIdenticalIfNothingIsSplit, testMovingAverageCostUsesTheRealClosingTransaction)"
+          ]
         },
         {
           "endpoint": "trade (PER_LOT)",
@@ -3071,7 +3194,12 @@
             "security": "S",
             "metric": "open.shares.sum",
             "grouping": "PER_LOT"
-          }
+          },
+          "not_served_reason": "The fork API serves no trade list: TradeCollector/Trade are used by the desktop trades views only (docs/CORNER-CASES.md section 1). Core only.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck trades)",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeCollector7Test (testOpenLotsCreateOneTradeEach, testSaleIsSplitAcrossAllConsumedLots, testPartiallyConsumedLot, testSingleLotSaleKeepsTheRealClosingTransaction, testDeliveriesAsOpeningAndClosingTransactions, testTotalsAreIdenticalIfNothingIsSplit, testMovingAverageCostUsesTheRealClosingTransaction)"
+          ]
         },
         {
           "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
@@ -3177,7 +3305,12 @@
             "security": "S",
             "metric": "count",
             "grouping": "PER_LOT"
-          }
+          },
+          "not_served_reason": "The fork API serves no trade list: TradeCollector/Trade are used by the desktop trades views only (docs/CORNER-CASES.md section 1). Core only.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck trades)",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeCollector7Test (testSameDayLotIsAvailableButNotPreferred, testSameDayLotIsAvailableForSameDaySale, testSameDayTimeIsIgnoredIfOnlyOneTransactionHasATime, testSameDayLotsWithTimeAreSortedByTime, testSameDayLotsOfSameTypeKeepInputOrder, testBuyTransferAndSellOnOneDay)"
+          ]
         },
         {
           "endpoint": "trade (PER_LOT)",
@@ -3192,7 +3325,12 @@
             "security": "S",
             "metric": "closed.profitLoss.sum",
             "grouping": "PER_LOT"
-          }
+          },
+          "not_served_reason": "The fork API serves no trade list: TradeCollector/Trade are used by the desktop trades views only (docs/CORNER-CASES.md section 1). Core only.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck trades)",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeCollector7Test (testSameDayLotIsAvailableButNotPreferred, testSameDayLotIsAvailableForSameDaySale, testSameDayTimeIsIgnoredIfOnlyOneTransactionHasATime, testSameDayLotsWithTimeAreSortedByTime, testSameDayLotsOfSameTypeKeepInputOrder, testBuyTransferAndSellOnOneDay)"
+          ]
         },
         {
           "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
@@ -3292,7 +3430,12 @@
             "security": "S",
             "metric": "count",
             "grouping": "PER_LOT"
-          }
+          },
+          "not_served_reason": "The fork API serves no trade list: TradeCollector/Trade are used by the desktop trades views only (docs/CORNER-CASES.md section 1). Core only.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck trades)",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeCollector7Test (testShortPositionIsSplitPerOpeningSell, testShortPositionWithPartialCover)"
+          ]
         },
         {
           "endpoint": "trade (PER_LOT)",
@@ -3307,7 +3450,12 @@
             "security": "S",
             "metric": "closedCount",
             "grouping": "PER_LOT"
-          }
+          },
+          "not_served_reason": "The fork API serves no trade list: TradeCollector/Trade are used by the desktop trades views only (docs/CORNER-CASES.md section 1). Core only.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck trades)",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeCollector7Test (testShortPositionIsSplitPerOpeningSell, testShortPositionWithPartialCover)"
+          ]
         },
         {
           "endpoint": "trade (PER_LOT)",
@@ -3322,7 +3470,12 @@
             "security": "S",
             "metric": "closed.profitLoss.sum",
             "grouping": "PER_LOT"
-          }
+          },
+          "not_served_reason": "The fork API serves no trade list: TradeCollector/Trade are used by the desktop trades views only (docs/CORNER-CASES.md section 1). Core only.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck trades)",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeCollector7Test (testShortPositionIsSplitPerOpeningSell, testShortPositionWithPartialCover)"
+          ]
         }
       ],
       "oracle": [
@@ -3410,7 +3563,12 @@
             "security": "S",
             "metric": "closedCountIn:P2",
             "grouping": "PER_LOT"
-          }
+          },
+          "not_served_reason": "The fork API serves no trade list: TradeCollector/Trade are used by the desktop trades views only (docs/CORNER-CASES.md section 1). Core only.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck trades)",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeCollector7Test (testWholeLotTransferIsAttributedToTheReceivingPortfolio, testPartialTransferOfBuySellEntry, testPartialTransferWithoutCrossEntry)"
+          ]
         },
         {
           "endpoint": "trade (PER_LOT)",
@@ -3425,7 +3583,12 @@
             "security": "S",
             "metric": "closed.profitLoss.sum",
             "grouping": "PER_LOT"
-          }
+          },
+          "not_served_reason": "The fork API serves no trade list: TradeCollector/Trade are used by the desktop trades views only (docs/CORNER-CASES.md section 1). Core only.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck trades)",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeCollector7Test (testWholeLotTransferIsAttributedToTheReceivingPortfolio, testPartialTransferOfBuySellEntry, testPartialTransferWithoutCrossEntry)"
+          ]
         },
         {
           "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
@@ -3535,7 +3698,13 @@
             "security": "S",
             "metric": "closedCount",
             "grouping": "PER_LOT"
-          }
+          },
+          "not_served_reason": "The fork API serves no trade list: TradeCollector/Trade are used by the desktop trades views only (docs/CORNER-CASES.md section 1). Core only.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck trades)",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/math/ApportionmentTest ((12 tests))",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeCollector7Test (testRepeatedPartialSalesConserveTheLot, testPartialTransferConservesTheLot, testTotalsAreIdenticalIfSalesAreSplit, testSplitSaleConservesSharesAmountAndUnits)"
+          ]
         },
         {
           "endpoint": "trade (PER_LOT)",
@@ -3551,7 +3720,13 @@
             "security": "S",
             "metric": "closed.entryValue.sum",
             "grouping": "PER_LOT"
-          }
+          },
+          "not_served_reason": "The fork API serves no trade list: TradeCollector/Trade are used by the desktop trades views only (docs/CORNER-CASES.md section 1). Core only.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck trades)",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/math/ApportionmentTest ((12 tests))",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeCollector7Test (testRepeatedPartialSalesConserveTheLot, testPartialTransferConservesTheLot, testTotalsAreIdenticalIfSalesAreSplit, testSplitSaleConservesSharesAmountAndUnits)"
+          ]
         },
         {
           "endpoint": "trade (PER_LOT)",
@@ -3566,7 +3741,13 @@
             "security": "S",
             "metric": "closed.shares.sum",
             "grouping": "PER_LOT"
-          }
+          },
+          "not_served_reason": "The fork API serves no trade list: TradeCollector/Trade are used by the desktop trades views only (docs/CORNER-CASES.md section 1). Core only.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck trades)",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/math/ApportionmentTest ((12 tests))",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeCollector7Test (testRepeatedPartialSalesConserveTheLot, testPartialTransferConservesTheLot, testTotalsAreIdenticalIfSalesAreSplit, testSplitSaleConservesSharesAmountAndUnits)"
+          ]
         },
         {
           "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
@@ -3675,7 +3856,13 @@
             "security": "S",
             "metric": "closed.profitLoss.sum",
             "grouping": "PER_LOT"
-          }
+          },
+          "not_served_reason": "The fork API serves no trade list: TradeCollector/Trade are used by the desktop trades views only (docs/CORNER-CASES.md section 1). Core only.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck trades)",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeCollector7Test (testMovingAverageCostOfShortTradesIsUndefined, testMovingAverageCostOfLongTradesStaysDefined)",
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/trades/TradeTest (testShortMovingAverageCostIsUndefinedAndDoesNotDivideByZero)"
+          ]
         },
         {
           "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
@@ -3724,7 +3911,7 @@
         "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
         "canaryOnly": false,
         "noFileReason": null,
-        "notes": "/securities unrealizedGainsYTD uses today as end and cannot be pinned to a past date; the same case is compared through the explicit interval above."
+        "notes": "/securities unrealizedGainsYTD uses today as end and cannot be pinned to a past date; the same case is compared through the explicit interval above. Contains a dashboard \"Corner cases\" (id corner-cases-dashboard) with the widgets that serve the widget rows of this case; main opens it."
       },
       "fix_idea": "Filter transactions with isAfter(interval.getStart()).",
       "fixed_in": "#78",
@@ -3737,8 +3924,8 @@
       ],
       "compare": [
         {
-          "endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
-          "field": "totalUnrealizedGains",
+          "endpoint": "/api/v1/portfolios/{id}/dashboards/{dashboardId}/widgets/data?columnIndex=0&widgetIndex=0",
+          "field": "series[Client-unrealized_capital_gains_accumulated].data[last].value",
           "period": "ytd",
           "expected": 100.0,
           "unit": "EUR",
@@ -3750,11 +3937,26 @@
             "method": "fifo",
             "period": "ytd",
             "category": "CAPITAL_GAINS"
-          }
+          },
+          "served_by_old_endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
+          "widget": {
+            "dashboard": "Corner cases",
+            "dashboardId": "corner-cases-dashboard",
+            "type": "CHART",
+            "columnIndex": 0,
+            "widgetIndex": 0,
+            "config": {
+              "DATA_SERIES": "Client-realized_capital_gains_accumulated,Client-unrealized_capital_gains_accumulated",
+              "REPORTING_PERIOD": "F2024-12-31_2025-01-02"
+            },
+            "read": "the value of the last data point of the series Client-unrealized_capital_gains_accumulated (accumulated daily unrealized gains of DailyCapitalGainsCalculation over the reporting period, base currency, whole units with decimals)",
+            "note": "/performanceCalculation accumulatedPerformance serves the same daily series only as percentages (ratio of the total), not as an amount, so it cannot be compared with this amount."
+          },
+          "served_by": "ChartWidgetData (REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED, from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
         },
         {
-          "endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
-          "field": "totalRealizedGains",
+          "endpoint": "/api/v1/portfolios/{id}/dashboards/{dashboardId}/widgets/data?columnIndex=0&widgetIndex=0",
+          "field": "series[Client-realized_capital_gains_accumulated].data[last].value",
           "period": "ytd",
           "expected": 0.0,
           "unit": "EUR",
@@ -3765,7 +3967,22 @@
             "method": "fifo",
             "period": "ytd",
             "category": "REALIZED_CAPITAL_GAINS"
-          }
+          },
+          "served_by_old_endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
+          "widget": {
+            "dashboard": "Corner cases",
+            "dashboardId": "corner-cases-dashboard",
+            "type": "CHART",
+            "columnIndex": 0,
+            "widgetIndex": 0,
+            "config": {
+              "DATA_SERIES": "Client-realized_capital_gains_accumulated,Client-unrealized_capital_gains_accumulated",
+              "REPORTING_PERIOD": "F2024-12-31_2025-01-02"
+            },
+            "read": "the value of the last data point of the series Client-realized_capital_gains_accumulated (accumulated daily realized gains of DailyCapitalGainsCalculation over the reporting period, base currency, whole units with decimals)",
+            "note": "/performanceCalculation accumulatedPerformance serves the same daily series only as percentages (ratio of the total), not as an amount, so it cannot be compared with this amount."
+          },
+          "served_by": "ChartWidgetData (REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED, from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
         },
         {
           "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?start=2024-12-31&end=2025-01-02",
@@ -3844,7 +4061,11 @@
             "security": "S",
             "period": "all",
             "metric": "unrealized.fifo"
-          }
+          },
+          "not_served_reason": "A reference figure of upstream's engine that the fork API does not serve.",
+          "covered_by": [
+            "name.abuchen.portfolio.tests/src/name/abuchen/portfolio/snapshot/security/CornerCaseExpectedValuesTest (engineCheck record)"
+          ]
         },
         {
           "endpoint": "/api/v1/portfolios/{id}/securities",
@@ -4029,7 +4250,7 @@
         "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
         "canaryOnly": false,
         "noFileReason": null,
-        "notes": null
+        "notes": "Contains a dashboard \"Corner cases\" (id corner-cases-dashboard) with the widgets that serve the widget rows of this case; main opens it."
       },
       "fix_idea": "Key FIFO queue by (security, portfolio); move lots on TRANSFER_IN.",
       "fixed_in": "#78",
@@ -4042,8 +4263,8 @@
       ],
       "compare": [
         {
-          "endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
-          "field": "totalRealizedGains",
+          "endpoint": "/api/v1/portfolios/{id}/dashboards/{dashboardId}/widgets/data?columnIndex=0&widgetIndex=0",
+          "field": "series[Client-realized_capital_gains_accumulated].data[last].value",
           "period": "all",
           "expected": 500.0,
           "unit": "EUR",
@@ -4054,11 +4275,26 @@
             "method": "fifo",
             "period": "all",
             "category": "REALIZED_CAPITAL_GAINS"
-          }
+          },
+          "served_by_old_endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
+          "widget": {
+            "dashboard": "Corner cases",
+            "dashboardId": "corner-cases-dashboard",
+            "type": "CHART",
+            "columnIndex": 0,
+            "widgetIndex": 0,
+            "config": {
+              "DATA_SERIES": "Client-realized_capital_gains_accumulated,Client-unrealized_capital_gains_accumulated",
+              "REPORTING_PERIOD": "F2024-12-31_2025-01-31"
+            },
+            "read": "the value of the last data point of the series Client-realized_capital_gains_accumulated (accumulated daily realized gains of DailyCapitalGainsCalculation over the reporting period, base currency, whole units with decimals)",
+            "note": "/performanceCalculation accumulatedPerformance serves the same daily series only as percentages (ratio of the total), not as an amount, so it cannot be compared with this amount."
+          },
+          "served_by": "ChartWidgetData (REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED, from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
         },
         {
-          "endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
-          "field": "totalUnrealizedGains",
+          "endpoint": "/api/v1/portfolios/{id}/dashboards/{dashboardId}/widgets/data?columnIndex=0&widgetIndex=0",
+          "field": "series[Client-unrealized_capital_gains_accumulated].data[last].value",
           "period": "all",
           "expected": 1600.0,
           "unit": "EUR",
@@ -4069,7 +4305,22 @@
             "method": "fifo",
             "period": "all",
             "category": "CAPITAL_GAINS"
-          }
+          },
+          "served_by_old_endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
+          "widget": {
+            "dashboard": "Corner cases",
+            "dashboardId": "corner-cases-dashboard",
+            "type": "CHART",
+            "columnIndex": 0,
+            "widgetIndex": 0,
+            "config": {
+              "DATA_SERIES": "Client-realized_capital_gains_accumulated,Client-unrealized_capital_gains_accumulated",
+              "REPORTING_PERIOD": "F2024-12-31_2025-01-31"
+            },
+            "read": "the value of the last data point of the series Client-unrealized_capital_gains_accumulated (accumulated daily unrealized gains of DailyCapitalGainsCalculation over the reporting period, base currency, whole units with decimals)",
+            "note": "/performanceCalculation accumulatedPerformance serves the same daily series only as percentages (ratio of the total), not as an amount, so it cannot be compared with this amount."
+          },
+          "served_by": "ChartWidgetData (REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED, from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
         },
         {
           "endpoint": "/api/v1/portfolios/{id}/performanceCalculation?useFifo=true",
@@ -4114,7 +4365,7 @@
         "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
         "canaryOnly": false,
         "noFileReason": null,
-        "notes": "The totals agree with and without the ordering (low severity); the sale is listed first in the file so that portfolio-list order differs from updatedAt order."
+        "notes": "The totals agree with and without the ordering (low severity); the sale is listed first in the file so that portfolio-list order differs from updatedAt order. Contains a dashboard \"Corner cases\" (id corner-cases-dashboard) with the widgets that serve the widget rows of this case; main opens it."
       },
       "fix_idea": "Sort like CalculationLineItem.BY_DATE.",
       "fixed_in": "#78",
@@ -4127,8 +4378,8 @@
       ],
       "compare": [
         {
-          "endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
-          "field": "totalRealizedGains",
+          "endpoint": "/api/v1/portfolios/{id}/dashboards/{dashboardId}/widgets/data?columnIndex=0&widgetIndex=0",
+          "field": "series[Client-realized_capital_gains_accumulated].data[last].value",
           "period": "all",
           "expected": 150.0,
           "unit": "EUR",
@@ -4139,11 +4390,26 @@
             "method": "fifo",
             "period": "all",
             "category": "REALIZED_CAPITAL_GAINS"
-          }
+          },
+          "served_by_old_endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
+          "widget": {
+            "dashboard": "Corner cases",
+            "dashboardId": "corner-cases-dashboard",
+            "type": "CHART",
+            "columnIndex": 0,
+            "widgetIndex": 0,
+            "config": {
+              "DATA_SERIES": "Client-realized_capital_gains_accumulated,Client-unrealized_capital_gains_accumulated",
+              "REPORTING_PERIOD": "F2025-01-30_2025-02-10"
+            },
+            "read": "the value of the last data point of the series Client-realized_capital_gains_accumulated (accumulated daily realized gains of DailyCapitalGainsCalculation over the reporting period, base currency, whole units with decimals)",
+            "note": "/performanceCalculation accumulatedPerformance serves the same daily series only as percentages (ratio of the total), not as an amount, so it cannot be compared with this amount."
+          },
+          "served_by": "ChartWidgetData (REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED, from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
         },
         {
-          "endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
-          "field": "totalUnrealizedGains",
+          "endpoint": "/api/v1/portfolios/{id}/dashboards/{dashboardId}/widgets/data?columnIndex=0&widgetIndex=0",
+          "field": "series[Client-unrealized_capital_gains_accumulated].data[last].value",
           "period": "all",
           "expected": 75.0,
           "unit": "EUR",
@@ -4154,7 +4420,22 @@
             "method": "fifo",
             "period": "all",
             "category": "CAPITAL_GAINS"
-          }
+          },
+          "served_by_old_endpoint": "daily capital gains (DailyCapitalGainsCalculation; /performanceCalculation accumulatedPerformance, chart widgets, /crosscheck area \"daily\")",
+          "widget": {
+            "dashboard": "Corner cases",
+            "dashboardId": "corner-cases-dashboard",
+            "type": "CHART",
+            "columnIndex": 0,
+            "widgetIndex": 0,
+            "config": {
+              "DATA_SERIES": "Client-realized_capital_gains_accumulated,Client-unrealized_capital_gains_accumulated",
+              "REPORTING_PERIOD": "F2025-01-30_2025-02-10"
+            },
+            "read": "the value of the last data point of the series Client-unrealized_capital_gains_accumulated (accumulated daily unrealized gains of DailyCapitalGainsCalculation over the reporting period, base currency, whole units with decimals)",
+            "note": "/performanceCalculation accumulatedPerformance serves the same daily series only as percentages (ratio of the total), not as an amount, so it cannot be compared with this amount."
+          },
+          "served_by": "ChartWidgetData (REALIZED/UNREALIZED_CAPITAL_GAINS_ACCUMULATED, from the ClientIndex daily arrays of DailyCapitalGainsCalculation)"
         },
         {
           "endpoint": "/api/v1/portfolios/{id}/securities",
@@ -4370,7 +4651,7 @@
         "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
         "canaryOnly": false,
         "noFileReason": null,
-        "notes": null
+        "notes": "Contains a dashboard \"Corner cases\" (id corner-cases-dashboard) with the widgets that serve the widget rows of this case; main opens it."
       },
       "fix_idea": "Select lines by CategoryType.",
       "periods": [
@@ -4427,14 +4708,32 @@
           }
         },
         {
-          "endpoint": "widget: performance calculation (PerformanceCalculationWidgetData)",
-          "field": "rows selected by type: forexCapitalGains / finalValue",
+          "endpoint": "/api/v1/portfolios/{id}/dashboards/{dashboardId}/widgets/data?columnIndex=0&widgetIndex=0",
+          "field": "categories[label of FOREX_CAPITAL_GAINS].rawValue",
           "period": "p",
           "expected": 200.0,
           "unit": "EUR",
           "oracle": "hand",
           "derivation": "Reduced and Relevant layouts must show the FOREX_CAPITAL_GAINS line (200) and a footer that adds up (initial 0 + transfers 800 + forex 200 = 1000), whatever the line order.",
-          "engineCheck": null
+          "engineCheck": null,
+          "widget": {
+            "dashboard": "Corner cases",
+            "dashboardId": "corner-cases-dashboard",
+            "type": "CALCULATION",
+            "columnIndex": 0,
+            "widgetIndex": 0,
+            "also": {
+              "widgetIndex": 1,
+              "layout": "RELEVANT"
+            },
+            "config": {
+              "DATA_SERIES": "Client-totals",
+              "REPORTING_PERIOD": "F2025-01-01_2025-01-31",
+              "LAYOUT": "FULL"
+            },
+            "read": "the category line \"Currency gains\" (FOREX_CAPITAL_GAINS) of the FULL widget (index 0); rawValue is in cents (20000 = 200.00 EUR); the RELEVANT widget (index 1) must show the same line and a footer that adds up (initial 0 + transfers 800 + forex 200 = 1000)"
+          },
+          "served_by": "PerformanceCalculationWidgetData"
         }
       ],
       "oracle": [
@@ -4692,7 +4991,7 @@
         "noFileReason": null,
         "notes": "Low severity; decision open."
       },
-      "fix_idea": "Document or value per portfolio like the joint portfolio.",
+      "fix_idea": "Fixed (INT-422): /securityaccounts/{id}/values values short positions as a negative amount, so the securities accounts add up to the client total. Cash was not counted twice (one deposit account); the 1000 too much was the unvalued short.",
       "periods": [
         {
           "id": "p",
@@ -4708,7 +5007,7 @@
           "expected": 2000.0,
           "unit": "EUR",
           "oracle": "upstream-engine",
-          "derivation": "+10 shares in PA, -10 in PB: net 0 shares, cash 2000 - 1000 + 1000 = 2000",
+          "derivation": "+10 shares in PA, -10 in PB: net 0 shares, cash 2000 - 1000 + 1000 = 2000. INT-422: before 3000 on main and upstream-sync (PA 1000 + PB 0 + cash 2000): the short in PB was not valued. Now PA 1000 + PB -1000 + cash 2000 = 2000. The deposit account is counted once.",
           "engineCheck": {
             "kind": "valuation",
             "date": "2025-01-31"
@@ -4721,7 +5020,7 @@
           "expected": null,
           "unit": "EUR",
           "oracle": "none",
-          "derivation": "Fork rule (no oracle): shares <= 0 are not valued, so PA = 1000, PB = 0 and the portfolios add up to 1000, not 0. The decision (document or value per portfolio) is open, so no expected value is pinned.",
+          "derivation": "INT-422: shorts are valued as a negative amount per portfolio: PA = 1000, PB = -1000, the portfolios add up to 0 (the client holds net 0 shares). No single value is pinned because the row has two portfolios.",
           "engineCheck": null
         }
       ],
@@ -4729,7 +5028,8 @@
         "upstream-engine"
       ],
       "useJsonValueInsteadOfCrosscheck": false,
-      "valuesProvedBy": "CornerCaseExpectedValuesTest"
+      "valuesProvedBy": "CornerCaseExpectedValuesTest",
+      "fixed_in": "INT-422"
     },
     {
       "id": "G-F7",

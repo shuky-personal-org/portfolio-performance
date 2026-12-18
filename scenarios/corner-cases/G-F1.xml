@@ -99,6 +99,36 @@
   </portfolios>
   <plans/>
   <taxonomies/>
-  <dashboards/>
+  <dashboards>
+    <dashboard name="Corner cases">
+      <id>corner-cases-dashboard</id>
+      <configuration/>
+      <columns>
+        <column>
+          <weight>1</weight>
+          <widgets>
+            <widget type="CALCULATION">
+              <label>Performance Calculation (full)</label>
+              <configuration>
+            <entry><string>DATA_SERIES</string><string>Client-totals</string></entry>
+            <entry><string>REPORTING_PERIOD</string><string>F2025-01-01_2025-01-31</string></entry>
+            <entry><string>LAYOUT</string><string>FULL</string></entry>
+            <entry><string>COST_METHOD</string><string>FIFO</string></entry>
+              </configuration>
+            </widget>
+            <widget type="CALCULATION">
+              <label>Performance Calculation (relevant)</label>
+              <configuration>
+            <entry><string>DATA_SERIES</string><string>Client-totals</string></entry>
+            <entry><string>REPORTING_PERIOD</string><string>F2025-01-01_2025-01-31</string></entry>
+            <entry><string>LAYOUT</string><string>RELEVANT</string></entry>
+            <entry><string>COST_METHOD</string><string>FIFO</string></entry>
+              </configuration>
+            </widget>
+          </widgets>
+        </column>
+      </columns>
+    </dashboard>
+  </dashboards>
   <properties/>
 </client>
