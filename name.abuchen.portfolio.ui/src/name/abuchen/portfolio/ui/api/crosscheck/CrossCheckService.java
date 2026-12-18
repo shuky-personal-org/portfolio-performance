@@ -1384,6 +1384,76 @@ public final class CrossCheckService
                                                                         gains.upstream().totalAmount(),
                                                                         2 * RowCollector.CENTS))),
                         "the sum of the rows above");
+
+        stableVsCanary(ctx, period);
+    }
+
+    /**
+     * Attribution of Deep compare's realized difference between stable and
+     * canary (INT-421 (e)): per security, the canary's realized FIFO gain
+     * (the lazy record) next to stable's logic ({@link StableRealizedGains},
+     * a replica of main's calculation on the same line items), the canary's
+     * short covers labelled with their cost, and what remains of the
+     * difference after the covers. Diagnostics rows: a difference here is
+     * intended (G-C1, 2566fd355, G-C4), not a cross-check mismatch.
+     */
+    private static void stableVsCanary(Context ctx, CrossCheckPeriod period)
+    {
+        var snapshot = LazySecurityPerformanceSnapshot.create(ctx.client, ctx.converter, period.interval());
+
+        record Line(Security security, double canary, double stable, double coverCost, long coveredShares)
+        {
+            double remainder()
+            {
+                return canary - stable + coverCost;
+            }
+        }
+
+        List<Line> lines = new ArrayList<>();
+        for (LazySecurityPerformanceRecord rec : snapshot.getRecords())
+        {
+            var result = StableRealizedGains.of(rec, ctx.converter);
+            double canary = amount(rec.getRealizedCapitalGains(CostMethod.FIFO).getCapitalGains());
+            double stable = result.stableRealized() / Values.Amount.divider();
+            if (canary == 0 && stable == 0 && !result.hasCover())
+                continue;
+            lines.add(new Line(rec.getSecurity(), canary, stable, result.coverCost() / Values.Amount.divider(),
+                            result.coveredShares()));
+        }
+        lines.sort((a, b) -> Double.compare(Math.abs(b.canary() - b.stable()), Math.abs(a.canary() - a.stable())));
+
+        String field = "realized: canary (fork column) vs stable logic (upstream column)";
+        for (Line line : lines)
+        {
+            String name = label(line.security()) + (line.coveredShares() > 0 ? " [short cover]" : "");
+            String reason = line.coveredShares() > 0
+                            ? "short cover: " + Values.Share.format(line.coveredShares()) + " shares bought back for "
+                                            + line.coverCost() + ", booked as realized -" + line.coverCost()
+                                            + " on the canary and as a lot on stable; remainder after the cover "
+                                            + line.remainder()
+                            : "no short cover; the difference (if any) is from other batch-2 fixes, e.g. the "
+                                            + "transaction's exchange rate in FIFO (2566fd355)";
+            ctx.rows.compare(new Key(AREA_DIAGNOSTICS, line.security().getUUID(), name, field, period.label()),
+                            line.canary(), line.stable(), RowCollector.CENTS, null, reason);
+        }
+
+        double canaryTotal = lines.stream().mapToDouble(Line::canary).sum();
+        double stableTotal = lines.stream().mapToDouble(Line::stable).sum();
+        double covers = lines.stream().mapToDouble(Line::coverCost).sum();
+        ctx.rows.compare(new Key(AREA_DIAGNOSTICS, null, "portfolio", field, period.label()), canaryTotal, stableTotal,
+                        RowCollector.CENTS, null, "all securities; short covers on the canary: " + covers);
+
+        List<Line> rest = lines.stream().filter(l -> Math.abs(l.remainder()) >= 0.005).toList();
+        String remainders = rest.isEmpty() ? "none"
+                        : rest.stream().limit(15).map(l -> label(l.security()) + " " + l.remainder())
+                                        .collect(Collectors.joining(", "))
+                                        + (rest.size() > 15 ? " and " + (rest.size() - 15) + " more" : "");
+        ctx.rows.compare(new Key(AREA_DIAGNOSTICS, null, "portfolio",
+                        "realized canary - stable: explained by short covers (fork: -cover cost; upstream: the "
+                                        + "difference)",
+                        period.label()), -covers, canaryTotal - stableTotal, RowCollector.CENTS * Math.max(1, lines.size()),
+                        null, "match: the short covers explain the whole difference; remainder per security: "
+                                        + remainders);
     }
 
     /** the documented deviation of a security's realized row with a short in the period, if its condition holds */
