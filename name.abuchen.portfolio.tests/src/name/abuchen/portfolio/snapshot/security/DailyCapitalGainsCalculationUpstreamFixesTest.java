@@ -13,6 +13,7 @@ import name.abuchen.portfolio.junit.PortfolioBuilder;
 import name.abuchen.portfolio.junit.SecurityBuilder;
 import name.abuchen.portfolio.junit.TestCurrencyConverter;
 import name.abuchen.portfolio.model.Client;
+import name.abuchen.portfolio.model.CostMethod;
 import name.abuchen.portfolio.model.Portfolio;
 import name.abuchen.portfolio.model.PortfolioTransaction;
 import name.abuchen.portfolio.model.Security;
@@ -306,5 +307,78 @@ public class DailyCapitalGainsCalculationUpstreamFixesTest
         long onJan9 = calculation.getDatesWithUnrealizedGains().stream().filter(d -> !d.isAfter(LocalDate.parse("2015-01-09")))
                         .mapToLong(d -> calculation.getUnrealizedGains(d).getAmount()).sum();
         assertThat(onJan9, is(1620L));
+    }
+
+    /** upstream's forex gain (realized + unrealized) over (start, end], FIFO */
+    private static long upstreamForex(Client client, TestCurrencyConverter converter, LocalDate start, LocalDate end)
+    {
+        if (!end.isAfter(start))
+            return 0;
+        return LazySecurityPerformanceSnapshot.createUncapped(client, converter, Interval.of(start, end)).getRecords()
+                        .stream()
+                        .mapToLong(r -> r.getRealizedCapitalGains(CostMethod.FIFO).getForexCaptialGains().getAmount()
+                                        + r.getUnrealizedCapitalGains(CostMethod.FIFO).getForexCaptialGains()
+                                                        .getAmount())
+                        .sum();
+    }
+
+    /**
+     * INT-421 (d): each day's forex gain of the daily series equals upstream's
+     * difference of the FIFO forex gain over (S, D] and (S, D-1], with the
+     * rate moving every day. Upstream values the cost basis in the security
+     * currency at the rate implied by the day's converted holding value
+     * (rounded HALF_DOWN, CapitalGainsCalculation#finish); converting the cost
+     * basis directly at the day's rate left 0.02 to 0.06 per day on the real
+     * portfolio. Two USD securities in a EUR client, held at the start of the
+     * window and bought again inside it with the trade's own rate.
+     */
+    @Test
+    public void dailyForexGainsUseTheRateOfEachDayLikeUpstream()
+    {
+        var client = new Client();
+        client.setBaseCurrency(CurrencyUnit.EUR);
+
+        var a = new SecurityBuilder(CurrencyUnit.USD);
+        var b = new SecurityBuilder(CurrencyUnit.USD);
+        LocalDate first = LocalDate.parse("2015-01-02");
+        LocalDate last = LocalDate.parse("2015-01-16");
+        int i = 0;
+        for (LocalDate d = first; !d.isAfter(last); d = d.plusDays(1), i++)
+        {
+            a.addPrice(d.toString(), Values.Quote.factorize(123.457 + 1.13 * Math.sin(i)));
+            b.addPrice(d.toString(), Values.Quote.factorize(37.731 - 0.77 * Math.cos(i / 2d)));
+        }
+        Security securityA = a.addTo(client);
+        Security securityB = b.addTo(client);
+
+        Portfolio portfolio = new PortfolioBuilder(new AccountBuilder(CurrencyUnit.EUR).addTo(client)).addTo(client);
+        // held at the start of the window
+        portfolio.addTransaction(tx(PortfolioTransaction.Type.BUY, securityA, "2015-01-02", 7.5,
+                        Money.of(CurrencyUnit.EUR, 77_123), usd(928.81), 1 / 1.2043));
+        portfolio.addTransaction(tx(PortfolioTransaction.Type.BUY, securityB, "2015-01-02", 33,
+                        Money.of(CurrencyUnit.EUR, 102_777), usd(1237.73), 1 / 1.2043));
+        // bought inside the window with the trade's rate
+        portfolio.addTransaction(tx(PortfolioTransaction.Type.BUY, securityA, "2015-01-07", 3.25,
+                        Money.of(CurrencyUnit.EUR, 33_901), usd(401.11), 1 / 1.1831));
+        portfolio.addTransaction(tx(PortfolioTransaction.Type.BUY, securityB, "2015-01-12", 11,
+                        Money.of(CurrencyUnit.EUR, 35_011), usd(413.27), 1 / 1.1804));
+
+        var converter = new TestCurrencyConverter(CurrencyUnit.EUR);
+        LocalDate start = LocalDate.parse("2015-01-04");
+        var calculation = new DailyCapitalGainsCalculation(client, converter, Interval.of(start, last));
+        calculation.calculate();
+
+        long total = 0;
+        for (LocalDate day = start.plusDays(1); !day.isAfter(last); day = day.plusDays(1))
+        {
+            long fork = calculation.getUnrealizedForexGains(day).getAmount()
+                            + calculation.getRealizedForexGains(day).getAmount();
+            long upstream = upstreamForex(client, converter, start, day)
+                            - upstreamForex(client, converter, start, day.minusDays(1));
+            assertThat(day + ": fork " + fork + ", upstream " + upstream, Math.abs(fork - upstream) <= 1, is(true));
+            total += Math.abs(upstream);
+        }
+        // the rate moved: the days carry forex gains
+        assertThat(total > 0, is(true));
     }
 }

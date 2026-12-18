@@ -600,8 +600,22 @@ public class DailyCapitalGainsCalculation
         // Calculate the initial value of the FIFO queue in termCurrency
         long initialValueAtInitialConversion = securityData.fifoQueue.stream().mapToLong(item -> item.getRemainingValue()).sum();
 
-        // Calculate the current value of the FIFO queue in termCurrency
-        long initialValueAtCurrentConversion = converter.convert(currentDate, Money.of(security.getCurrencyCode(), initialMarketValueFX)).getAmount();
+        // The cost basis valued at the day's closing rate, the same way as
+        // CapitalGainsCalculation#finish (INT-421): the rate is the one
+        // implied by the day's holding value (each portfolio's long position
+        // valued separately, summed, then converted at the day's rate), and
+        // the product is rounded HALF_DOWN. Converting the cost basis directly
+        // at the day's rate left a residual of a few cents per day against
+        // upstream's day-over-day difference.
+        SecurityPrice price = security.getSecurityPrice(currentDate);
+        long endForex = securityData.sharesHeld.values().stream().filter(shares -> shares > 0)
+                        .mapToLong(shares -> calculatePositionValue(security, price, shares).getAmount()).sum();
+        if (endForex == 0)
+            return 0;
+        long end = converter.convert(currentDate, Money.of(security.getCurrencyCode(), endForex)).getAmount();
+        BigDecimal exchangeRate = BigDecimal.valueOf(end).divide(BigDecimal.valueOf(endForex), Values.MC);
+        long initialValueAtCurrentConversion = BigDecimal.valueOf(initialMarketValueFX).multiply(exchangeRate)
+                        .setScale(0, RoundingMode.HALF_DOWN).longValue();
 
         // Calculate the current FX gain by subtracting the initial value from the current value
         return initialValueAtCurrentConversion - initialValueAtInitialConversion;

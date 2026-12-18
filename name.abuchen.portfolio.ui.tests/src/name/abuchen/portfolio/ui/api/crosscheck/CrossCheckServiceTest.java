@@ -43,7 +43,7 @@ import name.abuchen.portfolio.ui.api.service.PortfolioFileService;
 @SuppressWarnings("nls")
 public class CrossCheckServiceTest
 {
-    private static final String AREAS = "securities,performance,daily,options,earnings,accounts,taxonomies";
+    private static final String AREAS = "securities,performance,realized,daily,options,earnings,accounts,taxonomies";
 
     private static final LocalDate TODAY = LocalDate.now();
 
@@ -195,5 +195,43 @@ public class CrossCheckServiceTest
         for (String name : List.of("Long EUR stock", "Short EUR stock"))
             assertThat(name, rows.stream().anyMatch(r -> AREAS.startsWith(r.getArea()) && name.equals(r.getItemName())),
                             is(true));
+    }
+
+    /**
+     * INT-421 (e): the realized area lists the realized gains of each compared
+     * period per security, on both fork paths and upstream's engine; the sum
+     * row of each period equals upstream's total.
+     */
+    @Test
+    @SuppressWarnings("unchecked")
+    public void realizedGainsArePerSecurityAndPeriod()
+    {
+        System.setProperty(CrossCheckController.PROPERTY_FLAG, "on");
+        var response = new CrossCheckController().crossCheck(portfolioId, "1Y,SINCE_INCEPTION", "realized", 60, 170,
+                        null);
+        assertThat(String.valueOf(response.getEntity()), response.getStatus(), is(200));
+        var rows = (List<CrossCheckRow>) ((Map<String, Object>) response.getEntity()).get("rows");
+
+        for (String period : List.of("1Y", "SINCE_INCEPTION"))
+        {
+            // the partial sales of the long stock are realized in both periods
+            var longRows = rows.stream().filter(r -> "Long EUR stock".equals(r.getItemName())
+                            && r.getPeriod().startsWith(period + " ")).toList();
+            assertThat(period + " " + longRows, longRows.stream()
+                            .anyMatch(r -> "realized (performanceCalculation FIFO)".equals(r.getField())
+                                            && r.getUpstreamValue() != null && r.getUpstreamValue() != 0),
+                            is(true));
+            assertThat(period + " " + longRows,
+                            longRows.stream().anyMatch(r -> "realized (daily series)".equals(r.getField())), is(true));
+
+            var sum = rows.stream().filter(r -> "portfolio".equals(r.getItemName())
+                            && r.getPeriod().startsWith(period + " ")).findFirst().orElseThrow();
+            assertThat(sum.toString(), CrossCheckRow.MISMATCH.equals(sum.getStatus()), is(false));
+        }
+
+        var failing = rows.stream().filter(r -> CrossCheckRow.MISMATCH.equals(r.getStatus())
+                        || CrossCheckRow.ERROR.equals(r.getStatus())).map(CrossCheckRow::toString)
+                        .collect(Collectors.joining("\n"));
+        assertThat(failing, failing.isEmpty(), is(true));
     }
 }
