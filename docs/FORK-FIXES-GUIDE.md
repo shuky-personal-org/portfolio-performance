@@ -537,7 +537,7 @@ Checked and **no change needed** (the fork delegates to the fixed core code, or 
 
 **Example.**
 - Test scenario (`corner-cases.json` G-F6): +10 shares in A and −10 in B, cash 2,000. Client total 2,000 (the joint portfolio nets to 0 shares). The accounts sum to 3,000 with shorts at 0 (A 1,000 + B 0 + cash 2,000); this documented gap stays.
-- Real portfolio under #85: IBKR `currentValue` 3,043,720.33 vs 3,472,082.33, i.e. accounts + cash **428,365.32 below** the client total.
+- Real portfolio under #85, two separate gaps: accounts + cash (4,883,681.53) were **428,365.32 below** the client total (5,312,046.85); and the IBKR securities account alone (`currentValue` 3,043,720.33) was **428,362.00 below** its value under the 0 rule (3,472,082.33).
 
 **Why #85 was added.** To follow upstream: it values shorts negative on every path (`ClientSnapshot.java:123`, `PortfolioSnapshot.java:147-153`, `SecurityPosition.java:97-105`, `ClientSnapshotIterator.java:230`, `ClientPerformanceSnapshot.java:337,:353`, upstream master `237c3b4fe`).
 
