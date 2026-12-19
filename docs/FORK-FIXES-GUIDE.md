@@ -24,7 +24,7 @@ It explains every fix of this Epic that did **not** come from upstream. Each sec
 | 6 | MA oversell (G-C5, G-C8) | Yes | 1200 → 700; 80 → 480; not measured |
 | 7 | USD base-currency conversion (#75) | No for `/securities`, yes for daily | 1000 → 846.53 |
 | 8 | Daily: trade rate, shares held, no future | Yes | USD 95.13 etc.; not measured |
-| 9 | Daily: short covers | Yes | 10000 → 2000; real: −9,115 |
+| 9 | Daily: short covers | Yes | 10000 → 2000; real: same −9,115 as row 3 (not added) |
 | 10 | Daily: day rate, forex formula | Yes | 32.63 → 16.20; 0.02–0.06/day |
 | 11 | Daily: first day twice (G-C7) | Yes | 200 → 100 |
 | 12 | Daily: FIFO per portfolio (G-C2) | Yes | 1500 → 500 realized |
@@ -36,7 +36,7 @@ It explains every fix of this Epic that did **not** come from upstream. Each sec
 | 18 | Widget picks lines by type (G-F1) | Yes | 92 → 99; 69 → 39 |
 | 19 | Interest charges subtracted (G-F2) | Yes | 130 → 70; real −447 (Epic log) |
 | 20 | Cents kept (G-F4) | Yes | 12.99 → 12 → 12.99 |
-| 21 | Account series currency label (G-F5) | Yes | "800 USD" → 800 EUR |
+| 21 | Account series currency label (G-F5) | Yes | "846.53 USD" → 846.53 EUR |
 | 22 | Forex not double-counted (G-F10) | Yes | 2025: 6.64% → 5.63% |
 | 23 | `avgPricePerShare` 0 closed (CC-10) | Yes | Missing → 0 |
 | 24 | G-F6 negative shorts (#85, reverted #87) | No | Would have been −428,365.32 |
@@ -216,7 +216,7 @@ PRs: #66 INT-362, #70 INT-376, #71 INT-390, #72 INT-393, #75 INT-398, #77 INT-40
 
 **Is stable still affected?** Yes: `main:DailyCapitalGainsCalculation.java:224,:329`.
 
-**Effect on the real portfolio.** Not measured per fix. The Epic log reports since-inception −130.39 and the L1Y0 widget −17.26 gone on the canary, and daily forex matching. Which of the fixes removed which: **not verified**.
+**Effect on the real portfolio.** Not measured per fix. The Epic log also reports daily forex matching on the canary. The since-inception −130.39 and L1Y0 widget −17.26 gaps are not credited to these fixes: their cause is unproven (`UPSTREAM-SYNC-NOTES.md:132`; the working hypothesis is price timing during the Cross-check run, not a calculation fix).
 
 ## 9. Daily calculation: short covers
 
@@ -237,7 +237,7 @@ PRs: #66 INT-362, #70 INT-376, #71 INT-390, #72 INT-393, #75 INT-398, #77 INT-40
 
 **Is stable still affected?** Yes: `main:DailyCapitalGainsCalculation.java:231`.
 
-**Effect on the real portfolio.** −9,115 in total with item 3: short-cover attribution matches in every period (Epic log).
+**Effect on the real portfolio.** The same −9,115 as item 3 (one amount seen through two code paths, not added twice): short-cover attribution matches in every period (Epic log).
 
 ## 10. Daily calculation: each day at that day's rate, and daily forex with upstream's formula
 
@@ -474,9 +474,9 @@ Checked and **no change needed** (the fork delegates to the fixed core code, or 
 
 **What was wrong.** `/accounts/{id}/values` returned values converted to the base currency, but the response labelled them with the account's currency.
 
-**Example** (`ApiNumberGapsTest#accountValuesAreInTheBaseCurrency`): a 1,000 USD account in a EUR client at 1.25 USD per EUR.
-- Before: value 800 labelled "USD".
-- After: 800, with `valueCurrencyCode` = EUR next to the account's `currencyCode` = USD.
+**Example** (`ApiNumberGapsTest#accountValuesAreInTheBaseCurrency`): a 1,000 USD account in a EUR client; on 2015-01-09 the rate is 1.1813, so the value is 846.53 (the test asserts this). The 800 @ 1.25 figure is the hand example in `corner-cases.json` G-F5.
+- Before: value 846.53 labelled "USD".
+- After: 846.53, with `valueCurrencyCode` = EUR next to the account's `currencyCode` = USD.
 
 **Why this is right.** The values come from `AccountSnapshot#getFunds()`, which converts to the client's base currency, as upstream's `ClientSnapshot` does. pp-web's interest projection divides base-currency interest by these values, so the value stayed in the base currency and the label was fixed.
 
