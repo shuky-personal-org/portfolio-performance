@@ -1609,7 +1609,7 @@ public final class CrossCheckService
      * INT-430: "main's rule" here is main's % rule applied to the CANARY's
      * daily money arrays, not what stable serves. Stable's ClientIndex runs
      * main's own DailyCapitalGainsCalculation, which values every day's
-     * holding at the rate of the interval end (main L334), so its daily
+     * holding at the rate of the interval end (main L335), so its daily
      * unrealized money carries another currency part than the canary's (#71,
      * INT-398, INT-421: each day at that day's rate). The gap between what
      * stable serves and the canary therefore is (a) this row's gap (G-F10,
@@ -1665,7 +1665,7 @@ public final class CrossCheckService
         ctx.rows.compare(key, served, mainRule, RowCollector.NONE,
                         canaryRuleHolds ? ExpectedDeviation.ACCUMULATED_SPLIT_WITHOUT_FOREX : null,
                         String.format(Locale.US,
-                                        "fork: served (canary rule recomputed %.6f); upstream column: main's % rule recomputed over "
+                                        "fork: served (canary rule recomputed %.6f); upstream column: main's percentage rule recomputed over "
                                                         + "the CANARY's daily money series (not what stable serves: stable's own "
                                                         + "daily money has another currency part, INT-430); cause (a), the "
                                                         + "currency part counted twice, %+.4f pp%s",
