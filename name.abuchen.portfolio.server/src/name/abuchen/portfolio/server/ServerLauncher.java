@@ -5,6 +5,8 @@ import java.io.IOException;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -98,7 +100,7 @@ public class ServerLauncher implements IApplication
                 // Start the scheduled price and exchange rate update service
                 if (BackgroundJobs.allow("Scheduled price update job (ScheduledPriceUpdateService)"))
                     startScheduledPriceUpdateService();
-                else
+                else if ("on".equalsIgnoreCase(System.getenv("PP_ECB_REFRESH")))
                     startPassiveExchangeRateRefresh();
 
                 startRedisPriceListener();
@@ -270,7 +272,8 @@ public class ServerLauncher implements IApplication
     }
     
     /**
-     * Passive mode (PP_BACKGROUND_JOBS=off, the canary): the scheduled update is
+     * Passive mode (PP_BACKGROUND_JOBS=off) with PP_ECB_REFRESH=on (set only on
+     * the canary, not on offline scenario backends): the scheduled update is
      * off, so the exchange rate cache would freeze. Download the ECB rates read
      * only, once at startup and then hourly, into this backend's own cache.
      * Touches no portfolio file and no prices; stable is never involved.
@@ -278,8 +281,7 @@ public class ServerLauncher implements IApplication
     private void startPassiveExchangeRateRefresh()
     {
         PortfolioLog.info("💱 PASSIVE MODE: refreshing ECB exchange rates only (own cache, hourly)");
-        java.util.concurrent.ScheduledExecutorService executor = java.util.concurrent.Executors
-                        .newSingleThreadScheduledExecutor(r -> {
+        ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(r -> {
                             Thread t = new Thread(r, "pp-passive-ecb-refresh");
                             t.setDaemon(true);
                             return t;
