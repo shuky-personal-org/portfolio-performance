@@ -4731,7 +4731,7 @@
               "REPORTING_PERIOD": "F2025-01-01_2025-01-31",
               "LAYOUT": "FULL"
             },
-            "read": "the category line \"Currency gains\" (FOREX_CAPITAL_GAINS) of the FULL widget (index 0); rawValue is in cents (20000 = 200.00 EUR); the RELEVANT widget (index 1) must show the same line and a footer that adds up (initial 0 + transfers 800 + forex 200 = 1000)"
+            "read": "the category line \"Forex Capital Gains\" (FOREX_CAPITAL_GAINS, Messages.ColumnForexCapitalGains) of the FULL widget (index 0); rawValue is in cents (20000 = 200.00 EUR); the RELEVANT widget (index 1) must show the same line and a footer that adds up (initial 0 + transfers 800 + forex 200 = 1000)"
           },
           "served_by": "PerformanceCalculationWidgetData"
         }
