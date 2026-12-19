@@ -580,6 +580,8 @@ Example (fixture, 2015-01-13, USD security with a moving rate): main's rule 205.
 
 **Where.** `api/crosscheck/MainRuleDaily.java` (the faithful copy of main's rule with a switch per cause), `api/crosscheck/CrossCheckService.java` (`dailyVsRange`), `uitests/.../DailyVsRangeCausesTest`.
 
+INT-437: the section also runs for YTD (Dec 31 of last year to today), for realized, unrealized and total, with rows prefixed `YTD `; a residual above 1 unit shows as a mismatch.
+
 **Is stable still affected?** Yes, this is how stable behaves; the canary is not affected.
 
 **Effect on the real portfolio.** The split for 01-16, 05-08 and the end date is **not measured yet**; it comes from one `areas=dailyVsRange` Cross-check run on the canary. Realized +585 is G-C7 (§11).

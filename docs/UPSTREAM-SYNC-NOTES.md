@@ -105,6 +105,7 @@ On stable the daily-accumulated unrealized of the Mobile 'Statement of Assets - 
 | 01-13 | 205.43 | -33.38 | -36.05 | +85.96 | -9.73 | +31.36 | 0.00 | 243.59 | 0.00 |
 | 01-16 (end) | 293.33 | 0.00 | -47.52 | +108.91 | -21.21 | +31.36 | -11.47 | 353.40 | 0.00 |
 
+- **YTD (INT-437):** the same section also runs for the YTD window (Dec 31 of last year .. today) for realized, unrealized and total, at the 13 even dates plus Jan 1, Jan 2 and the end. Rows are prefixed `YTD <series>: ...`; `MainRuleDaily` also copies main's `processRealizedGains` (proceeds minus relieved FIFO cost, unmatched sale part as short gain, cover cost as a loss with e2). A residual above 1 unit is a mismatch noted "NOT EXPLAINED", never waived. No new cause was added; G-C7 covers Dec 31.
 - **Real portfolio:** not measured yet. It needs one `crosscheck?areas=dailyVsRange` run on the canary; the split of 01-16, 05-08 and the end date is then in the section's rows. Realized +585 is G-C7 (see `FORK-FIXES-GUIDE.md` §11).
 
 ## Cross-check endpoint (INT-395, EP-11 R11, canary only)
