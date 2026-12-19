@@ -79,7 +79,19 @@ public enum ExpectedDeviation
     ACCUMULATED_SPLIT_WITHOUT_FOREX("Fork accumulated split (G-F10, INT-406 a4a5dc4dd, INT-426): the unrealized and realized "
                     + "TTWROR parts exclude their currency part, which the forex part reports; main's rule counted it twice "
                     + "(in the part and in forex). The reference is main's % rule over the canary's money, not stable's served value (INT-430). The unrealized % then moves with the capitalGains money line; the "
-                    + "realized money line still contains its currency part (open decision)");
+                    + "realized money line still contains its currency part (open decision)"),
+
+    /**
+     * INT-434: stable's daily-accumulated unrealized (main's
+     * DailyCapitalGainsCalculation) sits below its own range value. 'Expected'
+     * only when main's rule plus the listed causes, switched to the canary's
+     * behaviour one at a time, reproduces the canary's range value within 1
+     * unit (the residual).
+     */
+    DAILY_VS_RANGE_STABLE_RULE("Stable's daily-accumulated unrealized (main's DailyCapitalGainsCalculation) differs from the "
+                    + "range value by the listed causes (INT-434): the interval-end exchange rate (main :335 vs upstream-sync :585), "
+                    + "G-C7, G-C2 per-portfolio FIFO, G-C3 order, the recorded transaction rate, short covers and shares held; the "
+                    + "canary's daily accumulation equals its range value; the residual after the causes is within 1 unit");
 
     private final String reason;
 
