@@ -293,9 +293,10 @@ public final class CrossCheckService
         Set<String> answer = new LinkedHashSet<>();
         for (String area : requested)
         {
-            String a = area.trim().toLowerCase();
-            if (!AREAS.contains(a))
-                throw new IllegalArgumentException("Unknown area: " + area + " (known: " + AREAS + ")");
+            // case-insensitive: the ids are camel case since 'dailyVsRange'
+            String a = AREAS.stream().filter(known -> known.equalsIgnoreCase(area.trim())).findFirst()
+                            .orElseThrow(() -> new IllegalArgumentException(
+                                            "Unknown area: " + area + " (known: " + AREAS + ")"));
             answer.add(a);
         }
         return answer;
