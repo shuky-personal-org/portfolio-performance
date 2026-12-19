@@ -431,6 +431,7 @@ public class CrossCheckScenariosTest
         // spaced dates plus January 1 and 2 and the end when they are not among them
         long ytdRows = section.stream().filter(r -> r.getField().startsWith("YTD ")).count();
         assertThat(describe(rows), ytdRows % 6, is(0L));
+        assertThat(describe(rows), ytdRows > 0, is(true));
         assertThat(describe(rows), section.size() - ytdRows, is(26L));
         assertThat(describe(withStatus(rows, CrossCheckRow.MISMATCH, CrossCheckRow.ERROR)),
                         withStatus(rows, CrossCheckRow.MISMATCH, CrossCheckRow.ERROR).size(), is(0));

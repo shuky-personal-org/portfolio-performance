@@ -156,31 +156,6 @@ final class MainRuleDaily
         this.on.addAll(switchedToCanary);
     }
 
-    /**
-     * The accumulated unrealized gains (all securities, forex included) on
-     * the given days, in the term currency's smallest unit.
-     */
-    Map<LocalDate, Long> accumulatedUnrealized(Set<LocalDate> sampleDays)
-    {
-        Map<LocalDate, Long> answer = new LinkedHashMap<>();
-        accumulated(sampleDays).forEach((day, v) -> answer.put(day, v[1]));
-        return answer;
-    }
-
-    /**
-     * The accumulated realized gains (all securities) on the given days, as
-     * main's DailyCapitalGainsCalculation#processRealizedGains books them
-     * (YTD, INT-437): the sale's proceeds against the relieved FIFO cost, the
-     * unmatched part of a sale as a short sale's gain, and (with the canary's
-     * short handling) the cost of a covering purchase as a loss.
-     */
-    Map<LocalDate, Long> accumulatedRealized(Set<LocalDate> sampleDays)
-    {
-        Map<LocalDate, Long> answer = new LinkedHashMap<>();
-        accumulated(sampleDays).forEach((day, v) -> answer.put(day, v[0]));
-        return answer;
-    }
-
     /** per sample day: [0] realized, [1] unrealized, in the term currency's smallest unit */
     Map<LocalDate, long[]> accumulated(Set<LocalDate> sampleDays)
     {
