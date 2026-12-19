@@ -908,6 +908,19 @@ public final class CrossCheckService
                         toDouble(dto.getUnrealizedGainsYTD()), toDouble(dto.getUnrealizedGainsYTDSecurityCurrency()),
                         upBaseYtd, upSecYtd, sameCurrency, periodShorts.ytd().get(security),
                         periodShorts.ytdInterval());
+        // INT-438: a security without a quote today is served its last trading
+        // day's move; compare it with upstream's engine over that window
+        Interval ownDay = SecurityPerformanceSnapshotCacheService.dailyInterval(security, ctx.today);
+        if (!ownDay.equals(periodShorts.dayInterval()))
+        {
+            periodGainRows(ctx, new Key(key.area(), key.itemUuid(), key.itemName(), null, "DAILY"), security,
+                            toDouble(dto.getUnrealizedGainsDaily()),
+                            toDouble(dto.getUnrealizedGainsDailySecurityCurrency()),
+                            LazySecurityPerformanceSnapshot.create(ctx.client, ctx.converter, ownDay),
+                            LazySecurityPerformanceSnapshot.create(ctx.client, ctx.converter, ownDay, false),
+                            sameCurrency, ShortActivity.analyze(ctx.client, ownDay).get(security), ownDay);
+            return;
+        }
         periodGainRows(ctx, new Key(key.area(), key.itemUuid(), key.itemName(), null, "DAILY"), security,
                         toDouble(dto.getUnrealizedGainsDaily()),
                         toDouble(dto.getUnrealizedGainsDailySecurityCurrency()), upBaseDay, upSecDay, sameCurrency,
