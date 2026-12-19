@@ -66,6 +66,10 @@ public class PerformanceIndex
     protected double[] accumulatedRealizedCapitalGains;
     protected double[] accumulatedForexGains;
     protected double[] accumulatedEarnings;
+    protected double[] accumulatedFeesAndTaxes;
+    protected long[] feesAndTaxesChange;
+    protected long[] cashForexGains;
+    protected long[] feesAndTaxesMoney;
 
     private Drawdown drawdown;
     private Volatility volatility;
@@ -201,11 +205,7 @@ public class PerformanceIndex
      */
     public double getFinalAccumulatedUnrealizedCapitalGainsAnnualizedPercentage()
     {
-        double accumulatedPercentage = getFinalAccumulatedUnrealizedCapitalGainsPercentage();
-        long days = getActualInterval().getDays();
-        if (days <= 0)
-            return 0;
-        return Math.pow(1 + accumulatedPercentage, 365d / ((double) days)) - 1;
+        return getFinalAccumulatedUnrealizedCapitalGainsPercentage() * splitAnnualizationFactor();
     }
 
     /**
@@ -222,11 +222,7 @@ public class PerformanceIndex
      */
     public double getFinalAccumulatedRealizedCapitalGainsAnnualizedPercentage()
     {
-        double accumulatedPercentage = getFinalAccumulatedRealizedCapitalGainsPercentage();
-        long days = getActualInterval().getDays();
-        if (days <= 0)
-            return 0;
-        return Math.pow(1 + accumulatedPercentage, 365d / ((double) days)) - 1;
+        return getFinalAccumulatedRealizedCapitalGainsPercentage() * splitAnnualizationFactor();
     }
 
     /**
@@ -239,7 +235,8 @@ public class PerformanceIndex
     }
 
     /**
-     * Returns the final accumulated performance value for forex gains (realized + unrealized).
+     * Returns the final accumulated performance value for forex gains (realized + unrealized,
+     * and since INT-439 the currency gains on foreign-currency cash).
      */
     public double getFinalAccumulatedForexGainsPercentage()
     {
@@ -252,11 +249,7 @@ public class PerformanceIndex
      */
     public double getFinalAccumulatedForexGainsAnnualizedPercentage()
     {
-        double accumulatedPercentage = getFinalAccumulatedForexGainsPercentage();
-        long days = getActualInterval().getDays();
-        if (days <= 0)
-            return 0;
-        return Math.pow(1 + accumulatedPercentage, 365d / ((double) days)) - 1;
+        return getFinalAccumulatedForexGainsPercentage() * splitAnnualizationFactor();
     }
 
     /**
@@ -264,11 +257,81 @@ public class PerformanceIndex
      */
     public double getFinalAccumulatedEarningsAnnualizedPercentage()
     {
-        double accumulatedPercentage = getFinalAccumulatedEarningsPercentage();
+        return getFinalAccumulatedEarningsPercentage() * splitAnnualizationFactor();
+    }
+
+    /**
+     * Returns the final accumulated performance value for fees and taxes: the
+     * part of each day's change that the other four parts do not carry (all
+     * fees and taxes, plus rounding, see ClientIndex#calculateAccumulatedSplit).
+     * With it the five parts add up to {@link #getFinalAccumulatedPercentage()}.
+     */
+    public double getFinalAccumulatedFeesAndTaxesPercentage()
+    {
+        return accumulatedFeesAndTaxes != null && accumulatedFeesAndTaxes.length > 0
+                        ? accumulatedFeesAndTaxes[accumulatedFeesAndTaxes.length - 1] : 0;
+    }
+
+    /**
+     * Returns the annualized accumulated performance value for fees and
+     * taxes (see {@link #splitAnnualizationFactor()}).
+     */
+    public double getFinalAccumulatedFeesAndTaxesAnnualizedPercentage()
+    {
+        return getFinalAccumulatedFeesAndTaxesPercentage() * splitAnnualizationFactor();
+    }
+
+    /**
+     * The money change per day of the fees and taxes part (index 0 is the
+     * reference day, 0); null if the index has no split.
+     */
+    public long[] getFeesAndTaxesChange()
+    {
+        return feesAndTaxesChange;
+    }
+
+    /**
+     * INT-439: the currency gains on foreign-currency cash per day (in the
+     * forex part since the user decision of 2026-12-20); null if the index
+     * has no split.
+     */
+    public long[] getCashForexGains()
+    {
+        return cashForexGains;
+    }
+
+    /**
+     * INT-439: the fees and taxes per day as the FEES and TAXES money lines
+     * count them (a cost is positive): {@link #getFees()} +
+     * {@link #getTaxes()} + the fee units of interest. The fees and taxes
+     * part's money ({@link #getFeesAndTaxesChange()}) is minus this, up to
+     * rounding; null if the index has no split.
+     */
+    public long[] getFeesAndTaxesMoney()
+    {
+        return feesAndTaxesMoney;
+    }
+
+    /**
+     * INT-439: the annualized parts are the parts scaled by
+     * {@code totalAnnualized / total}, so they add up to
+     * {@link #getFinalAccumulatedAnnualizedPercentage()} exactly as the parts
+     * add up to the total. Annualizing each part on its own
+     * ({@code (1 + part)^(365 / days) - 1}) does not add up, because the
+     * power is not linear. When the total is (close to) 0 the factor is the
+     * limit of the ratio, {@code 365 / days}; for an index without days it is
+     * 0 (as before).
+     */
+    public double splitAnnualizationFactor()
+    {
         long days = getActualInterval().getDays();
         if (days <= 0)
             return 0;
-        return Math.pow(1 + accumulatedPercentage, 365d / ((double) days)) - 1;
+        double total = getFinalAccumulatedPercentage();
+        if (Math.abs(total) < 1e-12)
+            return 365d / days;
+        double factor = getFinalAccumulatedAnnualizedPercentage() / total;
+        return Double.isFinite(factor) ? factor : 0;
     }
 
     public double[] getDeltaPercentage()
@@ -450,7 +513,9 @@ public class PerformanceIndex
     }
 
     /**
-     * The fork's accumulated TTWROR split (ClientIndex): each component is
+     * Main's accumulated TTWROR split (ClientIndex on main, and the canary
+     * before INT-439, which now uses
+     * {@link #growthWeighted(long[], long[], long[], double[])}): each component is
      * chain-linked on its own over the days of the index. On day i the
      * component returns {@code change[i] / (totals[i - 1] + inbound[i])};
      * a day without a positive base keeps the previous value. Index 0 is the
@@ -479,6 +544,43 @@ public class PerformanceIndex
             {
                 result[index] = result[index - 1];
             }
+        }
+        return result;
+    }
+
+    /**
+     * INT-439: the fork's accumulated TTWROR split (ClientIndex), growth
+     * weighted. On day d the part returns
+     * {@code r(d) = change[d] / (totals[d - 1] + inbound[d])}, the same base
+     * as the total's daily return, and it adds {@code r(d)} weighted by the
+     * growth of the total so far:
+     * {@code result[d] = result[d - 1] + r(d) * (1 + accumulated[d - 1])}.
+     * If the parts' money changes add up to the day's change, their r(d) add
+     * up to the total's daily return, and the weighted sum telescopes:
+     * {@code sum over d of delta(d) * (1 + acc(d - 1)) = acc(last)}. So the
+     * parts add up to the total exactly (to floating precision) for every
+     * period. A day with a base of 0 adds nothing (the total's daily return
+     * is 0 then too, see ClientIndex#calculate).
+     *
+     * @param change
+     *            the money change of the part per day (index 0 ignored)
+     * @param totals
+     *            the valuation per day ({@link #getTotals()})
+     * @param inbound
+     *            the inbound transferals per day
+     *            ({@link #getInboundTransferals()})
+     * @param accumulated
+     *            the total's accumulated TTWROR per day
+     *            ({@link #getAccumulatedPercentage()})
+     */
+    public static double[] growthWeighted(long[] change, long[] totals, long[] inbound, double[] accumulated)
+    {
+        var result = new double[totals.length];
+        for (int index = 1; index < totals.length; index++)
+        {
+            long base = totals[index - 1] + inbound[index];
+            double r = base != 0 ? (double) change[index] / (double) base : 0;
+            result[index] = result[index - 1] + r * (1 + accumulated[index - 1]);
         }
         return result;
     }

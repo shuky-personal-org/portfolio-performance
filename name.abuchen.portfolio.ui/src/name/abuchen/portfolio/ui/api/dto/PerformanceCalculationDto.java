@@ -215,6 +215,17 @@ public class PerformanceCalculationDto {
         @JsonProperty("earningsAnnualized")
         private double earningsAnnualized;
         
+        /**
+         * INT-439: fees, taxes and the rest of the day changes no other part
+         * carries; with it the five parts add up to {@link #total} (and the
+         * annualized parts to {@link #totalAnnualized}).
+         */
+        @JsonProperty("feesAndTaxes")
+        private double feesAndTaxes;
+        
+        @JsonProperty("feesAndTaxesAnnualized")
+        private double feesAndTaxesAnnualized;
+        
         public AccumulatedPerformanceDto() {}
         
         public double getTotal() {
@@ -279,6 +290,22 @@ public class PerformanceCalculationDto {
         
         public void setEarningsAnnualized(double earningsAnnualized) {
             this.earningsAnnualized = earningsAnnualized;
+        }
+        
+        public double getFeesAndTaxes() {
+            return feesAndTaxes;
+        }
+        
+        public void setFeesAndTaxes(double feesAndTaxes) {
+            this.feesAndTaxes = feesAndTaxes;
+        }
+        
+        public double getFeesAndTaxesAnnualized() {
+            return feesAndTaxesAnnualized;
+        }
+        
+        public void setFeesAndTaxesAnnualized(double feesAndTaxesAnnualized) {
+            this.feesAndTaxesAnnualized = feesAndTaxesAnnualized;
         }
         
         public double getForexGains() {

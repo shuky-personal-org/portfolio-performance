@@ -269,6 +269,39 @@ public class CrossCheckScenariosTest
                         .anyMatch(r -> CrossCheckRow.EXPECTED.equals(r.getStatus()) && r.getReason()
                                         .startsWith(ExpectedDeviation.ACCUMULATED_SPLIT_WITHOUT_FOREX.getReason())),
                         is(true));
+
+        // INT-439: with currency gains the five parts add up to the total
+        assertPartsSumRowsMatch(rows);
+    }
+
+    /**
+     * INT-439: every period has a 'parts sum = total' and an annualized
+     * 'parts sum = totalAnnualized' row, and each one matches
+     * (|parts - total| <= 1e-9); the fees and taxes part has its rows and
+     * its money matches -(fees + taxes).
+     */
+    private static void assertPartsSumRowsMatch(List<CrossCheckRow> rows)
+    {
+        var sums = rows.stream().filter(r -> "accumulated parts sum = total".equals(r.getField())).toList();
+        var annualized = rows.stream()
+                        .filter(r -> "accumulated annualized parts sum = totalAnnualized".equals(r.getField()))
+                        .toList();
+        assertThat(describe(rows), sums.isEmpty(), is(false));
+        assertThat(describe(rows), annualized.size(), is(sums.size()));
+        for (CrossCheckRow row : sums)
+            assertThat(row.toString(), row.getStatus(), is(CrossCheckRow.MATCH));
+        for (CrossCheckRow row : annualized)
+            assertThat(row.toString(), row.getStatus(), is(CrossCheckRow.MATCH));
+        assertThat(describe(rows), rows.stream().filter(r -> "accumulated.feesAndTaxes".equals(r.getField())).count(),
+                        is((long) sums.size()));
+
+        // INT-439 (2026-12-20): the fees and taxes part's money is minus the
+        // fees and taxes money lines within 1 unit (cash currency gains are
+        // in forex)
+        var money = rows.stream().filter(r -> "feesAndTaxes money = -(fees + taxes)".equals(r.getField())).toList();
+        assertThat(describe(rows), money.size(), is(sums.size()));
+        for (CrossCheckRow row : money)
+            assertThat(row.toString(), row.getStatus(), is(CrossCheckRow.MATCH));
     }
 
     private static List<CrossCheckRow> accumulatedSplitRows(List<CrossCheckRow> rows)
@@ -313,6 +346,8 @@ public class CrossCheckScenariosTest
         assertThat(describe(rows), accumulatedRows.size() >= 4, is(true));
         for (CrossCheckRow row : accumulatedRows)
             assertThat(row.toString(), row.getStatus(), is(CrossCheckRow.MATCH));
+        // INT-439: with a short cover the five parts add up to the total too
+        assertPartsSumRowsMatch(rows);
         var errors = withStatus(rows, CrossCheckRow.ERROR);
         assertThat(describe(errors), errors.isEmpty(), is(true));
     }

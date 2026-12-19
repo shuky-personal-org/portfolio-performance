@@ -37,12 +37,12 @@ It explains every fix of this Epic that did **not** come from upstream. Each sec
 | 19 | Interest charges subtracted (G-F2) | Yes | 130 → 70; real −447 (Epic log) |
 | 20 | Cents kept (G-F4) | Yes | 12.99 was served as 12; now 12.99 |
 | 21 | Account series currency label (G-F5) | Yes | 846.53 (rate 1.1813) labelled "USD" → labelled EUR |
-| 22 | Forex not double-counted (G-F10) | Yes | 2025: 6.64% → 5.63% |
+| 22 | Forex not double-counted (G-F10); parts add up to the total (INT-439) | Yes | 2025: 6.64% → 5.63%; example parts 4.603% → 4.430% = total |
 | 23 | `avgPricePerShare` 0 closed (CC-10) | Yes | Missing → 0 |
 | 24 | G-F6 negative shorts (#85, reverted #87) | No | Under #85 accounts + cash were 428,365.32 below the client total |
 | 25 | Diagnostic: stable daily chart vs its range, split by cause (INT-434) | Yes (stable only) | Gap -25k to -360k; split on the canary run, not measured yet |
 
-PRs: #66 INT-362, #70 INT-376, #71 INT-390, #72 INT-393, #75 INT-398, #77 INT-403, #78 INT-402, #80 INT-404, #81 INT-406, #82 INT-407, #83 INT-409, #84 INT-411, #85 INT-422, #86 INT-421, #87 INT-424, #88 INT-426.
+PRs: #66 INT-362, #70 INT-376, #71 INT-390, #72 INT-393, #75 INT-398, #77 INT-403, #78 INT-402, #80 INT-404, #81 INT-406, #82 INT-407, #83 INT-409, #84 INT-411, #85 INT-422, #86 INT-421, #87 INT-424, #88 INT-426, INT-439 (this PR).
 
 ---
 
@@ -500,7 +500,7 @@ Checked and **no change needed** (the fork delegates to the fixed core code, or 
 - Before: unrealized 25% + forex 25%.
 - After: unrealized 0% + forex 25%.
 
-**Why this is right.** Upstream has only the total TTWROR and no split, so there is no upstream rule. The `/performanceCalculation` `CAPITAL_GAINS` money line already excludes the currency part. Owner's decision: none recorded. The question "should the parts add up to the total?" is **open** (asked 2026-12-19, no answer in the repo).
+**Why this is right.** Upstream has only the total TTWROR and no split, so there is no upstream rule. The `/performanceCalculation` `CAPITAL_GAINS` money line already excludes the currency part. Owner's decision (2026-12-19): **the parts must add up exactly to the total** (INT-439, below).
 
 **Where.**
 - Canary `core/snapshot/ClientIndex.java:112-140` `calculateAccumulatedSplit` (unrealized and realized minus their forex part).
@@ -523,6 +523,39 @@ The split is path dependent (the order stable → recompute → canary is the on
 
 Why (b): the Cross-check recompute applies main's % rule to the **canary's** daily arrays. Stable's `ClientIndex` runs main's own `DailyCapitalGainsCalculation`, which values every day's holding at the exchange rate of the **interval end** (`main:DailyCapitalGainsCalculation.java:335`, `converter.convert(interval.getEnd(), ...)`). For a position held at the interval start, its daily unrealized money therefore has the whole currency move on the first day (index 0, which the % loop skips) and none after. The canary values each day at that day's rate (`DailyCapitalGainsCalculation.java:585`, `currentDate`), so its daily unrealized carries the currency part day by day, and (a) then removes it. Test: `ClientIndexUnrealizedSplitCausesTest` (a faithful copy of main's formulas on a moving-rate scenario: stable 0%, main's rule on canary money above 3%, canary 0%).
 - Open: the realized % moves too (multi-year realized −1.41 pp seen); it is fully explained by G-F10 plus short covers (Deep compare 2026-12-19 13:30), so only unrealized needed this correction.
+
+### 22b. The parts add up exactly to the total (INT-439, canary only)
+
+**What was wrong.** Even without the double count, the parts did not add up to the total, for two reasons: fees and taxes lower the total but no part carried them, and each part was chain-linked on its own, so the cross terms of compounding were lost.
+
+**What changed.**
+- A fifth part, **fees & taxes** (`accumulatedPerformance.feesAndTaxes`, `feesAndTaxesAnnualized`; new fields, nothing removed or renamed). Per day it is the day's change minus the other four parts: all fees and taxes, plus only rounding and the gap between a trade's recorded exchange rate and the day rate.
+- **Forex includes the currency gains on cash** (user decision 2026-12-20): a foreign-currency account's balance gains or loses with the rate each day, and a transfer between currencies gains or loses the difference to the day rate. Before this, those gains sat in fees & taxes.
+- **Earnings are gross**: dividends and interest before their fees and taxes, as the Earnings money line. Their fees and taxes are in fees & taxes.
+- Every part is **growth weighted**: each day's part % is multiplied by how much the total has grown so far, `part += r(d) × (1 + total so far)`. Then Σ parts = total, exactly, for every period.
+- Annualized parts: each part × `totalAnnualized / total` (if the total is 0: × 365 / days). They add up to `totalAnnualized`.
+- Total %, annualized total % and every money amount are unchanged.
+
+**Example** (the worked example, USD base, one EUR stock, start 1,000; `ClientIndexAccumulatedPartsSumTest#workedExampleAddsUpTo4430`). Day 1: price +20, currency +10. Day 2 (start 1,030): price +10.30, dividend 6, fee 2. Total 4.430%.
+
+| Part | Before (canary, chain-linked) | After (growth weighted) |
+|---|---|---|
+| unrealized | 3.020% | 3.030% |
+| realized | 0.000% | 0.000% |
+| forex | 1.000% | 1.000% |
+| earnings | 0.583% | 0.600% |
+| fees & taxes | (none) | −0.200% |
+| **sum** | **4.603%** | **4.430%** = total |
+
+**Why this is right.** Upstream has no split, so there is no upstream rule. The owner asked for parts that add up (2026-12-19). Growth weighting is the standard way to make additive contributions of a compounded return (each day's contribution is measured in start-of-period money).
+
+**Where.** Canary `core/snapshot/ClientIndex.java` `calculateAccumulatedSplit`; `core/snapshot/PerformanceIndex.java` `growthWeighted`, `splitAnnualizationFactor`, `getFinalAccumulatedFeesAndTaxes[Annualized]Percentage`, `getCashForexGains`, `getFeesAndTaxesMoney`; `ClientIndex#calculateCashForexGains`; API `PerformanceCalculationDto.AccumulatedPerformanceDto`, `PortfolioController`. Cross-check rows `accumulated parts sum = total`, `accumulated annualized parts sum = totalAnnualized` (match when |Σ parts − total| ≤ 1e-9), `accumulated.feesAndTaxes`, `feesAndTaxes money = -(fees + taxes)` (match within 1 unit). Tests: `ClientIndexAccumulatedPartsSumTest`, `CrossCheckScenariosTest`.
+
+**Is stable still affected?** Yes: `main:ClientIndex.java:124-157` chain-links four parts and has no fees & taxes part. On the parity page and in Deep compare every part % differs between stable and canary now (the linking), in addition to G-F10 and the daily forex fixes; the money amounts stay equal.
+
+**Cash currency gains (decided 2026-12-20).** On the USD/TWD portfolio the currency gains on cash count in forex, so "fees & taxes" means fees and taxes. The Cross-check row `feesAndTaxes money = -(fees + taxes)` checks this per period within 1 unit; its note shows the small rest (rounding, trade rates) and the cash currency gains in forex next to the `cashCurrencyGains` money line.
+
+**Example with cash** (`ClientIndexAccumulatedPartsSumTest#cashInForeignCurrencyCountsInForex`): a EUR portfolio holding only 1,000 USD in cash, 2015-01-02 to 2015-01-16, EUR/USD from 1.2043 to 1.1588. Value 830.36 → 862.96 EUR, total 862.96 / 830.36 − 1 = 3.926%; forex 3.926%, every other part 0, fees & taxes 0.
 
 ## 23. `avgPricePerShare` is 0 for a closed position (CC-10)
 
