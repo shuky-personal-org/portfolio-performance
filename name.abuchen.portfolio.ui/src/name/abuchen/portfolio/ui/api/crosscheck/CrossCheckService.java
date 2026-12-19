@@ -1286,8 +1286,8 @@ public final class CrossCheckService
                     ctx.rows.noUpstreamEquivalent(key.withField("accumulated.earnings"), acc.getEarnings(),
                                     "fork-only TTWROR split (ClientIndex)");
                     ctx.rows.noUpstreamEquivalent(key.withField("accumulated.feesAndTaxes"), acc.getFeesAndTaxes(),
-                                    "fork-only TTWROR split (ClientIndex): fees, taxes and the rest of the day "
-                                                    + "changes no other part carries (INT-439)");
+                                    "fork-only TTWROR split (ClientIndex): fees and taxes, plus rounding "
+                                                    + "(INT-439; cash currency gains are in forex)");
                     accumulatedSplitRows(ctx, key, acc, forkIndex, dto);
                 }
 
@@ -1624,6 +1624,9 @@ public final class CrossCheckService
     /** INT-439: the parts must add up to the total within this */
     static final double PARTS_SUM_TOLERANCE = 1e-9;
 
+    /** INT-439: the fees and taxes part's money matches the money lines within 1 unit */
+    static final double FEES_AND_TAXES_MONEY_TOLERANCE = 1.0;
+
     /**
      * INT-426: the accumulated split against main's rule. Upstream has no
      * split (only the total TTWROR), so the reference is main's money rule
@@ -1717,22 +1720,27 @@ public final class CrossCheckService
                                                         + "max(1, |totalAnnualized|); parts - total = %.3e",
                                         partsAnnualized - acc.getTotalAnnualized()));
 
-        // what the fees and taxes part carries, in money
+        // INT-439 (user decision 2026-12-20): the fees and taxes part holds
+        // only fees and taxes; the cash currency gains are in forex
         long[] feesAndTaxesChange = index.getFeesAndTaxesChange();
         if (feesAndTaxesChange != null && dto != null)
         {
             double partMoney = sumFromSecond(feesAndTaxesChange) / Values.Amount.divider();
             double fees = rawValue(dto.getFees());
             double taxes = rawValue(dto.getTaxes());
-            double cash = rawValue(dto.getCashCurrencyGains());
-            ctx.rows.noUpstreamEquivalent(key.withField("accumulated.feesAndTaxes money (day changes no other part carries)"),
-                            partMoney,
+            double ownFeesAndTaxes = sumFromSecond(index.getFeesAndTaxesMoney()) / Values.Amount.divider();
+            double cashForex = sumFromSecond(index.getCashForexGains()) / Values.Amount.divider();
+            ctx.rows.compareAbsolute(key.withField("feesAndTaxes money = -(fees + taxes)"), partMoney,
+                            -(fees + taxes), FEES_AND_TAXES_MONEY_TOLERANCE,
                             String.format(Locale.US,
-                                            "fork-only (INT-439): the money behind accumulated.feesAndTaxes; money lines "
-                                                            + "of the period: fees %.2f, taxes %.2f, cash currency gains "
-                                                            + "%.2f; the fees and taxes netted into a trade or a dividend "
-                                                            + "are in the other parts already",
-                                            fees, taxes, cash));
+                                            "fork: the money behind accumulated.feesAndTaxes (the day changes no "
+                                                            + "other part carries, INT-439); upstream column: minus the "
+                                                            + "fees %.2f and taxes %.2f money lines; match within 1 unit; "
+                                                            + "the index's own fees and taxes %.2f (rest %.2f: rounding "
+                                                            + "and trade rates); cash currency gains in the forex part "
+                                                            + "%.2f (money line cashCurrencyGains %.2f)",
+                                            fees, taxes, ownFeesAndTaxes, partMoney + ownFeesAndTaxes, cashForex,
+                                            rawValue(dto.getCashCurrencyGains())));
         }
     }
 

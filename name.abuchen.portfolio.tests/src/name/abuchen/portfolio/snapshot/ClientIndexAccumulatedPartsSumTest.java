@@ -9,6 +9,7 @@ import static org.hamcrest.Matchers.not;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
 
@@ -18,6 +19,7 @@ import name.abuchen.portfolio.junit.AccountBuilder;
 import name.abuchen.portfolio.junit.PortfolioBuilder;
 import name.abuchen.portfolio.junit.SecurityBuilder;
 import name.abuchen.portfolio.junit.TestCurrencyConverter;
+import name.abuchen.portfolio.model.AccountTransferEntry;
 import name.abuchen.portfolio.model.Client;
 import name.abuchen.portfolio.model.PortfolioTransaction;
 import name.abuchen.portfolio.model.Transaction.Unit;
@@ -89,17 +91,17 @@ public class ClientIndexAccumulatedPartsSumTest
         double annualized = index.getFinalAccumulatedAnnualizedPercentage();
         assertThat(label, partsSumAnnualized(index), closeTo(annualized, EXACT * Math.max(1, Math.abs(annualized))));
 
-        // the five money changes add up to each day's change
-        long[] totals = index.getTotals();
-        long[] fees = index.getFeesAndTaxesChange();
-        for (int i = 1; i < totals.length; i++)
-        {
-            long dayChange = totals[i] + index.getOutboundTransferals()[i] - totals[i - 1]
-                            - index.getInboundTransferals()[i];
-            long parts = index.getUnrealizedCapitalGains()[i] + index.getRealizedCapitalGains()[i]
-                            + index.getDividends()[i] + index.getInterest()[i] + fees[i];
-            assertThat(label + " day " + i, parts, is(dayChange));
-        }
+        // INT-439 (2026-12-20): the fees and taxes part holds only fees and
+        // taxes; what is left over (rounding, trade rates) is at most 1e-6
+        // of the portfolio
+        long[] change = index.getFeesAndTaxesChange();
+        long[] money = index.getFeesAndTaxesMoney();
+        var rest = new long[change.length];
+        for (int i = 1; i < change.length; i++)
+            rest[i] = change[i] + money[i];
+        double restPart = last(PerformanceIndex.growthWeighted(rest, index.getTotals(),
+                        index.getInboundTransferals(), index.getAccumulatedPercentage()));
+        assertThat(label + " rest in fees and taxes", Math.abs(restPart), lessThan(1e-6));
     }
 
     private static PerformanceIndex index(Client client, CurrencyConverter converter, String start, String end)
@@ -161,7 +163,8 @@ public class ClientIndexAccumulatedPartsSumTest
 
     /**
      * Cash only, a fee and a tax in the period, nothing else moves: the
-     * whole (negative) total is the fees and taxes part.
+     * whole (negative) total is the fees and taxes part. -100 / 10,000 = -1%,
+     * then -50 / 9,900 weighted by 0.99 = -0.5%: -1.5%.
      */
     @Test
     public void periodWithFeesAndTaxesOnly()
@@ -182,6 +185,7 @@ public class ClientIndexAccumulatedPartsSumTest
         assertThat(index.getFinalAccumulatedForexGainsPercentage(), is(0.0));
         assertThat(index.getFinalAccumulatedEarningsPercentage(), is(0.0));
         assertThat(Arrays.stream(index.getFeesAndTaxesChange()).sum(), is(Values.Amount.factorize(-150)));
+        assertThat(Arrays.stream(index.getFeesAndTaxesMoney()).sum(), is(Values.Amount.factorize(150)));
         assertPartsAddUp(index);
     }
 
@@ -320,6 +324,77 @@ public class ClientIndexAccumulatedPartsSumTest
         assertThat(index.getFinalAccumulatedPercentage(), closeTo(0, 1e-12));
         assertThat(index.getFinalAccumulatedEarningsPercentage(), closeTo(0.01, 1e-12));
         assertThat(index.getFinalAccumulatedFeesAndTaxesPercentage(), closeTo(-0.01, 1e-12));
+        assertPartsAddUp(index);
+    }
+
+    /**
+     * INT-439 (user decision 2026-12-20): currency gains on cash count in
+     * forex. A EUR client with only a USD account holding 1,000 USD, no
+     * trades, while EUR/USD moves every day (Jan 2015 of the test
+     * converter): the whole total is the forex part, fees and taxes are 0.
+     * 1,000 USD at 1.2043 is 830.36 EUR on 2015-01-02 and at 1.1588 is 862.96
+     * EUR on 2015-01-16: total 862.96 / 830.36 - 1 = 3.926%.
+     */
+    @Test
+    public void cashInForeignCurrencyCountsInForex()
+    {
+        var client = new Client();
+        client.setBaseCurrency(CurrencyUnit.EUR);
+        new AccountBuilder(CurrencyUnit.USD) //
+                        .deposit_("2015-01-01", Values.Amount.factorize(1000)) //
+                        .addTo(client);
+
+        var converter = new TestCurrencyConverter(CurrencyUnit.EUR);
+        var index = index(client, converter, "2015-01-02", "2015-01-16");
+
+        assertThat(index.getTotals()[0], is(Values.Amount.factorize(830.36)));
+        assertThat(index.getTotals()[index.getTotals().length - 1], is(Values.Amount.factorize(862.96)));
+        assertThat(index.getFinalAccumulatedPercentage(), closeTo(862.96 / 830.36 - 1, 1e-12));
+        assertThat(index.getFinalAccumulatedForexGainsPercentage(),
+                        closeTo(index.getFinalAccumulatedPercentage(), EXACT));
+        assertThat(index.getFinalAccumulatedFeesAndTaxesPercentage(), is(0.0));
+        assertThat(index.getFinalAccumulatedUnrealizedCapitalGainsPercentage(), is(0.0));
+        assertThat(index.getFinalAccumulatedRealizedCapitalGainsPercentage(), is(0.0));
+        assertThat(index.getFinalAccumulatedEarningsPercentage(), is(0.0));
+        assertThat(Arrays.stream(index.getCashForexGains()).sum(), is(Values.Amount.factorize(862.96) - Values.Amount.factorize(830.36)));
+        assertThat(Arrays.stream(index.getFeesAndTaxesChange()).allMatch(v -> v == 0), is(true));
+        assertPartsAddUp(index);
+    }
+
+    /**
+     * A transfer between currencies at a rate other than the day's: 1,000 EUR
+     * exchanged into 1,300 USD on 2015-01-05 (day rate 1.1915, so 1,300 USD
+     * are 1,091.06 EUR), then the USD move with EUR/USD. The 91.06 EUR gain of
+     * the exchange and the rate moves after it are forex; fees and taxes stay
+     * 0.
+     */
+    @Test
+    public void transferBetweenCurrenciesCountsInForex()
+    {
+        var client = new Client();
+        client.setBaseCurrency(CurrencyUnit.EUR);
+        var eur = new AccountBuilder(CurrencyUnit.EUR) //
+                        .deposit_("2015-01-01", Values.Amount.factorize(1000)) //
+                        .addTo(client);
+        var usd = new AccountBuilder(CurrencyUnit.USD).addTo(client);
+
+        var entry = new AccountTransferEntry(eur, usd);
+        entry.setDate(LocalDateTime.parse("2015-01-05T00:00"));
+        entry.getSourceTransaction().setMonetaryAmount(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(1000)));
+        entry.getTargetTransaction().setMonetaryAmount(Money.of(CurrencyUnit.USD, Values.Amount.factorize(1300)));
+        entry.insert();
+
+        var converter = new TestCurrencyConverter(CurrencyUnit.EUR);
+        var index = index(client, converter, "2015-01-02", "2015-01-16");
+
+        long gain = converter.convert(LocalDate.parse("2015-01-05"),
+                        Money.of(CurrencyUnit.USD, Values.Amount.factorize(1300))).getAmount()
+                        - Values.Amount.factorize(1000);
+        assertThat(index.getCashForexGains()[3], is(gain));
+        assertThat(index.getFinalAccumulatedPercentage(), greaterThan(0.0));
+        assertThat(index.getFinalAccumulatedForexGainsPercentage(),
+                        closeTo(index.getFinalAccumulatedPercentage(), EXACT));
+        assertThat(Arrays.stream(index.getFeesAndTaxesChange()).allMatch(v -> v == 0), is(true));
         assertPartsAddUp(index);
     }
 }

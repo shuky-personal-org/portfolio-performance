@@ -528,7 +528,9 @@ Why (b): the Cross-check recompute applies main's % rule to the **canary's** dai
 **What was wrong.** Even without the double count, the parts did not add up to the total, for two reasons: fees and taxes lower the total but no part carried them, and each part was chain-linked on its own, so the cross terms of compounding were lost.
 
 **What changed.**
-- A fifth part, **fees & taxes** (`accumulatedPerformance.feesAndTaxes`, `feesAndTaxesAnnualized`; new fields, nothing removed or renamed). Per day it is the day's change minus the other four parts. So it holds the fees and taxes not already inside another part (dividends are booked net, so their tax is already in earnings) and anything else no part carries, mainly the currency gain on foreign-currency **cash** and rounding.
+- A fifth part, **fees & taxes** (`accumulatedPerformance.feesAndTaxes`, `feesAndTaxesAnnualized`; new fields, nothing removed or renamed). Per day it is the day's change minus the other four parts: all fees and taxes, plus only rounding and the gap between a trade's recorded exchange rate and the day rate.
+- **Forex includes the currency gains on cash** (user decision 2026-12-20): a foreign-currency account's balance gains or loses with the rate each day, and a transfer between currencies gains or loses the difference to the day rate. Before this, those gains sat in fees & taxes.
+- **Earnings are gross**: dividends and interest before their fees and taxes, as the Earnings money line. Their fees and taxes are in fees & taxes.
 - Every part is **growth weighted**: each day's part % is multiplied by how much the total has grown so far, `part += r(d) × (1 + total so far)`. Then Σ parts = total, exactly, for every period.
 - Annualized parts: each part × `totalAnnualized / total` (if the total is 0: × 365 / days). They add up to `totalAnnualized`.
 - Total %, annualized total % and every money amount are unchanged.
@@ -546,11 +548,13 @@ Why (b): the Cross-check recompute applies main's % rule to the **canary's** dai
 
 **Why this is right.** Upstream has no split, so there is no upstream rule. The owner asked for parts that add up (2026-12-19). Growth weighting is the standard way to make additive contributions of a compounded return (each day's contribution is measured in start-of-period money).
 
-**Where.** Canary `core/snapshot/ClientIndex.java` `calculateAccumulatedSplit`; `core/snapshot/PerformanceIndex.java` `growthWeighted`, `splitAnnualizationFactor`, `getFinalAccumulatedFeesAndTaxes[Annualized]Percentage`; API `PerformanceCalculationDto.AccumulatedPerformanceDto`, `PortfolioController`. Cross-check rows `accumulated parts sum = total`, `accumulated annualized parts sum = totalAnnualized` (match when |Σ parts − total| ≤ 1e-9), `accumulated.feesAndTaxes`, `accumulated.feesAndTaxes money (...)`. Tests: `ClientIndexAccumulatedPartsSumTest`, `CrossCheckScenariosTest`.
+**Where.** Canary `core/snapshot/ClientIndex.java` `calculateAccumulatedSplit`; `core/snapshot/PerformanceIndex.java` `growthWeighted`, `splitAnnualizationFactor`, `getFinalAccumulatedFeesAndTaxes[Annualized]Percentage`, `getCashForexGains`, `getFeesAndTaxesMoney`; `ClientIndex#calculateCashForexGains`; API `PerformanceCalculationDto.AccumulatedPerformanceDto`, `PortfolioController`. Cross-check rows `accumulated parts sum = total`, `accumulated annualized parts sum = totalAnnualized` (match when |Σ parts − total| ≤ 1e-9), `accumulated.feesAndTaxes`, `feesAndTaxes money = -(fees + taxes)` (match within 1 unit). Tests: `ClientIndexAccumulatedPartsSumTest`, `CrossCheckScenariosTest`.
 
 **Is stable still affected?** Yes: `main:ClientIndex.java:124-157` chain-links four parts and has no fees & taxes part. On the parity page and in Deep compare every part % differs between stable and canary now (the linking), in addition to G-F10 and the daily forex fixes; the money amounts stay equal.
 
-**Open for the user.** On a portfolio with foreign-currency cash (USD/TWD), "fees & taxes" also carries the cash currency gains. The Cross-check row `accumulated.feesAndTaxes money (...)` shows how much of the part's money is fees, taxes and cash currency gains. Moving cash currency gains into forex, or adding an "other" part, would be a follow-up decision.
+**Cash currency gains (decided 2026-12-20).** On the USD/TWD portfolio the currency gains on cash count in forex, so "fees & taxes" means fees and taxes. The Cross-check row `feesAndTaxes money = -(fees + taxes)` checks this per period within 1 unit; its note shows the small rest (rounding, trade rates) and the cash currency gains in forex next to the `cashCurrencyGains` money line.
+
+**Example with cash** (`ClientIndexAccumulatedPartsSumTest#cashInForeignCurrencyCountsInForex`): a EUR portfolio holding only 1,000 USD in cash, 2015-01-02 to 2015-01-16, EUR/USD from 1.2043 to 1.1588. Value 830.36 → 862.96 EUR, total 862.96 / 830.36 − 1 = 3.926%; forex 3.926%, every other part 0, fees & taxes 0.
 
 ## 23. `avgPricePerShare` is 0 for a closed position (CC-10)
 

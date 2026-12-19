@@ -68,6 +68,8 @@ public class PerformanceIndex
     protected double[] accumulatedEarnings;
     protected double[] accumulatedFeesAndTaxes;
     protected long[] feesAndTaxesChange;
+    protected long[] cashForexGains;
+    protected long[] feesAndTaxesMoney;
 
     private Drawdown drawdown;
     private Volatility volatility;
@@ -233,7 +235,8 @@ public class PerformanceIndex
     }
 
     /**
-     * Returns the final accumulated performance value for forex gains (realized + unrealized).
+     * Returns the final accumulated performance value for forex gains (realized + unrealized,
+     * and since INT-439 the currency gains on foreign-currency cash).
      */
     public double getFinalAccumulatedForexGainsPercentage()
     {
@@ -259,9 +262,9 @@ public class PerformanceIndex
 
     /**
      * Returns the final accumulated performance value for fees and taxes: the
-     * part of each day's change that the other four parts do not carry (fees,
-     * taxes and the rest, see ClientIndex#calculateAccumulatedSplit). With it
-     * the five parts add up to {@link #getFinalAccumulatedPercentage()}.
+     * part of each day's change that the other four parts do not carry (all
+     * fees and taxes, plus rounding, see ClientIndex#calculateAccumulatedSplit).
+     * With it the five parts add up to {@link #getFinalAccumulatedPercentage()}.
      */
     public double getFinalAccumulatedFeesAndTaxesPercentage()
     {
@@ -285,6 +288,28 @@ public class PerformanceIndex
     public long[] getFeesAndTaxesChange()
     {
         return feesAndTaxesChange;
+    }
+
+    /**
+     * INT-439: the currency gains on foreign-currency cash per day (in the
+     * forex part since the user decision of 2026-12-20); null if the index
+     * has no split.
+     */
+    public long[] getCashForexGains()
+    {
+        return cashForexGains;
+    }
+
+    /**
+     * INT-439: the fees and taxes per day as the FEES and TAXES money lines
+     * count them (a cost is positive): {@link #getFees()} +
+     * {@link #getTaxes()} + the fee units of interest. The fees and taxes
+     * part's money ({@link #getFeesAndTaxesChange()}) is minus this, up to
+     * rounding; null if the index has no split.
+     */
+    public long[] getFeesAndTaxesMoney()
+    {
+        return feesAndTaxesMoney;
     }
 
     /**

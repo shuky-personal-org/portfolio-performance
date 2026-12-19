@@ -277,7 +277,8 @@ public class CrossCheckScenariosTest
     /**
      * INT-439: every period has a 'parts sum = total' and an annualized
      * 'parts sum = totalAnnualized' row, and each one matches
-     * (|parts - total| <= 1e-9); the fees and taxes part has its rows.
+     * (|parts - total| <= 1e-9); the fees and taxes part has its rows and
+     * its money matches -(fees + taxes).
      */
     private static void assertPartsSumRowsMatch(List<CrossCheckRow> rows)
     {
@@ -293,6 +294,14 @@ public class CrossCheckScenariosTest
             assertThat(row.toString(), row.getStatus(), is(CrossCheckRow.MATCH));
         assertThat(describe(rows), rows.stream().filter(r -> "accumulated.feesAndTaxes".equals(r.getField())).count(),
                         is((long) sums.size()));
+
+        // INT-439 (2026-12-20): the fees and taxes part's money is minus the
+        // fees and taxes money lines within 1 unit (cash currency gains are
+        // in forex)
+        var money = rows.stream().filter(r -> "feesAndTaxes money = -(fees + taxes)".equals(r.getField())).toList();
+        assertThat(describe(rows), money.size(), is(sums.size()));
+        for (CrossCheckRow row : money)
+            assertThat(row.toString(), row.getStatus(), is(CrossCheckRow.MATCH));
     }
 
     private static List<CrossCheckRow> accumulatedSplitRows(List<CrossCheckRow> rows)
