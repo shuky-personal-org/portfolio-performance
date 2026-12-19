@@ -28,7 +28,7 @@ public class DailyVsRangeCausesTest
     {
         return CrossCheckService.dailyVsRangeRows(DailyVsRangeFixture.client(),
                         new TestCurrencyConverter(CurrencyUnit.EUR),
-                        Interval.of(DailyVsRangeFixture.WINDOW_START, DailyVsRangeFixture.WINDOW_END), 3);
+                        Interval.of(DailyVsRangeFixture.WINDOW_START, DailyVsRangeFixture.WINDOW_END), 4);
     }
 
     @Test
@@ -37,7 +37,7 @@ public class DailyVsRangeCausesTest
         var rows = rows();
         var main = rows.stream().filter(r -> CrossCheckService.AREA_DAILY_VS_RANGE.equals(r.getArea())
                         && r.getField().startsWith("unrealized: main's rule")).toList();
-        assertThat(main.size(), is(4)); // 3 samples + the end
+        assertThat(main.size(), is(4)); // 4 evenly spaced dates, the last is the end
         for (var row : main)
         {
             assertThat(row.toString(), row.getStatus(),
@@ -64,19 +64,32 @@ public class DailyVsRangeCausesTest
     public void eachCauseContributesAndTheResidualIsZero()
     {
         var rows = rows();
-        // the end date values at its own rate on both sides, so (a) shows on an earlier sample
-        LocalDate end = LocalDate.parse("2015-01-14");
+        // the fixture exercises every cause, including the recorded rate (e1)
+        // and the short cover (e2)
         for (var cause : MainRuleDaily.Cause.values())
         {
-            var contribution = rows.stream().filter(r -> r.getField().equals("dailyVsRange cause " + cause.name())
-                            && r.getPeriod().startsWith(end.toString())).findFirst().orElseThrow();
-            // the fixture has no recorded rates and no short
-            boolean exercised = cause != MainRuleDaily.Cause.COST_RATE
-                            && cause != MainRuleDaily.Cause.SHORTS_AND_SHARES_HELD;
-            assertThat(cause + " " + contribution, Math.abs(contribution.getForkValue()) > 0.0, is(exercised));
+            var contributions = rows.stream().filter(r -> r.getField().equals("dailyVsRange cause " + cause.name()))
+                            .toList();
+            assertThat(cause.name(), contributions.size(), is(4));
+            assertThat(cause + " " + contributions, contributions.stream().anyMatch(r -> Math.abs(r.getForkValue()) > 0.0),
+                            is(true));
         }
-        var residual = rows.stream().filter(r -> r.getField().equals("dailyVsRange residual")
-                        && r.getPeriod().startsWith(end.toString())).findFirst().orElseThrow();
-        assertThat(residual.toString(), residual.getForkValue(), closeTo(0.0, 1.0));
+        var residuals = rows.stream().filter(r -> r.getField().equals("dailyVsRange residual")).toList();
+        assertThat(residuals.size(), is(4));
+        for (var residual : residuals)
+            assertThat(residual.toString(), residual.getForkValue(), closeTo(0.0, 1.0));
+    }
+
+    @Test
+    public void sampleDatesAreSpacedEvenlyAsTheCard()
+    {
+        var window = CrossCheckService.dailyVsRangeWindow(LocalDate.parse("2026-12-19"));
+        var days = CrossCheckService.dailyVsRangeSamples(window, 13);
+        assertThat(days.size(), is(13));
+        assertThat(days.get(0), is(LocalDate.parse("2026-01-16")));
+        assertThat(days.get(4), is(LocalDate.parse("2026-05-08")));
+        assertThat(days.get(12), is(LocalDate.parse("2026-12-19")));
+        // round(365 * 7 / 13) = 197: one day after 28 * 7 = 196
+        assertThat(days.get(6), is(LocalDate.parse("2025-12-19").plusDays(197)));
     }
 }

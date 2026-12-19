@@ -576,7 +576,7 @@ Not a fix: a Cross-check section (`dailyVsRange`, canary only, no served number 
 
 The gap is the sum of the causes in §8 to §13, which the section separates by switching them from main's behaviour to the canary's, one at a time in this order: (a) each day's exchange rate instead of the interval-end rate (§10, `main:DailyCapitalGainsCalculation.java:335` vs `:585`), (b) the window's first day counted twice (§11, G-C7), (c) FIFO per portfolio and transfers (§12, G-C2), (d) same-day order (§13, G-C3), (e) the rate recorded on a transaction and short covers / shares held (§8, §9). Each row is `expected` when main's rule plus these causes reproduces the canary's range value within 1 unit, otherwise a mismatch.
 
-Example (fixture, 2015-01-14, USD security, moving rate): main's rule 309.67; (a) -31.69; (b) -45.52; (c) +59.39; (d) -19.21; = 272.64 = the canary's range, residual 0.00. The contributions have different signs, so they partly cancel; the order they are applied in changes each one's size, not the total.
+Example (fixture, 2015-01-13, USD security with a moving rate): main's rule 205.43; (a) -33.38; (b) -36.05; (c) +85.96; (d) -9.73; (e1) +31.36; (e2) 0.00; = 243.59 = the canary's range, residual 0.00. The contributions have different signs, so they partly cancel; the order they are applied in changes each one's size, not the total.
 
 **Where.** `api/crosscheck/MainRuleDaily.java` (the faithful copy of main's rule with a switch per cause), `api/crosscheck/CrossCheckService.java` (`dailyVsRange`), `uitests/.../DailyVsRangeCausesTest`.
 

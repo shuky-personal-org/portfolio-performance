@@ -251,7 +251,7 @@ public final class CrossCheckService
         runArea(ctx, areas, AREA_EARNINGS, () -> earnings(ctx, periods));
         runArea(ctx, areas, AREA_ACCOUNTS, () -> accounts(ctx, periods));
         runArea(ctx, areas, AREA_TAXONOMIES, () -> taxonomies(ctx));
-        runArea(ctx, areas, AREA_DAILY_VS_RANGE, () -> dailyVsRange(ctx, dailyVsRangeWindow(ctx.today), 28));
+        runArea(ctx, areas, AREA_DAILY_VS_RANGE, () -> dailyVsRange(ctx, dailyVsRangeWindow(ctx.today), 13));
 
         List<CrossCheckRow> rows = ctx.rows.getRows();
 
@@ -1709,18 +1709,18 @@ public final class CrossCheckService
         return Interval.of(today.minusYears(1), today);
     }
 
-    /** the window start + every 28 days (12 samples), plus the end: 13 dates */
-    static List<LocalDate> dailyVsRangeSamples(Interval window, int everyDays)
+    /**
+     * The sample dates, spaced evenly as pp-web's Daily vs range card does:
+     * the window start + round(days * i / count) for i = 1..count; the last
+     * one is the end.
+     */
+    static List<LocalDate> dailyVsRangeSamples(Interval window, int count)
     {
-        List<LocalDate> days = new ArrayList<>();
-        for (int i = 1; i <= 12; i++)
-        {
-            LocalDate day = window.getStart().plusDays((long) everyDays * i);
-            if (day.isBefore(window.getEnd()))
-                days.add(day);
-        }
-        days.add(window.getEnd());
-        return days;
+        long total = java.time.temporal.ChronoUnit.DAYS.between(window.getStart(), window.getEnd());
+        Set<LocalDate> days = new LinkedHashSet<>();
+        for (int i = 1; i <= count; i++)
+            days.add(window.getStart().plusDays(Math.round((double) total * i / count)));
+        return new ArrayList<>(days);
     }
 
     /**
@@ -1728,10 +1728,10 @@ public final class CrossCheckService
      * tests: fixed exchange rates).
      */
     static List<CrossCheckRow> dailyVsRangeRows(Client client, CurrencyConverter converter, Interval window,
-                    int everyDays)
+                    int sampleCount)
     {
         Context ctx = new Context("daily-vs-range", client, window.getEnd(), DEFAULT_TIMEOUT, converter);
-        new CrossCheckService().dailyVsRange(ctx, window, everyDays);
+        new CrossCheckService().dailyVsRange(ctx, window, sampleCount);
         return ctx.rows.getRows();
     }
 
@@ -1748,11 +1748,11 @@ public final class CrossCheckService
      * residual (reference - main's rule - the causes) is within 1 unit.
      * Diagnostics rows give each cause's contribution.
      */
-    private void dailyVsRange(Context ctx, Interval window, int everyDays)
+    private void dailyVsRange(Context ctx, Interval window, int sampleCount)
     {
         String area = AREA_DAILY_VS_RANGE;
         Client client = ctx.client;
-        List<LocalDate> samples = dailyVsRangeSamples(window, everyDays);
+        List<LocalDate> samples = dailyVsRangeSamples(window, sampleCount);
         Set<LocalDate> sampleSet = new LinkedHashSet<>(samples);
         String period = window.getStart() + ".." + window.getEnd();
 

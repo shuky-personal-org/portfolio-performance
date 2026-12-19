@@ -1,5 +1,6 @@
 package name.abuchen.portfolio.ui.api.crosscheck;
 
+import java.math.BigDecimal;
 import java.time.LocalDate;
 
 import name.abuchen.portfolio.junit.AccountBuilder;
@@ -10,7 +11,9 @@ import name.abuchen.portfolio.model.Portfolio;
 import name.abuchen.portfolio.model.PortfolioTransaction;
 import name.abuchen.portfolio.model.PortfolioTransferEntry;
 import name.abuchen.portfolio.model.Security;
+import name.abuchen.portfolio.model.Transaction;
 import name.abuchen.portfolio.money.CurrencyUnit;
+import name.abuchen.portfolio.money.Money;
 import name.abuchen.portfolio.money.Values;
 
 /**
@@ -18,7 +21,7 @@ import name.abuchen.portfolio.money.Values;
  * security whose exchange rate moves (TestCurrencyConverter, 2015-01-02 to
  * 2015-01-16), two securities accounts, and one case per cause: a purchase on
  * the window's first day (G-C7), a transfer and a sale of the account's own lot
- * (G-C2) and a same-day sale and purchase in an empty account (G-C3).
+ * (G-C2) and a same-day sale and purchase in an empty account (G-C3), a short sale and its cover, and a EUR security bought from a USD account with a recorded amount.
  */
 @SuppressWarnings("nls")
 final class DailyVsRangeFixture
@@ -54,6 +57,27 @@ final class DailyVsRangeFixture
         // G-C3: the same day, the sale is listed before the purchase
         trade(c, security, PortfolioTransaction.Type.SELL, "2015-01-12", 2);
         trade(c, security, PortfolioTransaction.Type.BUY, "2015-01-12", 3);
+
+        // short selling: the sale has no lot, the purchase covers it first
+        var d = portfolio(client, "D");
+        trade(d, security, PortfolioTransaction.Type.SELL, "2015-01-07", 2);
+        trade(d, security, PortfolioTransaction.Type.BUY, "2015-01-13", 3);
+
+        // a EUR security bought from a USD account with the EUR amount recorded
+        // on the purchase (not the EUR value of the day's rate)
+        var euroStock = new SecurityBuilder(CurrencyUnit.EUR).addTo(client);
+        for (int day = 2; day <= 16; day++)
+            euroStock.addPrice(new name.abuchen.portfolio.model.SecurityPrice(
+                            LocalDate.parse("2015-01-" + (day < 10 ? "0" + day : day)),
+                            Values.Quote.factorize(80 + (day - 2) * 1.5)));
+        var f = portfolio(client, "F");
+        long eurPaid = Values.Amount.factorize(Math.round(80 + 4 * 1.5) * 4 * 1.0);
+        long usdPaid = Math.round(eurPaid * 1.30);
+        var tx = new PortfolioTransaction(LocalDate.parse("2015-01-06").atStartOfDay(), CurrencyUnit.USD, usdPaid,
+                        euroStock, Values.Share.factorize(4), PortfolioTransaction.Type.BUY, 0, 0);
+        tx.addUnit(new Transaction.Unit(Transaction.Unit.Type.GROSS_VALUE, Money.of(CurrencyUnit.USD, usdPaid),
+                        Money.of(CurrencyUnit.EUR, eurPaid), BigDecimal.valueOf(1.30)));
+        f.addTransaction(tx);
         return client;
     }
 
