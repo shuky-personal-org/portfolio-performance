@@ -23,7 +23,7 @@ It explains every fix of this Epic that did **not** come from upstream. Each sec
 | 5 | `/securities` covered short | Yes | −401 → 0 in the example; not measured |
 | 6 | MA oversell (G-C5, G-C8) | Yes | 1200 → 700; 80 → 480; not measured |
 | 7 | USD base-currency conversion (#75) | No for `/securities`, yes for daily | 1000 → 846.53 |
-| 8 | Daily: trade rate, shares held, no future | Yes | USD 95.13 etc.; not measured |
+| 8 | Daily: trade rate, shares held, no future | Yes | Currency gain 7.79 → 50; unrealized +40 → +15; not measured |
 | 9 | Daily: short covers | Yes | 10000 → 2000; real: same −9,115 as row 3 (not added) |
 | 10 | Daily: day rate, forex formula | Yes | 32.63 → 16.20; 0.02–0.06/day |
 | 11 | Daily: first day twice (G-C7) | Yes | 200 → 100 |
@@ -35,11 +35,11 @@ It explains every fix of this Epic that did **not** come from upstream. Each sec
 | 17 | DCA date capped (G-F9) | Yes | 1000 → 0 |
 | 18 | Widget picks lines by type (G-F1) | Yes | 92 → 99; 69 → 39 |
 | 19 | Interest charges subtracted (G-F2) | Yes | 130 → 70; real −447 (Epic log) |
-| 20 | Cents kept (G-F4) | Yes | 12.99 → 12 → 12.99 |
-| 21 | Account series currency label (G-F5) | Yes | "846.53 USD" → 846.53 EUR |
+| 20 | Cents kept (G-F4) | Yes | 12.99 was served as 12; now 12.99 |
+| 21 | Account series currency label (G-F5) | Yes | 846.53 (rate 1.1813) labelled "USD" → labelled EUR |
 | 22 | Forex not double-counted (G-F10) | Yes | 2025: 6.64% → 5.63% |
 | 23 | `avgPricePerShare` 0 closed (CC-10) | Yes | Missing → 0 |
-| 24 | G-F6 negative shorts (#85, reverted #87) | No | Would have been −428,365.32 |
+| 24 | G-F6 negative shorts (#85, reverted #87) | No | Under #85 accounts + cash were 428,365.32 below the client total |
 
 PRs: #66 INT-362, #70 INT-376, #71 INT-390, #72 INT-393, #75 INT-398, #77 INT-403, #78 INT-402, #80 INT-404, #81 INT-406, #82 INT-407, #83 INT-409, #84 INT-411, #85 INT-422, #86 INT-421, #87 INT-424, #88 INT-426.
 
