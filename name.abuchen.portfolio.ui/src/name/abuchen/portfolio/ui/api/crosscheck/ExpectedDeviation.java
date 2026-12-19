@@ -44,12 +44,26 @@ public enum ExpectedDeviation
                     + "by a buy in another portfolio; FIFO matches shorts per portfolio, DailyCapitalGainsCalculation nets per security"),
 
     /**
-     * INT-422 (G-F6): /securityaccounts values a short position as a negative
-     * amount so the securities accounts add up to the client total;
-     * PortfolioSnapshot#getValue (upstream) skips positions with shares <= 0.
+     * INT-424: the fork values a short position at 0 (583649196, a29b48267:
+     * PortfolioSnapshot#getValue, SecurityPosition#calculateValue,
+     * ClientSnapshotIterator), upstream counts shares × price. Used on the
+     * short-position diagnostics rows and on the counted row 'totalValue vs
+     * the client total by upstream's short rule' when the client is net
+     * short in a security.
      */
-    SHORT_VALUED_NEGATIVE("Fork (INT-422, G-F6): a short position in the securities account is valued as a negative amount so the "
-                    + "securities accounts add up to the client total; upstream's PortfolioSnapshot#getValue skips shorts");
+    SHORT_VALUED_ZERO("Fork short-selling model (583649196, a29b48267, INT-424): a short position has no market value, in the "
+                    + "client total and the securities accounts alike (its proceeds are a realized gain at the sale); upstream's "
+                    + "PortfolioSnapshot#getValue counts it as shares × price, a negative amount"),
+
+    /**
+     * INT-424 (G-F6): a security held long in one securities account and
+     * short in another. The client total values the joint portfolio, where
+     * the two net, while each account values its short at 0, so the accounts
+     * exceed the client total by exactly the netted part.
+     */
+    SHORT_NETTED_IN_CLIENT_TOTAL("Fork short-selling model (G-F6, INT-424): a security held long in one securities account and "
+                    + "short in another nets in the client total's joint portfolio, while each account values its short at 0; the "
+                    + "accounts exceed the client total by the netted long value");
 
     private final String reason;
 

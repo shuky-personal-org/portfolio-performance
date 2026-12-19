@@ -18,6 +18,7 @@ import name.abuchen.portfolio.money.CurrencyUnit;
 import name.abuchen.portfolio.money.Money;
 import name.abuchen.portfolio.money.Values;
 import name.abuchen.portfolio.snapshot.AccountSnapshot;
+import name.abuchen.portfolio.snapshot.ClientSnapshot;
 import name.abuchen.portfolio.snapshot.PortfolioSnapshot;
 import name.abuchen.portfolio.snapshot.security.LazySecurityPerformanceSnapshot;
 import name.abuchen.portfolio.util.Interval;
@@ -98,14 +99,17 @@ public class ApiNumberGapsTest
     }
 
     /**
-     * G-F6. Two securities accounts share one deposit account (cash 2000 - 1000
-     * + 1000 = 2000). PA holds +10 shares, PB -10. Before: the securities
-     * account values were 1000 + 0 (shares &lt;= 0 not valued), so the client total
-     * (securities accounts + cash accounts) was 3000 instead of 2000. The cash is
-     * counted once (one deposit account); the extra 1000 was the unvalued short.
+     * G-F6, INT-424. Two securities accounts share one deposit account (cash
+     * 2000 - 1000 + 1000 = 2000). PA holds +10 shares, PB -10. The securities
+     * accounts use the client total's rule (a short has no market value): PA
+     * 1000, PB 0. INT-422 had valued PB at -1000 in the accounts only, which
+     * on the real portfolio put the accounts 428k below the client total. The
+     * client total nets the joint position to 0 shares (2000), so this
+     * cross-account case keeps a gap of the short's value (3000 vs 2000), a
+     * documented fork deviation (docs/CORNER-CASES.md G-F6).
      */
     @Test
-    public void securitiesAccountValuesAddUpToTheClientTotal()
+    public void securitiesAccountValuesUseTheClientTotalsShortRule()
     {
         var client = new Client();
         client.setBaseCurrency(CurrencyUnit.EUR);
@@ -125,15 +129,19 @@ public class ApiNumberGapsTest
 
         var converter = new TestCurrencyConverter(CurrencyUnit.EUR);
         var date = LocalDate.parse("2025-01-31");
-        double securities = SecurityAccountsController.netValue(PortfolioSnapshot.create(pa, converter, date), converter, date)
-                        .getAmount() / Values.Amount.divider()
-                        + SecurityAccountsController.netValue(PortfolioSnapshot.create(pb, converter, date), converter, date)
-                                        .getAmount() / Values.Amount.divider();
+        double valueA = SecurityAccountsController.marketValue(PortfolioSnapshot.create(pa, converter, date))
+                        .getAmount() / Values.Amount.divider();
+        double valueB = SecurityAccountsController.marketValue(PortfolioSnapshot.create(pb, converter, date))
+                        .getAmount() / Values.Amount.divider();
         double cash = AccountsController.accountValue(AccountSnapshot.create(account, converter, date));
+        double clientTotal = ClientSnapshot.create(client, converter, date).getMonetaryAssets().getAmount()
+                        / Values.Amount.divider();
 
         assertThat(cash, closeTo(2000, 0.001));
-        assertThat(securities, closeTo(0, 0.001)); // before: 1000
-        assertThat(securities + cash, closeTo(2000, 0.001)); // before: 3000
+        assertThat(valueA, closeTo(1000, 0.001));
+        assertThat(valueB, closeTo(0, 0.001)); // INT-422: -1000
+        assertThat(clientTotal, closeTo(2000, 0.001));
+        assertThat(valueA + valueB + cash, closeTo(3000, 0.001));
     }
 
     /**

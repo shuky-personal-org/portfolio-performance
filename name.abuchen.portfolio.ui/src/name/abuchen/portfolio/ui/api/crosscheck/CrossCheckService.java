@@ -235,7 +235,7 @@ public final class CrossCheckService
         runArea(ctx, areas, AREA_WIDGETS, () -> widgets(ctx, widgetPeriodCode));
         runArea(ctx, areas, AREA_OPTIONS, () -> options(ctx, periods));
         runArea(ctx, areas, AREA_EARNINGS, () -> earnings(ctx, periods));
-        runArea(ctx, areas, AREA_ACCOUNTS, () -> accounts(ctx));
+        runArea(ctx, areas, AREA_ACCOUNTS, () -> accounts(ctx, periods));
         runArea(ctx, areas, AREA_TAXONOMIES, () -> taxonomies(ctx));
 
         List<CrossCheckRow> rows = ctx.rows.getRows();
@@ -2305,7 +2305,7 @@ public final class CrossCheckService
         }
     }
 
-    private void accounts(Context ctx)
+    private void accounts(Context ctx, List<CrossCheckPeriod> periods)
     {
         String area = AREA_ACCOUNTS;
         Client client = ctx.client;
@@ -2358,9 +2358,8 @@ public final class CrossCheckService
                 Key key = new Key(area, portfolio.getUUID(), portfolio.getName(), "securityAccount.currentValue",
                                 "today");
                 PortfolioDto dto = served.get(portfolio.getUUID());
-                boolean hasShort = ps.getPositions().stream().anyMatch(p -> p.getShares() < 0);
                 ctx.rows.compare(key, dto != null ? dto.getCurrentValue() : null, amount(ps.getValue()),
-                                RowCollector.CENTS, hasShort ? ExpectedDeviation.SHORT_VALUED_NEGATIVE : null, null);
+                                RowCollector.CENTS);
             }
         }
         catch (RuntimeException e)
@@ -2382,6 +2381,60 @@ public final class CrossCheckService
         catch (RuntimeException e)
         {
             ctx.rows.error(new Key(area, null, "portfolio", "totalValue", "today"), e.getMessage());
+        }
+
+        accountsSumRows(ctx, periods);
+    }
+
+    /**
+     * INT-424: securities accounts + cash accounts against the client total
+     * today and at the day-end of each period, and the short positions
+     * (shares &lt; 0) of each securities account today, where the fork (0) and
+     * upstream (shares × price) value differently.
+     */
+    private static void accountsSumRows(Context ctx, List<CrossCheckPeriod> periods)
+    {
+        Map<LocalDate, String> dates = new LinkedHashMap<>();
+        dates.put(ctx.today, "today");
+        for (CrossCheckPeriod period : periods)
+        {
+            LocalDate end = period.interval().getEnd().isAfter(ctx.today) ? ctx.today : period.interval().getEnd();
+            dates.merge(end, period.label() + " day-end", (a, b) -> a + ", " + b);
+        }
+
+        for (var entry : dates.entrySet())
+        {
+            if (ctx.expired(AREA_ACCOUNTS + ": accounts + cash vs client total on " + entry.getKey()))
+                return;
+            try
+            {
+                AccountsSumCheck.sumRow(ctx.rows, ctx.client, ctx.converter, entry.getKey(), entry.getValue());
+            }
+            catch (RuntimeException e)
+            {
+                ctx.rows.error(new Key(AREA_ACCOUNTS, null, "portfolio",
+                                "securities accounts + cash accounts vs client total", entry.getValue()),
+                                e.getMessage());
+            }
+        }
+
+        try
+        {
+            AccountsSumCheck.upstreamRuleRow(ctx.rows, ctx.client, ctx.converter, ctx.today, "today");
+        }
+        catch (RuntimeException e)
+        {
+            ctx.rows.error(new Key(AREA_ACCOUNTS, null, "portfolio",
+                            "totalValue vs the client total by upstream's short rule", "today"), e.getMessage());
+        }
+
+        try
+        {
+            AccountsSumCheck.shortPositionRows(ctx.rows, ctx.client, ctx.converter, ctx.today, "today");
+        }
+        catch (RuntimeException e)
+        {
+            ctx.rows.error(new Key(AREA_DIAGNOSTICS, null, "portfolio", "short positions", "today"), e.getMessage());
         }
     }
 

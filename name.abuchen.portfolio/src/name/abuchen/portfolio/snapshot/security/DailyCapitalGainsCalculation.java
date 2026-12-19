@@ -101,8 +101,10 @@ public class DailyCapitalGainsCalculation
 
         /**
          * The shares that are valued: the long positions of the portfolios
-         * (a short position has no market value, as upstream values only the
-         * positions with shares > 0 at the end of the interval).
+         * (a short position has no market value, the fork's rule in
+         * PortfolioSnapshot#getValue and the capital gains end value;
+         * upstream values a short as shares × price, a negative amount, see
+         * docs/CORNER-CASES.md G-F6).
          */
         private long valuedShares()
         {

@@ -1132,7 +1132,7 @@
         {
           "function": "F-SACC",
           "status": "delegates",
-          "code": "SecurityAccountsController.java L485",
+          "code": "SecurityAccountsController#marketValue = PortfolioSnapshot#getValue (shorts at 0, the client total's rule; INT-424)",
           "gap": "G-F6"
         },
         {
@@ -1793,7 +1793,7 @@
         {
           "function": "F-SACC",
           "status": "delegates",
-          "code": "PortfolioSnapshot",
+          "code": "SecurityAccountsController#marketValue = PortfolioSnapshot#getValue (shorts at 0, the client total's rule; INT-424)",
           "gap": "G-F6"
         },
         {
@@ -4731,7 +4731,7 @@
               "REPORTING_PERIOD": "F2025-01-01_2025-01-31",
               "LAYOUT": "FULL"
             },
-            "read": "the category line \"Currency gains\" (FOREX_CAPITAL_GAINS) of the FULL widget (index 0); rawValue is in cents (20000 = 200.00 EUR); the RELEVANT widget (index 1) must show the same line and a footer that adds up (initial 0 + transfers 800 + forex 200 = 1000)"
+            "read": "the category line \"Forex Capital Gains\" (FOREX_CAPITAL_GAINS, Messages.ColumnForexCapitalGains) of the FULL widget (index 0); rawValue is in cents (20000 = 200.00 EUR); the RELEVANT widget (index 1) must show the same line and a footer that adds up (initial 0 + transfers 800 + forex 200 = 1000)"
           },
           "served_by": "PerformanceCalculationWidgetData"
         }
@@ -4974,7 +4974,7 @@
       "severity": "low",
       "kind": "fork-only",
       "function": "F-SACC",
-      "code": "SecurityAccountsController.java L485; PortfolioSnapshot.java L150",
+      "code": "SecurityAccountsController#marketValue; PortfolioSnapshot.java L150; ClientSnapshot.java L123",
       "corner_cases": [
         "CC-09"
       ],
@@ -4989,9 +4989,9 @@
         "mainNote": "Opens in main: plain XML with id references (the \"XML with id references\" save option), only securities, accounts, portfolios and transactions that main already reads.",
         "canaryOnly": false,
         "noFileReason": null,
-        "notes": "Fixed in INT-422: shorts are valued negative per securities account."
+        "notes": "INT-424: INT-422's negative valuation of shorts in /securityaccounts was reverted; the accounts value shorts at 0 like the client total. This cross-account case keeps a documented gap (accounts 3000, client total 2000)."
       },
-      "fix_idea": "Fixed (INT-422): /securityaccounts/{id}/values values short positions as a negative amount, so the securities accounts add up to the client total. Cash was not counted twice (one deposit account); the 1000 too much was the unvalued short.",
+      "fix_idea": "Decision open (INT-424). Upstream values a short as a negative amount on every path (upstream master 237c3b4fe: ClientSnapshot.java L123, PortfolioSnapshot.java L147-153, SecurityPosition.java L97-105, ClientSnapshotIterator.java L230, ClientPerformanceSnapshot.java L337/L353). The fork values shorts at 0 on all of them (583649196, a29b48267) as part of its short-selling model, which books a short sale's proceeds as a realized gain (CapitalGainsCalculation.java L294-308). Adopting upstream's rule means changing that model, not only the client total. INT-422 had valued shorts negative in /securityaccounts only, which on the real portfolio put the accounts 428,365.32 below the client total; INT-424 reverted it so accounts + cash = client total, except for a security held long in one securities account and short in another (this scenario), which the Cross-check names.",
       "periods": [
         {
           "id": "p",
@@ -5007,7 +5007,7 @@
           "expected": 2000.0,
           "unit": "EUR",
           "oracle": "upstream-engine",
-          "derivation": "+10 shares in PA, -10 in PB: net 0 shares, cash 2000 - 1000 + 1000 = 2000. INT-422: before 3000 on main and upstream-sync (PA 1000 + PB 0 + cash 2000): the short in PB was not valued. Now PA 1000 + PB -1000 + cash 2000 = 2000. The deposit account is counted once.",
+          "derivation": "Re-derived from the engine (INT-424): the client total ClientSnapshot#getMonetaryAssets = cash 2000 + the joint portfolio, where +10 (PA) and -10 (PB) net to 0 shares, so 2000; upstream's engine gives the same 2000 (PA 1000 + PB -1000 + cash 2000). The served sum of the /securityaccounts values plus cash is 3000 on main and upstream-sync (PA 1000 + PB 0 + cash 2000), because the accounts value a short at 0, the client total's rule (INT-422's negative valuation was reverted in INT-424). Expected 'wrong in both': a documented fork deviation, reason in fix_idea.",
           "engineCheck": {
             "kind": "valuation",
             "date": "2025-01-31"
@@ -5020,7 +5020,7 @@
           "expected": null,
           "unit": "EUR",
           "oracle": "none",
-          "derivation": "INT-422: shorts are valued as a negative amount per portfolio: PA = 1000, PB = -1000, the portfolios add up to 0 (the client holds net 0 shares). No single value is pinned because the row has two portfolios.",
+          "derivation": "INT-424: a short has no market value, the client total's rule: PA = 1000, PB = 0 (INT-422: -1000; upstream's PortfolioSnapshot#getValue: -1000). Not pinned because the row has two portfolios. Tests: ApiNumberGapsTest#securitiesAccountValuesUseTheClientTotalsShortRule, AccountsSumCheckTest#longAndShortInDifferentAccountsIsNamed.",
           "engineCheck": null
         }
       ],
@@ -5029,7 +5029,7 @@
       ],
       "useJsonValueInsteadOfCrosscheck": false,
       "valuesProvedBy": "CornerCaseExpectedValuesTest",
-      "fixed_in": "INT-422"
+      "status": "fork deviation (INT-424): accounts 3000 vs client total 2000, documented"
     },
     {
       "id": "G-F7",
