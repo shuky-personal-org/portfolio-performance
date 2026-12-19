@@ -377,7 +377,7 @@ Checked and **no change needed** (the fork delegates to the fixed core code, or 
 **Example.**
 - Before: `/topMovers?days=1` returns no movers (`corner-cases.json` G-F3: expected after the fix, S as gainer +10.0% for 100 → 110 on a backend with clock 2025-01-03).
 - After: window `(today−days, today]`; "daily" = `(yesterday, today]`.
-- INT-438 (canary): the per-security "daily" change (`dailyPriceChange`, `unrealizedGainsDaily`, `unrealizedGainsDailySecurityCurrency`) on a weekend or holiday is the last trading day's move (P, T], not 0. On Saturday 2026-12-19 a feed stamped VUSA's Friday close with that Saturday: that showed −2.08% with no trading; it now shows Friday's move once. Crypto (weekend history in the last 4 weeks) keeps `(yesterday, today]`. Portfolio-level D1 is unchanged (0 on weekends).
+- INT-438 (canary): the per-security "daily" change (`dailyPriceChange`, `unrealizedGainsDaily`, `unrealizedGainsDailySecurityCurrency`) on a weekend or holiday is the last trading day's move (P, T], not 0. On Saturday 2026-12-19 a feed stamped VUSA's Friday close with that Saturday: that showed −2.08% with no trading; it now shows Friday's move once. Crypto (weekend history in the last 4 weeks), securities whose last quote is over 5 days old, and securities without transactions keep `(yesterday, today]`. On a Friday holiday a Saturday stamp equal to Thursday's close gives Thursday's move. Portfolio-level D1 is unchanged (0 on weekends).
 
 **Why this is right.** Upstream's `Interval#contains` is start-exclusive (`Interval.java:66-68`), so N days back means `minusDays(N)`.
 

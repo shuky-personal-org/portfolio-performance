@@ -589,6 +589,9 @@ public final class SecurityPerformanceSnapshotCacheService
         // a new quote can move the security's last trading day: rebuild then
         for (Security security : affected)
         {
+            if (!security.hasTransactions(client))
+                continue;
+
             Interval expected = dailyInterval(security, today);
             Interval current = bundle.ownDailyIntervals.getOrDefault(security.getUUID(), dailyInterval(today));
             if (!expected.equals(current))
