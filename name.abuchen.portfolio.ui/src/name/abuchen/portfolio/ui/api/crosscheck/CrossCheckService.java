@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
@@ -1263,6 +1264,7 @@ public final class CrossCheckService
                                     "fork-only TTWROR split (ClientIndex)");
                     ctx.rows.noUpstreamEquivalent(key.withField("accumulated.earnings"), acc.getEarnings(),
                                     "fork-only TTWROR split (ClientIndex)");
+                    accumulatedSplitRows(ctx, key, acc, forkIndex);
                 }
 
                 // the fork's daily series (DailyCapitalGainsCalculation)
@@ -1600,6 +1602,76 @@ public final class CrossCheckService
     // ------------------------------------------------------------------
 
     /** upstream formulas of the desktop's indicator widgets (WidgetFactory) */
+    /**
+     * INT-426: the accumulated split against main's rule. Upstream has no
+     * split (only the total TTWROR), so the reference is main's ClientIndex
+     * rule recomputed over the same daily money series: the unrealized and
+     * realized parts with their currency part (before G-F10, INT-406). The
+     * canary subtracts it, because the forex part reports it again. A
+     * difference is 'expected' only when the served value equals the canary
+     * rule recomputed here (the gap is exactly the currency part).
+     */
+    private static void accumulatedSplitRows(Context ctx, Key key,
+                    PerformanceCalculationDto.AccumulatedPerformanceDto acc, PerformanceIndex index)
+    {
+        long[] totals = index.getTotals();
+        long[] inbound = index.getInboundTransferals();
+        long[] unrealized = index.getUnrealizedCapitalGains();
+        long[] realized = index.getRealizedCapitalGains();
+        long[] unrealizedForex = index.getUnrealizedForexGains();
+        long[] realizedForex = index.getRealizedForexGains();
+        if (totals == null || inbound == null || unrealized == null || realized == null || unrealizedForex == null
+                        || realizedForex == null)
+            return;
+
+        double mainUnrealized = last(PerformanceIndex.chainLink(unrealized, totals, inbound));
+        double mainRealized = last(PerformanceIndex.chainLink(realized, totals, inbound));
+        double canaryUnrealized = last(PerformanceIndex.chainLink(minus(unrealized, unrealizedForex), totals, inbound));
+        double canaryRealized = last(PerformanceIndex.chainLink(minus(realized, realizedForex), totals, inbound));
+
+        splitRow(ctx, key.withField("accumulated.unrealizedCapitalGains vs main's rule (forex included)"),
+                        acc.getUnrealizedCapitalGains(), mainUnrealized, canaryUnrealized);
+        splitRow(ctx, key.withField("accumulated.realizedCapitalGains vs main's rule (forex included)"),
+                        acc.getRealizedCapitalGains(), mainRealized, canaryRealized);
+
+        double parts = acc.getUnrealizedCapitalGains() + acc.getRealizedCapitalGains() + acc.getForexGains()
+                        + acc.getEarnings();
+        double mainParts = mainUnrealized + mainRealized + acc.getForexGains() + acc.getEarnings();
+        ctx.rows.noUpstreamEquivalent(key.withField("accumulated.residual (ttwror - parts)"),
+                        acc.getTotal() - parts,
+                        String.format(Locale.US,
+                                        "fork-only TTWROR split (ClientIndex), each part chain-linked on its own; "
+                                                        + "ttwror %.6f, parts %.6f (unrealized + realized + forex + earnings); "
+                                                        + "main's rule parts %.6f (residual %.6f, the currency part counted twice); "
+                                                        + "the residual is fees, taxes, cash currency gains, interest charges "
+                                                        + "and the compounding across parts",
+                                        acc.getTotal(), parts, mainParts, acc.getTotal() - mainParts));
+    }
+
+    private static void splitRow(Context ctx, Key key, double served, double mainRule, double canaryRule)
+    {
+        boolean canaryRuleHolds = RowCollector.matches(served, canaryRule, RowCollector.NONE);
+        ctx.rows.compare(key, served, mainRule, RowCollector.NONE,
+                        canaryRuleHolds ? ExpectedDeviation.ACCUMULATED_SPLIT_WITHOUT_FOREX : null,
+                        String.format(Locale.US,
+                                        "fork: served (canary rule recomputed %.6f); upstream column: main's rule over the same "
+                                                        + "money series; currency part %+.4f pp",
+                                        canaryRule, (served - mainRule) * 100));
+    }
+
+    private static long[] minus(long[] a, long[] b)
+    {
+        var result = new long[a.length];
+        for (int i = 0; i < a.length; i++)
+            result[i] = a[i] - b[i];
+        return result;
+    }
+
+    private static double last(double[] values)
+    {
+        return values.length > 0 ? values[values.length - 1] : 0;
+    }
+
     private static final Map<String, java.util.function.Function<PerformanceIndex, Double>> INDICATORS = new HashMap<>();
 
     static
