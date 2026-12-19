@@ -174,6 +174,8 @@ public final class CrossCheckService
         final List<String> skipped = new ArrayList<>();
         /** the FIFO gains per security of each period, shared by performance and realized */
         final Map<String, PeriodGains> periodGains = new HashMap<>();
+        /** INT-438: upstream's daily snapshots per non-default window, built once per window */
+        final Map<Interval, OwnDay> ownDays = new HashMap<>();
         boolean timedOut;
 
         Context(String portfolioId, Client client, LocalDate today, Duration timeout)
@@ -913,12 +915,14 @@ public final class CrossCheckService
         Interval ownDay = SecurityPerformanceSnapshotCacheService.dailyInterval(security, ctx.today);
         if (!ownDay.equals(periodShorts.dayInterval()))
         {
+            OwnDay own = ctx.ownDays.computeIfAbsent(ownDay, d -> new OwnDay(
+                            LazySecurityPerformanceSnapshot.create(ctx.client, ctx.converter, d),
+                            LazySecurityPerformanceSnapshot.create(ctx.client, ctx.converter, d, false),
+                            ShortActivity.analyze(ctx.client, d)));
             periodGainRows(ctx, new Key(key.area(), key.itemUuid(), key.itemName(), null, "DAILY"), security,
                             toDouble(dto.getUnrealizedGainsDaily()),
-                            toDouble(dto.getUnrealizedGainsDailySecurityCurrency()),
-                            LazySecurityPerformanceSnapshot.create(ctx.client, ctx.converter, ownDay),
-                            LazySecurityPerformanceSnapshot.create(ctx.client, ctx.converter, ownDay, false),
-                            sameCurrency, ShortActivity.analyze(ctx.client, ownDay).get(security), ownDay);
+                            toDouble(dto.getUnrealizedGainsDailySecurityCurrency()), own.base(), own.sec(),
+                            sameCurrency, own.shorts().get(security), ownDay);
             return;
         }
         periodGainRows(ctx, new Key(key.area(), key.itemUuid(), key.itemName(), null, "DAILY"), security,
@@ -951,6 +955,11 @@ public final class CrossCheckService
                                         sec.orElse(null), servedSecurity));
         compareSecurityCurrencyUnrealized(ctx, key.withField("unrealizedGainSecurityCurrency"), servedSecurity,
                         sec.orElse(null), security, interval, shortActivity);
+    }
+
+    private record OwnDay(LazySecurityPerformanceSnapshot base, LazySecurityPerformanceSnapshot sec,
+                    Map<Security, ShortActivity> shorts)
+    {
     }
 
     /** ShortActivity of the security in the all-time, YTD and daily windows */

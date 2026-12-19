@@ -463,10 +463,33 @@ public final class SecurityPerformanceSnapshotCacheService
             tradingDay = friday;
             boolean hasFriday = history.stream().anyMatch(p -> p.getDate().equals(friday));
             end = hasFriday ? friday : latest;
+
+            if (!hasFriday)
+            {
+                // Friday is a holiday: a stamp equal to the last quote before
+                // the weekend is that day's close (e.g. Thursday's)
+                long stamp = security.getLatest() != null && latest.equals(security.getLatest().getDate())
+                                ? security.getLatest().getValue()
+                                : history.get(history.size() - 1).getValue();
+                SecurityPrice last = null;
+                for (SecurityPrice price : history)
+                    if (price.getDate().isBefore(latest))
+                        last = price;
+                if (last != null && last.getValue() == stamp)
+                {
+                    tradingDay = last.getDate();
+                    end = last.getDate();
+                }
+            }
         }
 
         // quoted today (or later): the normal day
         if (!tradingDay.isBefore(today))
+            return normal;
+
+        // quotes stopped (broken feed, retired security): not today's change.
+        // The longest gap with trading is a holiday weekend, about 5 days.
+        if (tradingDay.isBefore(today.minusDays(5)))
             return normal;
 
         LocalDate before = null;
@@ -493,6 +516,10 @@ public final class SecurityPerformanceSnapshotCacheService
         Map<String, Interval> result = new java.util.HashMap<>();
         for (Security security : client.getSecurities())
         {
+            // watchlist-only and retired securities have no daily record
+            if (!security.hasTransactions(client))
+                continue;
+
             Interval interval = dailyInterval(security, today);
             if (!interval.equals(normal))
                 result.put(security.getUUID(), interval);

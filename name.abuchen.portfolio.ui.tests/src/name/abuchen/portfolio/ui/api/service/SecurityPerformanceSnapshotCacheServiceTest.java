@@ -304,6 +304,28 @@ public class SecurityPerformanceSnapshotCacheServiceTest
         assertThat(record, is(sameInstance(bundle.daily().getRecord(byName(client, "daily")).orElseThrow())));
     }
 
+    /** F1: quotes that stopped weeks ago are not today's change. */
+    @Test
+    public void testDailyStaleQuoteIsNotTodaysChange()
+    {
+        var client = dailyClient(new String[][] { { "2026-11-02", "100" }, { "2026-11-03", "110" } });
+        var today = LocalDate.parse("2026-12-16");
+
+        assertThat(SecurityPerformanceSnapshotCacheService.dailyInterval(byName(client, "daily"), today),
+                        is(SecurityPerformanceSnapshotCacheService.dailyInterval(today)));
+    }
+
+    /** F2: Friday is a holiday, the Saturday stamp is Thursday's close. */
+    @Test
+    public void testDailyFridayHolidayWithSaturdayStamp()
+    {
+        var client = dailyClient(new String[][] { { "2026-12-23", "100" }, { "2026-12-24", "110" } });
+        byName(client, "daily").setLatest(new LatestSecurityPrice(LocalDate.parse("2026-12-26"),
+                        Values.Quote.factorize(110)));
+
+        assertMove(dailyRecordOn(client, "2026-12-26"), 10, 100);
+    }
+
     /** A price update that moves the last trading day rebuilds the windows. */
     @Test
     public void testDailyNewQuoteMovesTheLastTradingDay()
