@@ -276,14 +276,14 @@ public class SecurityPerformanceSnapshotCacheServiceTest
     @Test
     public void testDailyCryptoOnSundayKeepsOneDay()
     {
-        var client = dailyClient(new String[][] { { "2026-12-12", "90" }, { "2026-12-13", "92" },
-                        { "2026-12-17", "98" }, { "2026-12-18", "100" }, { "2026-12-19", "102" },
-                        { "2026-12-20", "104" } });
+        var client = dailyClient(new String[][] { { "2026-12-05", "90" }, { "2026-12-06", "92" },
+                        { "2026-12-10", "98" }, { "2026-12-11", "100" }, { "2026-12-12", "102" },
+                        { "2026-12-13", "104" } });
 
-        assertMove(dailyRecordOn(client, "2026-12-20"), (104d / 102 - 1) * 100, 20);
+        assertMove(dailyRecordOn(client, "2026-12-13"), (104d / 102 - 1) * 100, 20);
         assertThat(SecurityPerformanceSnapshotCacheService.dailyInterval(byName(client, "daily"),
-                        LocalDate.parse("2026-12-20")),
-                        is(SecurityPerformanceSnapshotCacheService.dailyInterval(LocalDate.parse("2026-12-20"))));
+                        LocalDate.parse("2026-12-13")),
+                        is(SecurityPerformanceSnapshotCacheService.dailyInterval(LocalDate.parse("2026-12-13"))));
     }
 
     /** A normal Wednesday with today's quote: (Tue, Wed], as before. */
