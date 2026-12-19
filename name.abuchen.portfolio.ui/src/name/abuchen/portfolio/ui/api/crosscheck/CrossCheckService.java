@@ -1605,6 +1605,18 @@ public final class CrossCheckService
      * canary subtracts it, because the forex part reports it again. A
      * difference is 'expected' only when the served value equals the canary
      * rule recomputed here (the gap is exactly the currency part).
+     * <p>
+     * INT-430: "main's rule" here is main's % rule applied to the CANARY's
+     * daily money arrays, not what stable serves. Stable's ClientIndex runs
+     * main's own DailyCapitalGainsCalculation, which values every day's
+     * holding at the rate of the interval end (main L334), so its daily
+     * unrealized money carries another currency part than the canary's (#71,
+     * INT-398, INT-421: each day at that day's rate). The gap between what
+     * stable serves and the canary therefore is (a) this row's gap (G-F10,
+     * the currency part counted twice) plus (b) the daily forex fixes, which
+     * this endpoint cannot show because it has no stable data; 2025: stable
+     * 6.644, main's rule on canary money 9.992, canary 5.627, so (a) -4.365
+     * pp and (b) +3.348 pp, together -1.017 pp.
      */
     private static void accumulatedSplitRows(Context ctx, Key key,
                     PerformanceCalculationDto.AccumulatedPerformanceDto acc, PerformanceIndex index)
@@ -1624,10 +1636,10 @@ public final class CrossCheckService
         double canaryUnrealized = last(PerformanceIndex.chainLink(minus(unrealized, unrealizedForex), totals, inbound));
         double canaryRealized = last(PerformanceIndex.chainLink(minus(realized, realizedForex), totals, inbound));
 
-        splitRow(ctx, key.withField("accumulated.unrealizedCapitalGains vs main's rule (forex included)"),
+        splitRow(ctx, key.withField("accumulated.unrealizedCapitalGains vs main's rule on the canary's money (forex included)"),
                         acc.getUnrealizedCapitalGains(), mainUnrealized, canaryUnrealized,
                         "; like the money line capitalGains (CAPITAL_GAINS without forex)");
-        splitRow(ctx, key.withField("accumulated.realizedCapitalGains vs main's rule (forex included)"),
+        splitRow(ctx, key.withField("accumulated.realizedCapitalGains vs main's rule on the canary's money (forex included)"),
                         acc.getRealizedCapitalGains(), mainRealized, canaryRealized,
                         "; unlike the money line realizedCapitalGains, which keeps its currency part "
                                         + "(REALIZED_CAPITAL_GAINS; the forex money line is unrealized only)");
@@ -1653,8 +1665,10 @@ public final class CrossCheckService
         ctx.rows.compare(key, served, mainRule, RowCollector.NONE,
                         canaryRuleHolds ? ExpectedDeviation.ACCUMULATED_SPLIT_WITHOUT_FOREX : null,
                         String.format(Locale.US,
-                                        "fork: served (canary rule recomputed %.6f); upstream column: main's rule over the same "
-                                                        + "money series; currency part %+.4f pp%s",
+                                        "fork: served (canary rule recomputed %.6f); upstream column: main's % rule recomputed over "
+                                                        + "the CANARY's daily money series (not what stable serves: stable's own "
+                                                        + "daily money has another currency part, INT-430); cause (a), the "
+                                                        + "currency part counted twice, %+.4f pp%s",
                                         canaryRule, (served - mainRule) * 100, moneyNote));
     }
 

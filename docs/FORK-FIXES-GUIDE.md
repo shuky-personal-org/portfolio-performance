@@ -508,8 +508,19 @@ Checked and **no change needed** (the fork delegates to the fixed core code, or 
 
 **Is stable still affected?** Yes: `main:ClientIndex.java:124-157`.
 
-**Effect on the real portfolio.** 2025 unrealized: 6.64% (0.066436) on stable → 5.63% (0.056266) on canary, with every money amount equal (Deep compare 2026-12-19).
-- Open: the realized % moves too (multi-year realized −1.41 pp seen), but the realized money line keeps its currency part. Whether this is fully explained by G-F10 was **not proven**; the next canary export should show about 0.1113–0.1116 for L3Y0.
+**Effect on the real portfolio (corrected by INT-430).** 2025 unrealized: 6.64% (0.066436) on stable → 5.63% (0.056266) on canary, **−1.017 pp**. G-F10 alone does **not** carry all of it. Earlier text said "every money amount equal"; that is true for the totals but not for the *daily* money the % is built from. Two causes, with the 2025 numbers (stable 6.644, canary 5.627, and the Cross-check's recompute 9.992):
+
+| Step | Value | Change | Cause |
+|---|---|---|---|
+| stable serves (main's % rule on main's daily money) | 6.644% | | |
+| main's % rule on the canary's daily money (the Cross-check row) | 9.992% | **+3.348 pp** | (b) daily forex fixes (#71, INT-398, INT-421) |
+| canary serves (currency part subtracted) | 5.627% | **−4.365 pp** | (a) G-F10, the currency part counted twice |
+| total | | **−1.017 pp** | (a) + (b) |
+
+The split is path dependent (the order stable → recompute → canary is the one the data allows, because the canary cannot run main's daily calculation). The currency part removed in (a), 4.365 pp, is close to the 2025 forex % of 4.15%.
+
+Why (b): the Cross-check recompute applies main's % rule to the **canary's** daily arrays. Stable's `ClientIndex` runs main's own `DailyCapitalGainsCalculation`, which values every day's holding at the exchange rate of the **interval end** (`main:DailyCapitalGainsCalculation.java:335`, `converter.convert(interval.getEnd(), ...)`). Its daily unrealized money therefore has the whole currency move on the first day (index 0, which the % loop skips) and none after. The canary values each day at that day's rate (`DailyCapitalGainsCalculation.java:585`, `currentDate`), so its daily unrealized carries the currency part day by day, and (a) then removes it. Test: `ClientIndexUnrealizedSplitCausesTest` (a faithful copy of main's formulas on a moving-rate scenario: stable 0%, main's rule on canary money above 3%, canary 0%).
+- Open: the realized % moves too (multi-year realized −1.41 pp seen); it is fully explained by G-F10 plus short covers (Deep compare 2026-12-19 13:30), so only unrealized needed this correction.
 
 ## 23. `avgPricePerShare` is 0 for a closed position (CC-10)
 

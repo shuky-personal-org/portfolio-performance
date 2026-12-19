@@ -273,7 +273,7 @@ public class CrossCheckScenariosTest
 
     private static List<CrossCheckRow> accumulatedSplitRows(List<CrossCheckRow> rows)
     {
-        return rows.stream().filter(r -> r.getField() != null && r.getField().endsWith("vs main's rule (forex included)"))
+        return rows.stream().filter(r -> r.getField() != null && r.getField().endsWith("vs main's rule on the canary's money (forex included)"))
                         .toList();
     }
 
