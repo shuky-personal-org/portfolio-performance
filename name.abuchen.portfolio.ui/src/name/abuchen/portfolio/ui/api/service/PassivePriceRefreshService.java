@@ -46,7 +46,6 @@ public class PassivePriceRefreshService
     private final PortfolioFileService portfolioFileService;
     private final ScheduledExecutorService scheduler;
     private final Map<String, long[]> lastRun = new HashMap<>(); // id -> {latest, historic}
-    private volatile boolean running;
 
     public PassivePriceRefreshService(PortfolioFileService portfolioFileService)
     {
@@ -60,9 +59,6 @@ public class PassivePriceRefreshService
 
     public void start()
     {
-        if (running)
-            return;
-        running = true;
         logger.info("PASSIVE MODE: refreshing latest and historic prices in memory only (no save)"); //$NON-NLS-1$
         // a portfolio is loaded on first request, so check every minute: a
         // newly loaded portfolio is refreshed (LATEST + HISTORIC) at once
@@ -71,7 +67,6 @@ public class PassivePriceRefreshService
 
     public void stop()
     {
-        running = false;
         scheduler.shutdownNow();
     }
 
@@ -88,6 +83,20 @@ public class PassivePriceRefreshService
         if (now - last[0] >= LATEST_INTERVAL_MILLIS)
             return EnumSet.of(Target.LATEST);
         return EnumSet.noneOf(Target.class);
+    }
+
+    /** Changes when any latest price or price history of the client changes. */
+    static int priceFingerprint(Client client)
+    {
+        int h = 1;
+        for (Security s : client.getSecurities())
+        {
+            h = 31 * h + java.util.Objects.hashCode(s.getLatest());
+            h = 31 * h + s.getPrices().size();
+            h = 31 * h + java.util.Objects.hashCode(s.getPrices().isEmpty() ? null
+                            : s.getPrices().get(s.getPrices().size() - 1));
+        }
+        return h;
     }
 
     private void tick()
@@ -112,9 +121,14 @@ public class PassivePriceRefreshService
                 if (due.contains(Target.HISTORIC))
                     last[1] = now;
 
+                int before = priceFingerprint(client);
                 UpdatePricesJob job = new UpdatePricesJob(client, ONLY_ACTIVE, due);
                 job.schedule();
                 job.join();
+                if (priceFingerprint(client) != before)
+                    // the daily snapshot (dailyPriceChange) is cached: drop it
+                    // so the next request is built from the refreshed prices
+                    SecurityPerformanceSnapshotCacheService.getInstance().handlePortfolioUpdate(id);
                 logger.info("Passive price refresh {} for portfolio {} done (not saved)", due, id); //$NON-NLS-1$
             }
         }

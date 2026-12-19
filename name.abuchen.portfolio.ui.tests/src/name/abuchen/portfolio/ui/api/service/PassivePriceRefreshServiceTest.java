@@ -54,4 +54,24 @@ public class PassivePriceRefreshServiceTest
         assertThat(PassivePriceRefreshService.ONLY_ACTIVE.test(option), is(false));
         assertThat(PassivePriceRefreshService.ONLY_ACTIVE.test(retired), is(false));
     }
+
+    @Test
+    public void fingerprintChangesWhenLatestOrHistoryChanges()
+    {
+        name.abuchen.portfolio.model.Client client = new name.abuchen.portfolio.model.Client();
+        Security security = new Security("A", "EUR");
+        client.addSecurity(security);
+        int empty = PassivePriceRefreshService.priceFingerprint(client);
+
+        security.setLatest(new name.abuchen.portfolio.model.LatestSecurityPrice(java.time.LocalDate.of(2026, 12, 19),
+                        100_00000000L));
+        int withLatest = PassivePriceRefreshService.priceFingerprint(client);
+        assertThat(withLatest == empty, is(false));
+
+        security.addPrice(new name.abuchen.portfolio.model.SecurityPrice(java.time.LocalDate.of(2026, 12, 18),
+                        99_00000000L));
+        assertThat(PassivePriceRefreshService.priceFingerprint(client) == withLatest, is(false));
+        assertThat(PassivePriceRefreshService.priceFingerprint(client),
+                        is(PassivePriceRefreshService.priceFingerprint(client)));
+    }
 }
