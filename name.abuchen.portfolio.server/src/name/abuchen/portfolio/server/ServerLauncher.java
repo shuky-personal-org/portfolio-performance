@@ -5,6 +5,8 @@ import java.io.IOException;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -98,6 +100,8 @@ public class ServerLauncher implements IApplication
                 // Start the scheduled price and exchange rate update service
                 if (BackgroundJobs.allow("Scheduled price update job (ScheduledPriceUpdateService)"))
                     startScheduledPriceUpdateService();
+                else if ("on".equalsIgnoreCase(System.getenv("PP_ECB_REFRESH")))
+                    startPassiveExchangeRateRefresh();
 
                 startRedisPriceListener();
                 if (BackgroundJobs.allow("Redis Flex import listener"))
@@ -267,6 +271,40 @@ public class ServerLauncher implements IApplication
         }
     }
     
+    /**
+     * Passive mode (PP_BACKGROUND_JOBS=off) with PP_ECB_REFRESH=on (set only on
+     * the canary, not on offline scenario backends): the scheduled update is
+     * off, so the exchange rate cache would freeze. Download the ECB rates read
+     * only, once at startup and then hourly, into this backend's own cache.
+     * Touches no portfolio file and no prices; stable is never involved.
+     */
+    private void startPassiveExchangeRateRefresh()
+    {
+        PortfolioLog.info("💱 PASSIVE MODE: refreshing ECB exchange rates only (own cache, hourly)");
+        ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(r -> {
+                            Thread t = new Thread(r, "pp-passive-ecb-refresh");
+                            t.setDaemon(true);
+                            return t;
+                        });
+        executor.scheduleWithFixedDelay(() -> {
+            NullProgressMonitor monitor = new NullProgressMonitor();
+            for (ExchangeRateProvider provider : ExchangeRateProviderFactory.getProviders())
+            {
+                try
+                {
+                    provider.update(monitor);
+                    provider.save(monitor);
+                    PortfolioLog.info("   ✅ Passive exchange rate refresh: " + provider.getName());
+                }
+                catch (Exception e)
+                {
+                    PortfolioLog.error("   ⚠️  Passive exchange rate refresh failed: " + provider.getName() + " - "
+                                    + e.getMessage());
+                }
+            }
+        }, 0, 1, TimeUnit.HOURS);
+    }
+
     /**
      * Save exchange rates to cache files on shutdown.
      */
