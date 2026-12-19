@@ -73,4 +73,18 @@ public class RowCollectorTest
         for (ExpectedDeviation d : ExpectedDeviation.values())
             assertThat(d.name(), d.getReason().matches(".*(PR #7\\d|INT-\\d+|[0-9a-f]{9}).*"), is(true));
     }
+
+    /** INT-439: the parts sum rows use an absolute tolerance only */
+    @Test
+    public void compareAbsoluteHasNoRelativeTolerance()
+    {
+        var rows = new RowCollector();
+        assertThat(rows.compareAbsolute(KEY, 0.0443, 0.0443 + 1e-10, 1e-9, "n").getStatus(),
+                        is(CrossCheckRow.MATCH));
+        // within the relative 1e-6 of compare(), but more than 1e-9 apart
+        assertThat(RowCollector.matches(1000.0, 1000.0 + 1e-7, RowCollector.NONE), is(true));
+        assertThat(rows.compareAbsolute(KEY, 1000.0, 1000.0 + 1e-7, 1e-9, "n").getStatus(),
+                        is(CrossCheckRow.MISMATCH));
+        assertThat(rows.compareAbsolute(KEY, Double.NaN, 0.0, 1e-9, "n").getStatus(), is(CrossCheckRow.MISMATCH));
+    }
 }

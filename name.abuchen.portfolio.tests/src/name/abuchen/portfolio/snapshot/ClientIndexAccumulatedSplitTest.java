@@ -28,6 +28,12 @@ import name.abuchen.portfolio.util.Interval;
  * split must not move between the two code paths, with or without a short
  * cover; with currency gains the gap is exactly the currency part (see
  * {@link ClientIndexForexSplitTest}).
+ * <p>
+ * INT-439: the canary links each part growth weighted
+ * ({@link PerformanceIndex#growthWeighted}); main chain-links each part on its
+ * own ({@link #mainRule}). The money comparison here uses the canary's linking
+ * on both sides, so it isolates G-F10; the parts summing to the total is
+ * {@link ClientIndexAccumulatedPartsSumTest}.
  */
 @SuppressWarnings("nls")
 public class ClientIndexAccumulatedSplitTest
@@ -57,6 +63,11 @@ public class ClientIndexAccumulatedSplitTest
         return accumulated;
     }
 
+    private static double last(double[] values)
+    {
+        return values[values.length - 1];
+    }
+
     private static long sum(long[] values)
     {
         return Arrays.stream(values).skip(1).sum();
@@ -81,10 +92,17 @@ public class ClientIndexAccumulatedSplitTest
         assertThat(sum(index.getRealizedForexGains()), is(0L));
         assertThat(index.getFinalAccumulatedForexGainsPercentage(), closeTo(0, EPSILON));
 
-        assertThat(index.getFinalAccumulatedUnrealizedCapitalGainsPercentage(),
-                        closeTo(mainRule(index.getUnrealizedCapitalGains(), totals, inbound), EPSILON));
-        assertThat(index.getFinalAccumulatedRealizedCapitalGainsPercentage(),
-                        closeTo(mainRule(index.getRealizedCapitalGains(), totals, inbound), EPSILON));
+        // INT-439: main's money rule (forex included) with the canary's
+        // growth-weighted linking, as the Cross-check rows recompute it
+        double[] accumulated = index.getAccumulatedPercentage();
+        assertThat(index.getFinalAccumulatedUnrealizedCapitalGainsPercentage(), closeTo(
+                        last(PerformanceIndex.growthWeighted(index.getUnrealizedCapitalGains(), totals, inbound,
+                                        accumulated)),
+                        EPSILON));
+        assertThat(index.getFinalAccumulatedRealizedCapitalGainsPercentage(), closeTo(
+                        last(PerformanceIndex.growthWeighted(index.getRealizedCapitalGains(), totals, inbound,
+                                        accumulated)),
+                        EPSILON));
     }
 
     /**

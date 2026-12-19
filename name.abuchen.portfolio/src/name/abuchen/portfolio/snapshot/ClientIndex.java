@@ -111,14 +111,30 @@ import java.util.stream.Collectors;
     }
 
     /**
-     * The fork's accumulated TTWROR split (see
-     * {@link PerformanceIndex#chainLink(long[], long[], long[])}). The
-     * unrealized and realized gains contain their currency part, which the
-     * forex series reports on its own: it is subtracted so the parts do not
-     * count it twice (G-F10, INT-406). Main's rule (before INT-406) kept it in
-     * both; the Cross-check recomputes that rule from
-     * {@link #getRealizedForexGains()} and {@link #getUnrealizedForexGains()}
-     * (INT-426).
+     * The fork's accumulated TTWROR split. The unrealized and realized gains
+     * contain their currency part, which the forex series reports on its own:
+     * it is subtracted so the parts do not count it twice (G-F10, INT-406).
+     * Main's rule (before INT-406) kept it in both; the Cross-check recomputes
+     * that rule from {@link #getRealizedForexGains()} and
+     * {@link #getUnrealizedForexGains()} (INT-426).
+     * <p>
+     * INT-439 (user decision 2026-12-19: the parts add up exactly to the
+     * total):
+     * <ul>
+     * <li>a fifth part, fees and taxes, carries the rest of each day's change:
+     * {@code totals[d] + outbound[d] - totals[d - 1] - inbound[d]} less
+     * unrealized, realized, forex and earnings. That is the fees and taxes not
+     * already netted into the other parts (fees and taxes of trades and
+     * account fees and taxes; dividends are booked net), and whatever else no
+     * part carries (mainly the currency gains of foreign-currency cash, which
+     * the daily capital gains calculation does not cover). The five money
+     * changes therefore add up to the day's change in every day.</li>
+     * <li>each part is growth weighted
+     * ({@link PerformanceIndex#growthWeighted(long[], long[], long[], double[])}),
+     * not chain-linked on its own, so the parts add up to the total for every
+     * period.</li>
+     * </ul>
+     * The money series are unchanged.
      */
     private void calculateAccumulatedSplit()
     {
@@ -127,18 +143,24 @@ import java.util.stream.Collectors;
         var realizedChange = new long[size];
         var forexChange = new long[size];
         var earningsChange = new long[size];
-        for (int i = 0; i < size; i++)
+        feesAndTaxesChange = new long[size];
+        for (int i = 1; i < size; i++)
         {
             unrealizedChange[i] = unrealizedCapitalGains[i] - unrealizedForexGains[i];
             realizedChange[i] = realizedCapitalGains[i] - realizedForexGains[i];
             forexChange[i] = realizedForexGains[i] + unrealizedForexGains[i];
             earningsChange[i] = dividends[i] + interest[i];
+
+            long dayChange = totals[i] + outboundTransferals[i] - totals[i - 1] - inboundTransferals[i];
+            feesAndTaxesChange[i] = dayChange - unrealizedChange[i] - realizedChange[i] - forexChange[i]
+                            - earningsChange[i];
         }
 
-        accumulatedUnrealizedCapitalGains = chainLink(unrealizedChange, totals, inboundTransferals);
-        accumulatedRealizedCapitalGains = chainLink(realizedChange, totals, inboundTransferals);
-        accumulatedForexGains = chainLink(forexChange, totals, inboundTransferals);
-        accumulatedEarnings = chainLink(earningsChange, totals, inboundTransferals);
+        accumulatedUnrealizedCapitalGains = growthWeighted(unrealizedChange, totals, inboundTransferals, accumulated);
+        accumulatedRealizedCapitalGains = growthWeighted(realizedChange, totals, inboundTransferals, accumulated);
+        accumulatedForexGains = growthWeighted(forexChange, totals, inboundTransferals, accumulated);
+        accumulatedEarnings = growthWeighted(earningsChange, totals, inboundTransferals, accumulated);
+        accumulatedFeesAndTaxes = growthWeighted(feesAndTaxesChange, totals, inboundTransferals, accumulated);
     }
 
     protected void addValue(long[] array, String currencyCode, long value, Interval interval, LocalDate time)

@@ -1285,7 +1285,10 @@ public final class CrossCheckService
                                     "fork-only TTWROR split (ClientIndex)");
                     ctx.rows.noUpstreamEquivalent(key.withField("accumulated.earnings"), acc.getEarnings(),
                                     "fork-only TTWROR split (ClientIndex)");
-                    accumulatedSplitRows(ctx, key, acc, forkIndex);
+                    ctx.rows.noUpstreamEquivalent(key.withField("accumulated.feesAndTaxes"), acc.getFeesAndTaxes(),
+                                    "fork-only TTWROR split (ClientIndex): fees, taxes and the rest of the day "
+                                                    + "changes no other part carries (INT-439)");
+                    accumulatedSplitRows(ctx, key, acc, forkIndex, dto);
                 }
 
                 // the fork's daily series (DailyCapitalGainsCalculation)
@@ -1618,29 +1621,42 @@ public final class CrossCheckService
         }
     }
 
+    /** INT-439: the parts must add up to the total within this */
+    static final double PARTS_SUM_TOLERANCE = 1e-9;
+
     /**
      * INT-426: the accumulated split against main's rule. Upstream has no
-     * split (only the total TTWROR), so the reference is main's ClientIndex
-     * rule recomputed over the same daily money series: the unrealized and
+     * split (only the total TTWROR), so the reference is main's money rule
+     * recomputed over the same daily money series: the unrealized and
      * realized parts with their currency part (before G-F10, INT-406). The
      * canary subtracts it, because the forex part reports it again. A
      * difference is 'expected' only when the served value equals the canary
      * rule recomputed here (the gap is exactly the currency part).
      * <p>
-     * INT-430: "main's rule" here is main's % rule applied to the CANARY's
+     * INT-439: the canary links the parts growth weighted
+     * ({@link PerformanceIndex#growthWeighted}), main chain-links each part
+     * on its own ({@link PerformanceIndex#chainLink}). The 'vs main's rule'
+     * rows apply main's money rule (forex included) with the canary's
+     * linking, so they still isolate G-F10 alone: without currency gains
+     * they match, with them the gap is exactly the growth-weighted currency
+     * part. The linking change is shown in the 'parts sum = total' rows:
+     * the canary's five parts add up to the total, main's chain-linked four
+     * do not (the note gives main's sum).
+     * <p>
+     * INT-430: "main's rule" here is main's rule applied to the CANARY's
      * daily money arrays, not what stable serves. Stable's ClientIndex runs
      * main's own DailyCapitalGainsCalculation, which values every day's
      * holding at the rate of the interval end (main L335), so its daily
      * unrealized money carries another currency part than the canary's (#71,
      * INT-398, INT-421: each day at that day's rate). The gap between what
      * stable serves and the canary therefore is (a) this row's gap (G-F10,
-     * the currency part counted twice) plus (b) the daily forex fixes, which
-     * this endpoint cannot show because it has no stable data; 2025: stable
-     * 6.644, main's rule on canary money 9.992, canary 5.627, so (a) -4.365
-     * pp and (b) +3.348 pp, together -1.017 pp.
+     * the currency part counted twice), (b) the daily forex fixes and, since
+     * INT-439, (c) the growth weighting; (b) and (c) are not rows here because
+     * this endpoint has no stable data.
      */
     private static void accumulatedSplitRows(Context ctx, Key key,
-                    PerformanceCalculationDto.AccumulatedPerformanceDto acc, PerformanceIndex index)
+                    PerformanceCalculationDto.AccumulatedPerformanceDto acc, PerformanceIndex index,
+                    PerformanceCalculationDto dto)
     {
         long[] totals = index.getTotals();
         long[] inbound = index.getInboundTransferals();
@@ -1648,14 +1664,17 @@ public final class CrossCheckService
         long[] realized = index.getRealizedCapitalGains();
         long[] unrealizedForex = index.getUnrealizedForexGains();
         long[] realizedForex = index.getRealizedForexGains();
+        double[] accumulated = index.getAccumulatedPercentage();
         if (totals == null || inbound == null || unrealized == null || realized == null || unrealizedForex == null
-                        || realizedForex == null)
+                        || realizedForex == null || accumulated == null)
             return;
 
-        double mainUnrealized = last(PerformanceIndex.chainLink(unrealized, totals, inbound));
-        double mainRealized = last(PerformanceIndex.chainLink(realized, totals, inbound));
-        double canaryUnrealized = last(PerformanceIndex.chainLink(minus(unrealized, unrealizedForex), totals, inbound));
-        double canaryRealized = last(PerformanceIndex.chainLink(minus(realized, realizedForex), totals, inbound));
+        double mainUnrealized = last(PerformanceIndex.growthWeighted(unrealized, totals, inbound, accumulated));
+        double mainRealized = last(PerformanceIndex.growthWeighted(realized, totals, inbound, accumulated));
+        double canaryUnrealized = last(PerformanceIndex.growthWeighted(minus(unrealized, unrealizedForex), totals,
+                        inbound, accumulated));
+        double canaryRealized = last(PerformanceIndex.growthWeighted(minus(realized, realizedForex), totals, inbound,
+                        accumulated));
 
         splitRow(ctx, key.withField("accumulated.unrealizedCapitalGains vs main's rule on the canary's money (forex included)"),
                         acc.getUnrealizedCapitalGains(), mainUnrealized, canaryUnrealized,
@@ -1665,18 +1684,77 @@ public final class CrossCheckService
                         "; unlike the money line realizedCapitalGains, which keeps its currency part "
                                         + "(REALIZED_CAPITAL_GAINS; the forex money line is unrealized only)");
 
+        // INT-439: the five parts add up to the total, and the annualized
+        // parts to the annualized total
         double parts = acc.getUnrealizedCapitalGains() + acc.getRealizedCapitalGains() + acc.getForexGains()
-                        + acc.getEarnings();
-        double mainParts = mainUnrealized + mainRealized + acc.getForexGains() + acc.getEarnings();
-        ctx.rows.noUpstreamEquivalent(key.withField("accumulated.residual (ttwror - parts)"),
-                        acc.getTotal() - parts,
+                        + acc.getEarnings() + acc.getFeesAndTaxes();
+        double mainChainLinked = last(PerformanceIndex.chainLink(unrealized, totals, inbound))
+                        + last(PerformanceIndex.chainLink(realized, totals, inbound))
+                        + last(PerformanceIndex.chainLink(plus(realizedForex, unrealizedForex), totals, inbound))
+                        + last(PerformanceIndex.chainLink(plus(index.getDividends(), index.getInterest()), totals,
+                                        inbound));
+        partsSumRow(ctx, key.withField("accumulated parts sum = total"), parts, acc.getTotal(),
                         String.format(Locale.US,
-                                        "fork-only TTWROR split (ClientIndex), each part chain-linked on its own; "
-                                                        + "ttwror %.6f, parts %.6f (unrealized + realized + forex + earnings); "
-                                                        + "main's rule parts %.6f (residual %.6f, the currency part counted twice); "
-                                                        + "the residual is fees, taxes, cash currency gains, interest charges "
-                                                        + "and the compounding across parts",
-                                        acc.getTotal(), parts, mainParts, acc.getTotal() - mainParts));
+                                        "fork: unrealized + realized + forex + earnings + feesAndTaxes, each part "
+                                                        + "growth weighted (INT-439); upstream column: the served total "
+                                                        + "(ttwror); main's rule (four parts, each chain-linked on its own, "
+                                                        + "forex counted twice, no fees and taxes part) sums to %.6f "
+                                                        + "on the same money, %+.4f pp from the total",
+                                        mainChainLinked, (mainChainLinked - acc.getTotal()) * 100));
+
+        double partsAnnualized = acc.getUnrealizedCapitalGainsAnnualized() + acc.getRealizedCapitalGainsAnnualized()
+                        + acc.getForexGainsAnnualized() + acc.getEarningsAnnualized()
+                        + acc.getFeesAndTaxesAnnualized();
+        // the annualized factor can be very large for short periods (D1:
+        // 1.1^365), so the tolerance scales with the annualized total
+        ctx.rows.compareAbsolute(key.withField("accumulated annualized parts sum = totalAnnualized"),
+                        partsAnnualized, acc.getTotalAnnualized(),
+                        PARTS_SUM_TOLERANCE * Math.max(1, Math.abs(acc.getTotalAnnualized())),
+                        String.format(Locale.US,
+                                        "fork: each part scaled by totalAnnualized / total "
+                                                        + "(PerformanceIndex#splitAnnualizationFactor, INT-439); upstream "
+                                                        + "column: the served ttwrorAnnualized; match within 1e-9 x "
+                                                        + "max(1, |totalAnnualized|); parts - total = %.3e",
+                                        partsAnnualized - acc.getTotalAnnualized()));
+
+        // what the fees and taxes part carries, in money
+        long[] feesAndTaxesChange = index.getFeesAndTaxesChange();
+        if (feesAndTaxesChange != null && dto != null)
+        {
+            double partMoney = sumFromSecond(feesAndTaxesChange) / Values.Amount.divider();
+            double fees = rawValue(dto.getFees());
+            double taxes = rawValue(dto.getTaxes());
+            double cash = rawValue(dto.getCashCurrencyGains());
+            ctx.rows.noUpstreamEquivalent(key.withField("accumulated.feesAndTaxes money (day changes no other part carries)"),
+                            partMoney,
+                            String.format(Locale.US,
+                                            "fork-only (INT-439): the money behind accumulated.feesAndTaxes; money lines "
+                                                            + "of the period: fees %.2f, taxes %.2f, cash currency gains "
+                                                            + "%.2f; the fees and taxes netted into a trade or a dividend "
+                                                            + "are in the other parts already",
+                                            fees, taxes, cash));
+        }
+    }
+
+    private static void partsSumRow(Context ctx, Key key, double parts, double total, String note)
+    {
+        // |parts - total| <= 1e-9, no relative tolerance: the sum is exact to
+        // floating precision
+        ctx.rows.compareAbsolute(key, parts, total, PARTS_SUM_TOLERANCE,
+                        note + String.format(Locale.US, "; parts - total = %.3e", parts - total));
+    }
+
+    private static double rawValue(MoneyValueDto value)
+    {
+        return value != null ? value.getRawValue() : 0;
+    }
+
+    private static long[] plus(long[] a, long[] b)
+    {
+        var result = new long[a.length];
+        for (int i = 0; i < a.length; i++)
+            result[i] = a[i] + b[i];
+        return result;
     }
 
     private static void splitRow(Context ctx, Key key, double served, double mainRule, double canaryRule,
@@ -1686,10 +1764,12 @@ public final class CrossCheckService
         ctx.rows.compare(key, served, mainRule, RowCollector.NONE,
                         canaryRuleHolds ? ExpectedDeviation.ACCUMULATED_SPLIT_WITHOUT_FOREX : null,
                         String.format(Locale.US,
-                                        "fork: served (canary rule recomputed %.6f); upstream column: main's percentage rule recomputed over "
-                                                        + "the CANARY's daily money series (not what stable serves: stable's own "
-                                                        + "daily money has another currency part, INT-430); cause (a), the "
-                                                        + "currency part counted twice, %+.4f pp%s",
+                                        "fork: served (canary rule recomputed %.6f); upstream column: main's money rule "
+                                                        + "(forex included) over the CANARY's daily money series, growth "
+                                                        + "weighted as the canary links it (INT-439; not what stable serves: "
+                                                        + "stable chain-links each part and its own daily money has another "
+                                                        + "currency part, INT-430); cause (a), the currency part counted "
+                                                        + "twice, %+.4f pp%s",
                                         canaryRule, (served - mainRule) * 100, moneyNote));
     }
 

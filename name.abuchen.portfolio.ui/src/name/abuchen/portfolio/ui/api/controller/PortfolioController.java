@@ -814,6 +814,8 @@ public class PortfolioController extends BaseController {
             accumulatedPerformance.setForexGainsAnnualized(index.getFinalAccumulatedForexGainsAnnualizedPercentage());
             accumulatedPerformance.setEarnings(index.getFinalAccumulatedEarningsPercentage());
             accumulatedPerformance.setEarningsAnnualized(index.getFinalAccumulatedEarningsAnnualizedPercentage());
+            accumulatedPerformance.setFeesAndTaxes(index.getFinalAccumulatedFeesAndTaxesPercentage());
+            accumulatedPerformance.setFeesAndTaxesAnnualized(index.getFinalAccumulatedFeesAndTaxesAnnualizedPercentage());
             dto.setAccumulatedPerformance(accumulatedPerformance);
             
             logger.info("Performance calculation completed for portfolio: {}", portfolioId);

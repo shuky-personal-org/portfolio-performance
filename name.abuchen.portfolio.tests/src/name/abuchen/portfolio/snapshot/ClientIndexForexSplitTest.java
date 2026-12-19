@@ -67,9 +67,18 @@ public class ClientIndexForexSplitTest
         long[] totals = index.getTotals();
         long[] inbound = index.getInboundTransferals();
         double main = ClientIndexAccumulatedSplitTest.mainRule(index.getUnrealizedCapitalGains(), totals, inbound);
-        double currencyPart = ClientIndexAccumulatedSplitTest.mainRule(index.getUnrealizedForexGains(), totals,
-                        inbound);
         assertThat(main, closeTo(0.25, 0.0005));
-        assertThat(main - index.getFinalAccumulatedUnrealizedCapitalGainsPercentage(), closeTo(currencyPart, 1e-9));
+
+        // INT-439: the canary links each part growth weighted, which is
+        // linear in the money: main's money (forex included) linked the same
+        // way is the canary's part plus exactly the currency part
+        double[] accumulated = index.getAccumulatedPercentage();
+        double[] mainMoney = PerformanceIndex.growthWeighted(index.getUnrealizedCapitalGains(), totals, inbound,
+                        accumulated);
+        double[] currencyPart = PerformanceIndex.growthWeighted(index.getUnrealizedForexGains(), totals, inbound,
+                        accumulated);
+        assertThat(mainMoney[mainMoney.length - 1] - index.getFinalAccumulatedUnrealizedCapitalGainsPercentage(),
+                        closeTo(currencyPart[currencyPart.length - 1], 1e-9));
+        assertThat(currencyPart[currencyPart.length - 1], closeTo(0.25, 0.0005));
     }
 }

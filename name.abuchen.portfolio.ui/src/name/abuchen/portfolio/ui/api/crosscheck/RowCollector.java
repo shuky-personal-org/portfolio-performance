@@ -101,6 +101,18 @@ public final class RowCollector
                         null, CrossCheckRow.NO_UPSTREAM_EQUIVALENT, "no upstream equivalent: " + reason));
     }
 
+    /**
+     * Compares with an absolute tolerance only (no relative part, no
+     * rounding unit): 'match' when {@code |fork - upstream| <= tolerance},
+     * else 'mismatch' (INT-439: the accumulated parts add up to the total).
+     */
+    public CrossCheckRow compareAbsolute(Key key, double fork, double upstream, double tolerance, String note)
+    {
+        boolean equal = Double.isFinite(fork) && Double.isFinite(upstream) && Math.abs(fork - upstream) <= tolerance;
+        return add(new CrossCheckRow(key.area(), key.itemUuid(), key.itemName(), key.field(), key.period(), fork,
+                        upstream, equal ? CrossCheckRow.MATCH : CrossCheckRow.MISMATCH, note));
+    }
+
     public CrossCheckRow error(Key key, String message)
     {
         return add(new CrossCheckRow(key.area(), key.itemUuid(), key.itemName(), key.field(), key.period(), null,
