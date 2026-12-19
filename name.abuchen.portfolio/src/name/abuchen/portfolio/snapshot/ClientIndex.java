@@ -45,10 +45,6 @@ import java.util.stream.Collectors;
         totals = new long[size];
         delta = new double[size];
         accumulated = new double[size];
-        accumulatedUnrealizedCapitalGains = new double[size];
-        accumulatedRealizedCapitalGains = new double[size];
-        accumulatedForexGains = new double[size];
-        accumulatedEarnings = new double[size];
         inboundTransferals = new long[size];
         outboundTransferals = new long[size];
         taxes = new long[size];
@@ -75,10 +71,6 @@ import java.util.stream.Collectors;
         dates[0] = interval.getStart();
         delta[0] = 0;
         accumulated[0] = 0;
-        accumulatedUnrealizedCapitalGains[0] = 0;
-        accumulatedRealizedCapitalGains[0] = 0;
-        accumulatedForexGains[0] = 0;
-        accumulatedEarnings[0] = 0;
         long valuation = totals[0] = snapshot.nextValuation(dates[0]);
 
         // calculate series
@@ -110,65 +102,43 @@ import java.util.stream.Collectors;
 
             accumulated[index] = ((accumulated[index - 1] + 1) * (delta[index] + 1)) - 1;
 
-            // Calculate accumulated percentages for unrealized capital gains
-            // Use portfolio value (adjusted for transfers) as the base for return calculation
-            // the unrealized and realized gains include the currency part, which is
-            // reported by its own series: subtract it so the series do not add up twice
-            long unrealizedGainsChange = unrealizedCapitalGains[index] - unrealizedForexGains[index];
-            long baseValueUnrealized = valuation + inboundTransferals[index];
-            if (baseValueUnrealized > 0)
-            {
-                double deltaUnrealized = (double) unrealizedGainsChange / (double) baseValueUnrealized;
-                accumulatedUnrealizedCapitalGains[index] = ((accumulatedUnrealizedCapitalGains[index - 1] + 1) * (deltaUnrealized + 1)) - 1;
-            }
-            else
-            {
-                accumulatedUnrealizedCapitalGains[index] = accumulatedUnrealizedCapitalGains[index - 1];
-            }
-
-            // Calculate accumulated percentages for realized capital gains
-            long realizedGainsChange = realizedCapitalGains[index] - realizedForexGains[index];
-            long baseValueRealized = valuation + inboundTransferals[index];
-            if (baseValueRealized > 0)
-            {
-                double deltaRealized = (double) realizedGainsChange / (double) baseValueRealized;
-                accumulatedRealizedCapitalGains[index] = ((accumulatedRealizedCapitalGains[index - 1] + 1) * (deltaRealized + 1)) - 1;
-            }
-            else
-            {
-                accumulatedRealizedCapitalGains[index] = accumulatedRealizedCapitalGains[index - 1];
-            }
-
-            // Calculate accumulated percentages for forex gains (realized + unrealized)
-            long forexGainsChange = realizedForexGains[index] + unrealizedForexGains[index];
-            long baseValueForex = valuation + inboundTransferals[index];
-            if (baseValueForex > 0)
-            {
-                double deltaForex = (double) forexGainsChange / (double) baseValueForex;
-                accumulatedForexGains[index] = ((accumulatedForexGains[index - 1] + 1) * (deltaForex + 1)) - 1;
-            }
-            else
-            {
-                accumulatedForexGains[index] = accumulatedForexGains[index - 1];
-            }
-
-            // Calculate accumulated percentages for earnings (dividends + interest)
-            long earningsChange = dividends[index] + interest[index];
-            long baseValueEarnings = valuation + inboundTransferals[index];
-            if (baseValueEarnings > 0)
-            {
-                double deltaEarnings = (double) earningsChange / (double) baseValueEarnings;
-                accumulatedEarnings[index] = ((accumulatedEarnings[index - 1] + 1) * (deltaEarnings + 1)) - 1;
-            }
-            else
-            {
-                accumulatedEarnings[index] = accumulatedEarnings[index - 1];
-            }
-
             date = date.plusDays(1);
             valuation = thisValuation;
             index++;
         }
+
+        calculateAccumulatedSplit();
+    }
+
+    /**
+     * The fork's accumulated TTWROR split (see
+     * {@link PerformanceIndex#chainLink(long[], long[], long[])}). The
+     * unrealized and realized gains contain their currency part, which the
+     * forex series reports on its own: it is subtracted so the parts do not
+     * count it twice (G-F10, INT-406). Main's rule (before INT-406) kept it in
+     * both; the Cross-check recomputes that rule from
+     * {@link #getRealizedForexGains()} and {@link #getUnrealizedForexGains()}
+     * (INT-426).
+     */
+    private void calculateAccumulatedSplit()
+    {
+        int size = totals.length;
+        var unrealizedChange = new long[size];
+        var realizedChange = new long[size];
+        var forexChange = new long[size];
+        var earningsChange = new long[size];
+        for (int i = 0; i < size; i++)
+        {
+            unrealizedChange[i] = unrealizedCapitalGains[i] - unrealizedForexGains[i];
+            realizedChange[i] = realizedCapitalGains[i] - realizedForexGains[i];
+            forexChange[i] = realizedForexGains[i] + unrealizedForexGains[i];
+            earningsChange[i] = dividends[i] + interest[i];
+        }
+
+        accumulatedUnrealizedCapitalGains = chainLink(unrealizedChange, totals, inboundTransferals);
+        accumulatedRealizedCapitalGains = chainLink(realizedChange, totals, inboundTransferals);
+        accumulatedForexGains = chainLink(forexChange, totals, inboundTransferals);
+        accumulatedEarnings = chainLink(earningsChange, totals, inboundTransferals);
     }
 
     protected void addValue(long[] array, String currencyCode, long value, Interval interval, LocalDate time)

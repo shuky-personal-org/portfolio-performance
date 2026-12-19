@@ -59,5 +59,17 @@ public class ClientIndexForexSplitTest
         assertThat(index.getFinalAccumulatedForexGainsPercentage(), closeTo(0.25, 0.0005));
         // before: 0.25 (the currency part again), so unrealized + forex was 0.50
         assertThat(index.getFinalAccumulatedUnrealizedCapitalGainsPercentage(), closeTo(0.0, 0.0005));
+
+        // INT-426: main's rule over the same money (the code path before
+        // INT-406) keeps the currency part, so the gap between the two is
+        // exactly the currency part; this is the 2025 unrealized -1.017 pp of
+        // Deep compare 2026-12-19, with every amount unchanged
+        long[] totals = index.getTotals();
+        long[] inbound = index.getInboundTransferals();
+        double main = ClientIndexAccumulatedSplitTest.mainRule(index.getUnrealizedCapitalGains(), totals, inbound);
+        double currencyPart = ClientIndexAccumulatedSplitTest.mainRule(index.getUnrealizedForexGains(), totals,
+                        inbound);
+        assertThat(main, closeTo(0.25, 0.0005));
+        assertThat(main - index.getFinalAccumulatedUnrealizedCapitalGainsPercentage(), closeTo(currencyPart, 1e-9));
     }
 }

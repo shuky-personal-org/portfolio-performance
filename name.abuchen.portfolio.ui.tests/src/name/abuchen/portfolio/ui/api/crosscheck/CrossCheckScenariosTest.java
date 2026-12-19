@@ -259,6 +259,62 @@ public class CrossCheckScenariosTest
         for (CrossCheckRow row : splitRows)
             assertThat(row.toString(), row.getStatus(),
                             org.hamcrest.CoreMatchers.anyOf(is(CrossCheckRow.MATCH), is(CrossCheckRow.EXPECTED)));
+
+        // INT-426: with currency gains the accumulated unrealized part
+        // differs from main's rule (forex included) by the currency part and
+        // is 'expected' with ACCUMULATED_SPLIT_WITHOUT_FOREX
+        var accumulatedRows = accumulatedSplitRows(rows);
+        assertThat(describe(rows), accumulatedRows.isEmpty(), is(false));
+        assertThat(describe(accumulatedRows), accumulatedRows.stream()
+                        .anyMatch(r -> CrossCheckRow.EXPECTED.equals(r.getStatus()) && r.getReason()
+                                        .startsWith(ExpectedDeviation.ACCUMULATED_SPLIT_WITHOUT_FOREX.getReason())),
+                        is(true));
+    }
+
+    private static List<CrossCheckRow> accumulatedSplitRows(List<CrossCheckRow> rows)
+    {
+        return rows.stream().filter(r -> r.getField() != null && r.getField().endsWith("vs main's rule (forex included)"))
+                        .toList();
+    }
+
+    /**
+     * INT-426: without currency gains the accumulated split must not move
+     * between main's rule and the canary's, in a period without a realized
+     * change and in one with a short cover (stop-loss buy-back above the
+     * sale price): every 'vs main's rule' row is a match.
+     */
+    @Test
+    public void accumulatedSplitWithoutCurrencyMatchesMainsRule() throws Exception
+    {
+        var client = new Client();
+        client.setBaseCurrency(CurrencyUnit.EUR);
+
+        Security shorted = prices(new SecurityBuilder(CurrencyUnit.EUR), 80, 8, 9).addTo(client);
+        shorted.setName("Stop-loss short stock");
+        Security longOnly = prices(new SecurityBuilder(CurrencyUnit.EUR), 40, 4, 13).addTo(client);
+        longOnly.setName("Long only stock");
+
+        var account = new AccountBuilder(CurrencyUnit.EUR).deposit_(daysAgo(800), Values.Amount.factorize(100000))
+                        .addTo(client);
+        String buy = daysAgo(700);
+        String shortSale = daysAgo(120);
+        String cover = daysAgo(20);
+
+        new PortfolioBuilder(account) //
+                        .buy(longOnly, buy, Values.Share.factorize(30), price(longOnly, buy, 30)) //
+                        .sell(shorted, shortSale, Values.Share.factorize(10), price(shorted, shortSale, 10)) //
+                        .buy(shorted, cover, Values.Share.factorize(10), price(shorted, cover, 10) + 5000) //
+                        .addTo(client);
+
+        var rows = run(open(client), "performance");
+
+        var accumulatedRows = accumulatedSplitRows(rows);
+        // unrealized and realized per checked period
+        assertThat(describe(rows), accumulatedRows.size() >= 4, is(true));
+        for (CrossCheckRow row : accumulatedRows)
+            assertThat(row.toString(), row.getStatus(), is(CrossCheckRow.MATCH));
+        var errors = withStatus(rows, CrossCheckRow.ERROR);
+        assertThat(describe(errors), errors.isEmpty(), is(true));
     }
 
     /**

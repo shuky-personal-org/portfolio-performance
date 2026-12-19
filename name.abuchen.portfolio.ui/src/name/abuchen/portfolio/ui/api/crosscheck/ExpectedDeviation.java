@@ -63,7 +63,23 @@ public enum ExpectedDeviation
      */
     SHORT_NETTED_IN_CLIENT_TOTAL("Fork short-selling model (G-F6, INT-424): a security held long in one securities account and "
                     + "short in another nets in the client total's joint portfolio, while each account values its short at 0; the "
-                    + "accounts exceed the client total by the netted long value");
+                    + "accounts exceed the client total by the netted long value"),
+
+    /**
+     * INT-426 (G-F10, INT-406 a4a5dc4dd): the fork's accumulated TTWROR split
+     * (ClientIndex) leaves the currency part out of the unrealized and
+     * realized parts, because the forex part reports it. Main counted it in
+     * both. 'Expected' only when the served part equals the canary rule
+     * recomputed over the same daily money series, so the gap to main's
+     * rule is exactly the currency part. Note: the realized money line
+     * (ClientPerformanceSnapshot REALIZED_CAPITAL_GAINS) still contains its
+     * currency part and FOREX_CAPITAL_GAINS is unrealized only, so only the
+     * unrealized % moves with its money line.
+     */
+    ACCUMULATED_SPLIT_WITHOUT_FOREX("Fork accumulated split (G-F10, INT-406 a4a5dc4dd, INT-426): the unrealized and realized "
+                    + "TTWROR parts exclude their currency part, which the forex part reports; main's rule counted it twice "
+                    + "(in the part and in forex). The unrealized % then moves with the capitalGains money line; the "
+                    + "realized money line still contains its currency part (open decision)");
 
     private final String reason;
 

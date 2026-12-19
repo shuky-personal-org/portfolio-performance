@@ -432,6 +432,58 @@ public class PerformanceIndex
     }
 
     /**
+     * The currency part of the realized capital gains per day (contained in
+     * {@link #getRealizedCapitalGains()}); null if the index has no split.
+     */
+    public long[] getRealizedForexGains()
+    {
+        return realizedForexGains;
+    }
+
+    /**
+     * The currency part of the unrealized capital gains per day (contained in
+     * {@link #getUnrealizedCapitalGains()}); null if the index has no split.
+     */
+    public long[] getUnrealizedForexGains()
+    {
+        return unrealizedForexGains;
+    }
+
+    /**
+     * The fork's accumulated TTWROR split (ClientIndex): each component is
+     * chain-linked on its own over the days of the index. On day i the
+     * component returns {@code change[i] / (totals[i - 1] + inbound[i])};
+     * a day without a positive base keeps the previous value. Index 0 is the
+     * reference day (0).
+     *
+     * @param change
+     *            the money change of the component per day (index 0 ignored)
+     * @param totals
+     *            the valuation per day ({@link #getTotals()})
+     * @param inbound
+     *            the inbound transferals per day
+     *            ({@link #getInboundTransferals()})
+     */
+    public static double[] chainLink(long[] change, long[] totals, long[] inbound)
+    {
+        var result = new double[totals.length];
+        for (int index = 1; index < totals.length; index++)
+        {
+            long base = totals[index - 1] + inbound[index];
+            if (base > 0)
+            {
+                double delta = (double) change[index] / (double) base;
+                result[index] = ((result[index - 1] + 1) * (delta + 1)) - 1;
+            }
+            else
+            {
+                result[index] = result[index - 1];
+            }
+        }
+        return result;
+    }
+
+    /**
      * Calculates the absolute invested capital, i.e. starting with the first
      * transaction recorded for the client.
      */
