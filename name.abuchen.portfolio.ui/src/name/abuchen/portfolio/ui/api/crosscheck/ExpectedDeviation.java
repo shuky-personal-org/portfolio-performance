@@ -88,7 +88,7 @@ public enum ExpectedDeviation
      * behaviour one at a time, reproduces the canary's range value within 1
      * unit (the residual).
      */
-    DAILY_VS_RANGE_STABLE_RULE("Stable's daily-accumulated unrealized (main's DailyCapitalGainsCalculation) differs from the "
+    DAILY_VS_RANGE_STABLE_RULE("Stable's daily-accumulated realized, unrealized or total (main's DailyCapitalGainsCalculation) differs from the "
                     + "range value by the listed causes (INT-434): the interval-end exchange rate (main :335 vs upstream-sync :585), "
                     + "G-C7, G-C2 per-portfolio FIFO, G-C3 order, the recorded transaction rate, short covers and shares held; the "
                     + "canary's daily accumulation equals its range value; the residual after the causes is within 1 unit");

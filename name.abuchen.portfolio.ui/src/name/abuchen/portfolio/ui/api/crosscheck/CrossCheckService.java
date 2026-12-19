@@ -251,7 +251,13 @@ public final class CrossCheckService
         runArea(ctx, areas, AREA_EARNINGS, () -> earnings(ctx, periods));
         runArea(ctx, areas, AREA_ACCOUNTS, () -> accounts(ctx, periods));
         runArea(ctx, areas, AREA_TAXONOMIES, () -> taxonomies(ctx));
-        runArea(ctx, areas, AREA_DAILY_VS_RANGE, () -> dailyVsRange(ctx, dailyVsRangeWindow(ctx.today), 13));
+        runArea(ctx, areas, AREA_DAILY_VS_RANGE, () -> {
+            dailyVsRange(ctx, dailyVsRangeWindow(ctx.today), 13);
+            // YTD (INT-437): the same causes for realized, unrealized and total
+            Interval ytd = dailyVsRangeYtdWindow(ctx.today);
+            dailyVsRange(ctx, ytd, dailyVsRangeYtdSamples(ytd, 13), "YTD ",
+                            List.of(SERIES_REALIZED, SERIES_UNREALIZED, SERIES_TOTAL));
+        });
 
         List<CrossCheckRow> rows = ctx.rows.getRows();
 
@@ -1751,11 +1757,54 @@ public final class CrossCheckService
      */
     private void dailyVsRange(Context ctx, Interval window, int sampleCount)
     {
+        // 1Y: the unrealized series only (INT-434; the rows pp-web's card reads)
+        dailyVsRange(ctx, window, dailyVsRangeSamples(window, sampleCount), "", List.of(SERIES_UNREALIZED));
+    }
+
+    private static final String SERIES_REALIZED = "realized";
+    private static final String SERIES_UNREALIZED = "unrealized";
+    private static final String SERIES_TOTAL = "total";
+
+    /** YTD (INT-437): from the last day of the previous year to today, as the mobile chart's YTD */
+    static Interval dailyVsRangeYtdWindow(LocalDate today)
+    {
+        return Interval.of(LocalDate.of(today.getYear() - 1, 12, 31), today);
+    }
+
+    /** YTD sample dates: the evenly spaced ones plus January 1 and 2 (the year boundary) and the end */
+    static List<LocalDate> dailyVsRangeYtdSamples(Interval window, int count)
+    {
+        Set<LocalDate> days = new java.util.TreeSet<>(dailyVsRangeSamples(window, count));
+        for (int d = 1; d <= 2; d++)
+        {
+            LocalDate day = LocalDate.of(window.getEnd().getYear(), 1, d);
+            if (day.isAfter(window.getStart()) && !day.isAfter(window.getEnd()))
+                days.add(day);
+        }
+        days.add(window.getEnd());
+        return new ArrayList<>(days);
+    }
+
+    /**
+     * The rows of the YTD section for a converter (tests: fixed rates):
+     * realized, unrealized and total.
+     */
+    static List<CrossCheckRow> dailyVsRangeYtdRows(Client client, CurrencyConverter converter, Interval window,
+                    int sampleCount)
+    {
+        Context ctx = new Context("daily-vs-range-ytd", client, window.getEnd(), DEFAULT_TIMEOUT, converter);
+        new CrossCheckService().dailyVsRange(ctx, window, dailyVsRangeYtdSamples(window, sampleCount), "YTD ",
+                        List.of(SERIES_REALIZED, SERIES_UNREALIZED, SERIES_TOTAL));
+        return ctx.rows.getRows();
+    }
+
+    private void dailyVsRange(Context ctx, Interval window, List<LocalDate> samples, String prefix,
+                    List<String> seriesNames)
+    {
         String area = AREA_DAILY_VS_RANGE;
         Client client = ctx.client;
-        List<LocalDate> samples = dailyVsRangeSamples(window, sampleCount);
         Set<LocalDate> sampleSet = new LinkedHashSet<>(samples);
-        String period = window.getStart() + ".." + window.getEnd();
+        String period = prefix + window.getStart() + ".." + window.getEnd();
 
         // the canary's own daily accumulation over the same window
         DailyCapitalGainsCalculation canaryDaily = new DailyCapitalGainsCalculation(client, ctx.converter, window);
@@ -1763,15 +1812,15 @@ public final class CrossCheckService
 
         // main's rule, then each cause switched to the canary's, cumulatively
         MainRuleDaily.Cause[] causes = MainRuleDaily.Cause.values();
-        List<Map<LocalDate, Long>> steps = new ArrayList<>();
+        List<Map<LocalDate, long[]>> steps = new ArrayList<>();
         Set<MainRuleDaily.Cause> switched = EnumSet.noneOf(MainRuleDaily.Cause.class);
-        steps.add(new MainRuleDaily(client, ctx.converter, window, switched).accumulatedUnrealized(sampleSet));
+        steps.add(new MainRuleDaily(client, ctx.converter, window, switched).accumulated(sampleSet));
         for (MainRuleDaily.Cause cause : causes)
         {
             if (ctx.expired(area + ": cause " + cause))
                 return;
             switched.add(cause);
-            steps.add(new MainRuleDaily(client, ctx.converter, window, switched).accumulatedUnrealized(sampleSet));
+            steps.add(new MainRuleDaily(client, ctx.converter, window, switched).accumulated(sampleSet));
         }
 
         for (LocalDate day : samples)
@@ -1779,45 +1828,78 @@ public final class CrossCheckService
             if (ctx.expired(area + ": " + day + " and later days"))
                 return;
 
-            Key key = new Key(area, null, "portfolio", "unrealized: main's rule vs the canary's range", day.toString());
-            Key canaryKey = new Key(area, null, "portfolio", "unrealized: canary daily accumulated vs range",
-                            day.toString());
-
-            double range = day.isAfter(window.getStart())
+            Gains rangeGains = day.isAfter(window.getStart())
                             ? Gains.of(LazySecurityPerformanceSnapshot.create(client, ctx.converter,
-                                            Interval.of(window.getStart(), day)), CostMethod.FIFO).unrealizedAmount()
-                            : 0;
-            double mainRule = steps.get(0).get(day) / Values.Amount.divider();
-            double afterCauses = steps.get(steps.size() - 1).get(day) / Values.Amount.divider();
-            double residual = range - afterCauses;
-            boolean explained = RowCollector.matches(afterCauses, range, 1.0);
+                                            Interval.of(window.getStart(), day)), CostMethod.FIFO)
+                            : null;
 
-            StringBuilder note = new StringBuilder();
-            note.append(String.format(Locale.US, "main's rule %.2f", mainRule));
-            for (int i = 0; i < causes.length; i++)
-                note.append(String.format(Locale.US, "; %s %+.2f", causes[i].description(),
-                                (steps.get(i + 1).get(day) - steps.get(i).get(day)) / Values.Amount.divider()));
-            note.append(String.format(Locale.US, "; = %.2f; residual vs the canary's range %.2f", afterCauses,
-                            residual));
-            ctx.rows.compare(key, mainRule, range, RowCollector.CENTS,
-                            explained ? ExpectedDeviation.DAILY_VS_RANGE_STABLE_RULE : null, note.toString());
+            for (String series : seriesNames)
+            {
+                java.util.function.Function<long[], Long> pick = switch (series)
+                {
+                    case SERIES_REALIZED -> v -> v[0];
+                    case SERIES_UNREALIZED -> v -> v[1];
+                    default -> v -> v[0] + v[1];
+                };
+                double range = rangeGains == null ? 0
+                                : switch (series)
+                                {
+                                    case SERIES_REALIZED -> rangeGains.realizedAmount();
+                                    case SERIES_UNREALIZED -> rangeGains.unrealizedAmount();
+                                    default -> rangeGains.realizedAmount() + rangeGains.unrealizedAmount();
+                                };
+                double canaryAccumulated = switch (series)
+                {
+                    case SERIES_REALIZED -> amount(canaryDaily.getTotalRealizedGainsUpTo(day));
+                    case SERIES_UNREALIZED -> amount(canaryDaily.getTotalUnrealizedGainsUpTo(day));
+                    default -> amount(canaryDaily.getTotalRealizedGainsUpTo(day))
+                                    + amount(canaryDaily.getTotalUnrealizedGainsUpTo(day));
+                };
+                java.util.function.IntFunction<Double> at = i -> pick.apply(steps.get(i).get(day))
+                                / (double) Values.Amount.divider();
 
-            ctx.rows.compare(canaryKey, amount(canaryDaily.getTotalUnrealizedGainsUpTo(day)), range,
-                            RowCollector.CENTS, null,
-                            "fork: the canary's DailyCapitalGainsCalculation accumulated over the window; upstream: "
-                                            + "FIFO over (" + window.getStart() + ", D]");
+                Key key = new Key(area, null, "portfolio", prefix + series + ": main's rule vs the canary's range",
+                                day.toString());
+                Key canaryKey = new Key(area, null, "portfolio",
+                                prefix + series + ": canary daily accumulated vs range", day.toString());
 
-            for (int i = 0; i < causes.length; i++)
+                double mainRule = at.apply(0);
+                double afterCauses = at.apply(steps.size() - 1);
+                double residual = range - afterCauses;
+                boolean explained = RowCollector.matches(afterCauses, range, 1.0);
+
+                StringBuilder note = new StringBuilder();
+                note.append(String.format(Locale.US, "main's rule %.2f", mainRule));
+                for (int i = 0; i < causes.length; i++)
+                    note.append(String.format(Locale.US, "; %s %+.2f", causes[i].description(),
+                                    at.apply(i + 1) - at.apply(i)));
+                note.append(String.format(Locale.US, "; = %.2f; residual vs the canary's range %.2f", afterCauses,
+                                residual));
+                if (!explained)
+                    note.append(" - NOT EXPLAINED by the listed causes: a cause is missing (see the residual)");
+                ctx.rows.compare(key, mainRule, range, RowCollector.CENTS,
+                                explained ? ExpectedDeviation.DAILY_VS_RANGE_STABLE_RULE : null, note.toString());
+
+                ctx.rows.compare(canaryKey, canaryAccumulated, range, RowCollector.CENTS, null,
+                                "fork: the canary's DailyCapitalGainsCalculation accumulated over the window; upstream: "
+                                                + "FIFO over (" + window.getStart() + ", D]");
+
+                for (int i = 0; i < causes.length; i++)
+                    ctx.rows.noUpstreamEquivalent(
+                                    new Key(AREA_DIAGNOSTICS, null, "portfolio",
+                                                    prefix + "dailyVsRange cause " + causes[i].name()
+                                                                    + (prefix.isEmpty() ? "" : " (" + series + ")"),
+                                                    day.toString() + " (" + period + ")"),
+                                    at.apply(i + 1) - at.apply(i),
+                                    "contribution of " + causes[i].description() + " to stable's daily-accumulated "
+                                                    + series + " (switched on cumulatively, in this order)");
                 ctx.rows.noUpstreamEquivalent(
-                                new Key(AREA_DIAGNOSTICS, null, "portfolio", "dailyVsRange cause " + causes[i].name(),
+                                new Key(AREA_DIAGNOSTICS, null, "portfolio",
+                                                prefix + "dailyVsRange residual"
+                                                                + (prefix.isEmpty() ? "" : " (" + series + ")"),
                                                 day.toString() + " (" + period + ")"),
-                                (steps.get(i + 1).get(day) - steps.get(i).get(day)) / Values.Amount.divider(),
-                                "contribution of " + causes[i].description()
-                                                + " to stable's daily-accumulated unrealized (switched on cumulatively, in this order)");
-            ctx.rows.noUpstreamEquivalent(
-                            new Key(AREA_DIAGNOSTICS, null, "portfolio", "dailyVsRange residual",
-                                            day.toString() + " (" + period + ")"),
-                            residual, "the canary's range value minus main's rule and all causes");
+                                residual, "the canary's range value minus main's rule and all causes");
+            }
         }
     }
 

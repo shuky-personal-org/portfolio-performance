@@ -427,8 +427,11 @@ public class CrossCheckScenariosTest
         var rows = run(open(DailyVsRangeFixture.client()), CrossCheckService.AREA_DAILY_VS_RANGE);
 
         var section = rows.stream().filter(r -> CrossCheckService.AREA_DAILY_VS_RANGE.equals(r.getArea())).toList();
-        // 13 sample dates, two rows each
-        assertThat(describe(rows), section.size(), is(26));
+        // 1Y: 13 sample dates, two rows each; YTD (INT-437): three series, two rows each, the 13 evenly
+        // spaced dates plus January 1 and 2 and the end when they are not among them
+        long ytdRows = section.stream().filter(r -> r.getField().startsWith("YTD ")).count();
+        assertThat(describe(rows), ytdRows % 6, is(0L));
+        assertThat(describe(rows), section.size() - ytdRows, is(26L));
         assertThat(describe(withStatus(rows, CrossCheckRow.MISMATCH, CrossCheckRow.ERROR)),
                         withStatus(rows, CrossCheckRow.MISMATCH, CrossCheckRow.ERROR).size(), is(0));
         assertDocumentedReasons(rows);

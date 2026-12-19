@@ -145,6 +145,7 @@ final class MainRuleDaily
     private final CurrencyConverter converter;
     private final Interval window;
     private final Set<Cause> on;
+    private long realized;
 
     MainRuleDaily(Client client, CurrencyConverter converter, Interval window, Set<Cause> switchedToCanary)
     {
@@ -162,10 +163,33 @@ final class MainRuleDaily
     Map<LocalDate, Long> accumulatedUnrealized(Set<LocalDate> sampleDays)
     {
         Map<LocalDate, Long> answer = new LinkedHashMap<>();
+        accumulated(sampleDays).forEach((day, v) -> answer.put(day, v[1]));
+        return answer;
+    }
+
+    /**
+     * The accumulated realized gains (all securities) on the given days, as
+     * main's DailyCapitalGainsCalculation#processRealizedGains books them
+     * (YTD, INT-437): the sale's proceeds against the relieved FIFO cost, the
+     * unmatched part of a sale as a short sale's gain, and (with the canary's
+     * short handling) the cost of a covering purchase as a loss.
+     */
+    Map<LocalDate, Long> accumulatedRealized(Set<LocalDate> sampleDays)
+    {
+        Map<LocalDate, Long> answer = new LinkedHashMap<>();
+        accumulated(sampleDays).forEach((day, v) -> answer.put(day, v[0]));
+        return answer;
+    }
+
+    /** per sample day: [0] realized, [1] unrealized, in the term currency's smallest unit */
+    Map<LocalDate, long[]> accumulated(Set<LocalDate> sampleDays)
+    {
+        realized = 0;
+        Map<LocalDate, long[]> answer = new LinkedHashMap<>();
         List<Security> securities = client.getSecurities();
         if (securities.isEmpty())
         {
-            sampleDays.forEach(d -> answer.put(d, 0L));
+            sampleDays.forEach(d -> answer.put(d, new long[2]));
             return answer;
         }
 
@@ -222,7 +246,7 @@ final class MainRuleDaily
                     total += currentGain(security, day, d);
             }
             if (sample)
-                answer.put(day, total);
+                answer.put(day, new long[] { realized, total });
         }
         return answer;
     }
@@ -296,7 +320,7 @@ final class MainRuleDaily
             }
             case SELL, DELIVERY_OUTBOUND ->
             {
-                sale(owner, t, d, shorts);
+                sale(owner, t, d, shorts, cost(t));
                 d.sharesHeld.merge(heldKey, -t.getShares(), Long::sum);
             }
             case TRANSFER_IN ->
@@ -333,6 +357,7 @@ final class MainRuleDaily
             {
                 long coverCost = Math.round((double) covered / shares * value);
                 d.openShort.merge(shortKey, -covered, Long::sum);
+                realized -= coverCost;
                 value -= coverCost;
             }
             long remaining = shares - covered;
@@ -343,7 +368,7 @@ final class MainRuleDaily
         d.queue.add(new Lot(owner, shares, value));
     }
 
-    private void sale(Portfolio owner, PortfolioTransaction t, Data d, boolean shorts)
+    private void sale(Portfolio owner, PortfolioTransaction t, Data d, boolean shorts, Money proceeds)
     {
         long shares = t.getShares();
         long toSell = shares;
@@ -357,10 +382,15 @@ final class MainRuleDaily
 
             long from = Math.min(toSell, lot.shares);
             long cost = Math.round((double) from / lot.shares * lot.value);
+            realized += Math.round((double) from / shares * proceeds.getAmount()) - cost;
             lot.shares -= from;
             lot.value -= cost;
             toSell -= from;
         }
+
+        // the unmatched part is a short sale: its proceeds are a realized gain
+        if (toSell > 0)
+            realized += Math.round((double) toSell / shares * proceeds.getAmount());
 
         if (shorts && toSell > 0)
             d.openShort.merge(on.contains(Cause.PER_PORTFOLIO_FIFO) ? owner : null, toSell, Long::sum);
