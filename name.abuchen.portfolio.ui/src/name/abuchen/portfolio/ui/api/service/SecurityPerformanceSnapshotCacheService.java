@@ -1,6 +1,7 @@
 package name.abuchen.portfolio.ui.api.service;
 
 import java.time.Clock;
+import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.Collection;
@@ -181,11 +182,24 @@ public final class SecurityPerformanceSnapshotCacheService
         private final LazySecurityPerformanceSnapshot yearToDate;
         private final LazySecurityPerformanceSnapshot daily;
         private final LocalDate date;
+        /** INT-438: security UUID to its own daily interval, only if not the default */
+        private final Map<String, Interval> ownDailyIntervals;
+        private final Map<Interval, LazySecurityPerformanceSnapshot> ownDailySnapshots;
 
         private SecurityPerformanceSnapshotBundle(LazySecurityPerformanceSnapshot allTime,
                         LazySecurityPerformanceSnapshot yearToDate, LazySecurityPerformanceSnapshot daily,
                         LocalDate date)
         {
+            this(allTime, yearToDate, daily, date, Map.of(), Map.of());
+        }
+
+        private SecurityPerformanceSnapshotBundle(LazySecurityPerformanceSnapshot allTime,
+                        LazySecurityPerformanceSnapshot yearToDate, LazySecurityPerformanceSnapshot daily,
+                        LocalDate date, Map<String, Interval> ownDailyIntervals,
+                        Map<Interval, LazySecurityPerformanceSnapshot> ownDailySnapshots)
+        {
+            this.ownDailyIntervals = ownDailyIntervals;
+            this.ownDailySnapshots = ownDailySnapshots;
             this.date = date;
             this.allTime = allTime;
             this.yearToDate = yearToDate;
@@ -205,6 +219,29 @@ public final class SecurityPerformanceSnapshotCacheService
         public LazySecurityPerformanceSnapshot daily()
         {
             return daily;
+        }
+
+        /**
+         * INT-438: the record of the security's "daily" change. Normally that
+         * is the record of {@link #daily()} (yesterday to today). On days
+         * without a quote of its own (weekends, holidays) it is the record of
+         * the last trading day's move; see
+         * {@link SecurityPerformanceSnapshotCacheService#dailyInterval(Security, LocalDate)}.
+         */
+        public Optional<LazySecurityPerformanceRecord> dailyRecord(Security security)
+        {
+            Interval own = ownDailyIntervals.get(security.getUUID());
+            if (own != null)
+            {
+                LazySecurityPerformanceSnapshot snapshot = ownDailySnapshots.get(own);
+                if (snapshot != null)
+                {
+                    Optional<LazySecurityPerformanceRecord> record = snapshot.getRecord(security);
+                    if (record.isPresent())
+                        return record;
+                }
+            }
+            return daily.getRecord(security);
         }
 
         /** the day "today" was when the bundle was built (G-C6) */
@@ -384,6 +421,112 @@ public final class SecurityPerformanceSnapshotCacheService
         return Interval.of(today.minusDays(1), today);
     }
 
+    /**
+     * INT-438: the "daily" window of one security. On a day when the security
+     * has no quote of its own (weekend, holiday) it is the last trading day's
+     * move: (P, T], where T is the date of its latest quote and P its last
+     * history date before T. A Saturday or Sunday stamp counts as the
+     * preceding Friday when the security has no weekend history in the last
+     * four weeks; if the history has no Friday quote, the stamped quote is
+     * Friday's close and ends the window. Securities with weekend prices
+     * (crypto) and securities quoted today keep {@link #dailyInterval(LocalDate)}.
+     */
+    public static Interval dailyInterval(Security security, LocalDate today)
+    {
+        Interval normal = dailyInterval(today);
+
+        List<SecurityPrice> history = security.getPrices();
+        LocalDate latest = history.isEmpty() ? null : history.get(history.size() - 1).getDate();
+        if (security.getLatest() != null && security.getLatest().getDate() != null
+                        && (latest == null || security.getLatest().getDate().isAfter(latest)))
+            latest = security.getLatest().getDate();
+
+        if (latest == null)
+            return normal;
+
+        LocalDate tradingDay = latest;
+        LocalDate end = latest;
+
+        if (isWeekend(latest))
+        {
+            LocalDate friday = latest.minusDays(latest.getDayOfWeek() == DayOfWeek.SATURDAY ? 1 : 2);
+
+            // weekend quotes in the last four weeks, other than this weekend's
+            LocalDate from = today.minusDays(28);
+            for (SecurityPrice price : history)
+            {
+                LocalDate d = price.getDate();
+                if (!d.isBefore(from) && isWeekend(d) && d.isBefore(friday))
+                    return normal;
+            }
+
+            tradingDay = friday;
+            boolean hasFriday = history.stream().anyMatch(p -> p.getDate().equals(friday));
+            end = hasFriday ? friday : latest;
+
+            if (!hasFriday)
+            {
+                // Friday is a holiday: a stamp equal to the last quote before
+                // the weekend is that day's close (e.g. Thursday's)
+                long stamp = security.getLatest() != null && latest.equals(security.getLatest().getDate())
+                                ? security.getLatest().getValue()
+                                : history.get(history.size() - 1).getValue();
+                SecurityPrice last = null;
+                for (SecurityPrice price : history)
+                    if (price.getDate().isBefore(latest))
+                        last = price;
+                if (last != null && last.getValue() == stamp)
+                {
+                    tradingDay = last.getDate();
+                    end = last.getDate();
+                }
+            }
+        }
+
+        // quoted today (or later): the normal day
+        if (!tradingDay.isBefore(today))
+            return normal;
+
+        // quotes stopped (broken feed, retired security): not today's change.
+        // The longest gap with trading is a holiday weekend, about 5 days.
+        if (tradingDay.isBefore(today.minusDays(5)))
+            return normal;
+
+        LocalDate before = null;
+        for (SecurityPrice price : history)
+        {
+            if (price.getDate().isBefore(tradingDay))
+                before = price.getDate();
+            else
+                break;
+        }
+
+        return before == null ? normal : Interval.of(before, end);
+    }
+
+    private static boolean isWeekend(LocalDate date)
+    {
+        return date.getDayOfWeek() == DayOfWeek.SATURDAY || date.getDayOfWeek() == DayOfWeek.SUNDAY;
+    }
+
+    /** the securities of the client whose daily window is not the normal one */
+    private static Map<String, Interval> ownDailyIntervals(Client client, LocalDate today)
+    {
+        Interval normal = dailyInterval(today);
+        Map<String, Interval> result = new java.util.HashMap<>();
+        for (Security security : client.getSecurities())
+        {
+            // watchlist-only and retired securities have no daily record
+            if (!security.hasTransactions(client))
+                continue;
+
+            Interval interval = dailyInterval(security, today);
+            if (!interval.equals(normal))
+                result.put(security.getUUID(), interval);
+        }
+        return result;
+    }
+
     private static SecurityPerformanceSnapshotBundle buildSnapshots(Client client, LocalDate today)
     {
         long startedAt = System.currentTimeMillis();
@@ -409,8 +552,13 @@ public final class SecurityPerformanceSnapshotCacheService
                             .supplyAsync(() -> warmUp(LazySecurityPerformanceSnapshot.create(client, converter,
                                             dailyInterval, false), Kind.DAILY));
 
+            Map<String, Interval> own = ownDailyIntervals(client, today);
+            Map<Interval, LazySecurityPerformanceSnapshot> ownSnapshots = new java.util.HashMap<>();
+            own.values().stream().distinct().forEach(interval -> ownSnapshots.put(interval, warmUp(
+                            LazySecurityPerformanceSnapshot.create(client, converter, interval, false), Kind.DAILY)));
+
             SecurityPerformanceSnapshotBundle bundle = new SecurityPerformanceSnapshotBundle(allTimeFuture.join(),
-                            yearToDateFuture.join(), dailyFuture.join(), today);
+                            yearToDateFuture.join(), dailyFuture.join(), today, own, ownSnapshots);
 
             logger.info("Built security performance snapshots for portfolio in {} ms", //$NON-NLS-1$
                             System.currentTimeMillis() - startedAt);
@@ -438,6 +586,18 @@ public final class SecurityPerformanceSnapshotCacheService
         if (bundle.allTime == null || bundle.yearToDate == null || bundle.daily == null)
             return buildSnapshots(client, today);
 
+        // a new quote can move the security's last trading day: rebuild then
+        for (Security security : affected)
+        {
+            if (!security.hasTransactions(client))
+                continue;
+
+            Interval expected = dailyInterval(security, today);
+            Interval current = bundle.ownDailyIntervals.getOrDefault(security.getUUID(), dailyInterval(today));
+            if (!expected.equals(current))
+                return buildSnapshots(client, today);
+        }
+
         affected.forEach(security -> logger.info("Refreshing security performance snapshots for security {}", //$NON-NLS-1$
                         security.getName()));
 
@@ -451,7 +611,12 @@ public final class SecurityPerformanceSnapshotCacheService
                                         Kind.YEAR_TO_DATE, affected),
                         warmUp(bundle.daily.withRecreatedRecords(affected, item -> reprice(item)), Kind.DAILY,
                                         affected),
-                        bundle.date);
+                        bundle.date, bundle.ownDailyIntervals,
+                        bundle.ownDailySnapshots.entrySet().stream()
+                                        .collect(Collectors.toMap(Map.Entry::getKey,
+                                                        e -> warmUp(e.getValue().withRecreatedRecords(affected,
+                                                                        item -> reprice(item)), Kind.DAILY,
+                                                                        affected))));
     }
 
     /**

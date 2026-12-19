@@ -3,6 +3,7 @@ package name.abuchen.portfolio.ui.api.service;
 import static org.hamcrest.CoreMatchers.is;
 import static org.hamcrest.CoreMatchers.not;
 import static org.hamcrest.CoreMatchers.sameInstance;
+import static org.hamcrest.number.IsCloseTo.closeTo;
 import static org.hamcrest.MatcherAssert.assertThat;
 
 import java.time.Clock;
@@ -20,6 +21,7 @@ import name.abuchen.portfolio.junit.PortfolioBuilder;
 import name.abuchen.portfolio.junit.SecurityBuilder;
 import name.abuchen.portfolio.model.Client;
 import name.abuchen.portfolio.model.CostMethod;
+import name.abuchen.portfolio.model.LatestSecurityPrice;
 import name.abuchen.portfolio.model.Security;
 import name.abuchen.portfolio.model.SecurityPrice;
 import name.abuchen.portfolio.model.TaxesAndFees;
@@ -185,6 +187,158 @@ public class SecurityPerformanceSnapshotCacheServiceTest
 
         assertSameApiFigures(refreshed, rebuilt, stock);
         assertSameApiFigures(refreshed, rebuilt, other);
+    }
+
+    // ---- INT-438: the per-security daily change on non-trading days ----
+
+    /** a client with 10 shares of one EUR security with the given history */
+    private Client dailyClient(String[][] prices)
+    {
+        var client = new Client();
+        client.setBaseCurrency(CurrencyUnit.EUR);
+
+        var builder = new SecurityBuilder(CurrencyUnit.EUR);
+        for (String[] p : prices)
+            builder.addPrice(p[0], Values.Quote.factorize(Double.parseDouble(p[1])));
+        var security = builder.addTo(client);
+        security.setName("daily");
+
+        var account = new AccountBuilder(CurrencyUnit.EUR) //
+                        .deposit_("2026-01-02", Values.Amount.factorize(100000)) //
+                        .addTo(client);
+        new PortfolioBuilder(account) //
+                        .buy(security, "2026-01-05", Values.Share.factorize(10), Values.Amount.factorize(1000)) //
+                        .addTo(client);
+        return client;
+    }
+
+    private LazySecurityPerformanceRecord dailyRecordOn(Client client, String today)
+    {
+        var date = LocalDate.parse(today);
+        service.setClock(clockAt(date));
+        var security = byName(client, "daily");
+        return service.getSnapshots(portfolioId, client, List.of(security)).dailyRecord(security).orElseThrow();
+    }
+
+    private static void assertMove(LazySecurityPerformanceRecord record, double percent, double gain)
+    {
+        assertThat(record.getTrueTimeWeightedRateOfReturn() * 100, is(closeTo(percent, 1e-6)));
+        assertThat(record.getUnrealizedGainsOnHoldingsFifo().getAmount() / Values.Money.divider(),
+                        is(closeTo(gain, 1e-6)));
+    }
+
+    /**
+     * Saturday 2026-12-19: Friday's close (110) is stamped with Saturday as
+     * the latest quote. Before: (Fri, Sat] = 0, or with a Saturday history
+     * entry a move on a day without trading. After: Thu to Fri, +10%, once.
+     */
+    @Test
+    public void testDailySaturdayWithFridayCloseStampedSaturday()
+    {
+        var client = dailyClient(new String[][] { { "2026-12-17", "100" }, { "2026-12-18", "110" } });
+        byName(client, "daily").setLatest(new LatestSecurityPrice(LocalDate.parse("2026-12-19"),
+                        Values.Quote.factorize(110)));
+
+        assertMove(dailyRecordOn(client, "2026-12-19"), 10, 100);
+    }
+
+    /** The Saturday stamp is the only record of Friday's close. */
+    @Test
+    public void testDailySaturdayStampWithoutFridayInHistory()
+    {
+        var client = dailyClient(new String[][] { { "2026-12-17", "100" } });
+        byName(client, "daily").setLatest(new LatestSecurityPrice(LocalDate.parse("2026-12-19"),
+                        Values.Quote.factorize(110)));
+
+        assertMove(dailyRecordOn(client, "2026-12-19"), 10, 100);
+    }
+
+    /** The stamp is also in the history (a feed that saves it): still once. */
+    @Test
+    public void testDailySaturdayStampInHistoryIsNotDoubleCounted()
+    {
+        var client = dailyClient(new String[][] { { "2026-12-17", "100" }, { "2026-12-18", "110" },
+                        { "2026-12-19", "110" } });
+
+        assertMove(dailyRecordOn(client, "2026-12-19"), 10, 100);
+    }
+
+    /** Monday holiday: Friday's move (105 vs 100), not 0. */
+    @Test
+    public void testDailyMondayHoliday()
+    {
+        var client = dailyClient(new String[][] { { "2026-12-10", "100" }, { "2026-12-11", "105" } });
+
+        assertMove(dailyRecordOn(client, "2026-12-14"), 5, 50);
+    }
+
+    /** Crypto has weekend prices and keeps its real one-day change. */
+    @Test
+    public void testDailyCryptoOnSundayKeepsOneDay()
+    {
+        var client = dailyClient(new String[][] { { "2026-12-05", "90" }, { "2026-12-06", "92" },
+                        { "2026-12-10", "98" }, { "2026-12-11", "100" }, { "2026-12-12", "102" },
+                        { "2026-12-13", "104" } });
+
+        assertMove(dailyRecordOn(client, "2026-12-13"), (104d / 102 - 1) * 100, 20);
+        assertThat(SecurityPerformanceSnapshotCacheService.dailyInterval(byName(client, "daily"),
+                        LocalDate.parse("2026-12-13")),
+                        is(SecurityPerformanceSnapshotCacheService.dailyInterval(LocalDate.parse("2026-12-13"))));
+    }
+
+    /** A normal Wednesday with today's quote: (Tue, Wed], as before. */
+    @Test
+    public void testDailyWednesdayIsUnchanged()
+    {
+        var client = dailyClient(new String[][] { { "2026-12-14", "100" }, { "2026-12-15", "102" },
+                        { "2026-12-16", "105" } });
+        var today = LocalDate.parse("2026-12-16");
+
+        assertThat(SecurityPerformanceSnapshotCacheService.dailyInterval(byName(client, "daily"), today),
+                        is(SecurityPerformanceSnapshotCacheService.dailyInterval(today)));
+
+        var record = dailyRecordOn(client, "2026-12-16");
+        assertMove(record, (105d / 102 - 1) * 100, 30);
+        // the same record as the bundle's own daily snapshot
+        var bundle = service.getSnapshots(portfolioId, client, List.of(byName(client, "daily")));
+        assertThat(record, is(sameInstance(bundle.daily().getRecord(byName(client, "daily")).orElseThrow())));
+    }
+
+    /** F1: quotes that stopped weeks ago are not today's change. */
+    @Test
+    public void testDailyStaleQuoteIsNotTodaysChange()
+    {
+        var client = dailyClient(new String[][] { { "2026-11-02", "100" }, { "2026-11-03", "110" } });
+        var today = LocalDate.parse("2026-12-16");
+
+        assertThat(SecurityPerformanceSnapshotCacheService.dailyInterval(byName(client, "daily"), today),
+                        is(SecurityPerformanceSnapshotCacheService.dailyInterval(today)));
+    }
+
+    /** F2: Friday is a holiday, the Saturday stamp is Thursday's close. */
+    @Test
+    public void testDailyFridayHolidayWithSaturdayStamp()
+    {
+        var client = dailyClient(new String[][] { { "2026-12-09", "100" }, { "2026-12-10", "110" } });
+        byName(client, "daily").setLatest(new LatestSecurityPrice(LocalDate.parse("2026-12-12"),
+                        Values.Quote.factorize(110)));
+
+        assertMove(dailyRecordOn(client, "2026-12-12"), 10, 100);
+    }
+
+    /** A price update that moves the last trading day rebuilds the windows. */
+    @Test
+    public void testDailyNewQuoteMovesTheLastTradingDay()
+    {
+        var client = dailyClient(new String[][] { { "2026-12-10", "100" }, { "2026-12-11", "105" } });
+        assertMove(dailyRecordOn(client, "2026-12-14"), 5, 50);
+
+        var security = byName(client, "daily");
+        security.addPrice(new SecurityPrice(LocalDate.parse("2026-12-14"), Values.Quote.factorize(110)));
+        service.handlePriceUpdate(portfolioId, List.of(security.getUUID()));
+
+        var record = service.getSnapshots(portfolioId, client, List.of(security)).dailyRecord(security).orElseThrow();
+        assertMove(record, (110d / 105 - 1) * 100, 50);
     }
 
     private static void assertSameApiFigures(SecurityPerformanceSnapshotBundle actual,

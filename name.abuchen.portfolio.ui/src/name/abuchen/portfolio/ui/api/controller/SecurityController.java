@@ -673,7 +673,7 @@ public class SecurityController extends BaseController {
             }
             
             // Get daily performance record
-            Optional<LazySecurityPerformanceRecord> dailyRecordOpt = snapshots.daily().getRecord(security);
+            Optional<LazySecurityPerformanceRecord> dailyRecordOpt = snapshots.dailyRecord(security);
             if (dailyRecordOpt.isPresent()) {
                 LazySecurityPerformanceRecord dailyRecord = dailyRecordOpt.get();
                 Money capitalGainsSecurityCurrency = dailyRecord.getUnrealizedGainsOnHoldingsFifo();
