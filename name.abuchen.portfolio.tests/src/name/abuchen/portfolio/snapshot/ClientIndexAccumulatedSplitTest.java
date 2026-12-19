@@ -157,15 +157,19 @@ public class ClientIndexAccumulatedSplitTest
     @Test
     public void chainLinkIsMainsLoop()
     {
-        long[] totals = { 1000, 1100, 0, 900, 950 };
-        long[] inbound = { 0, 0, 0, 500, 0 };
-        long[] change = { 7, 100, -50, 30, 50 };
+        long[] totals = { 1000, 1100, 0, 0, 900, 950 };
+        long[] inbound = { 0, 0, 0, 0, 500, 0 };
+        long[] change = { 7, 100, -50, 25, 30, 50 };
 
         var linked = PerformanceIndex.chainLink(change, totals, inbound);
 
         assertThat(linked[0], is(0.0));
         assertThat(linked[linked.length - 1], closeTo(mainRule(change, totals, inbound), EPSILON));
-        // day 3: base 0 + 500 > 0; day 2's base 1100 > 0; no day carries over
         assertThat(linked[1], closeTo(0.1, EPSILON));
+        // day 3: base 0 + 0 is not positive, the value carries over (its
+        // change of 25 is ignored, as in main's loop)
+        assertThat(linked[3], is(linked[2]));
+        // day 4: base 0 + 500 > 0 again
+        assertThat(linked[4], closeTo((linked[3] + 1) * (1 + 30 / 500d) - 1, EPSILON));
     }
 }

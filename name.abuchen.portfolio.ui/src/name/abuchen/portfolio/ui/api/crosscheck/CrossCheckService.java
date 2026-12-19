@@ -1597,11 +1597,6 @@ public final class CrossCheckService
         }
     }
 
-    // ------------------------------------------------------------------
-    // 4. widgets
-    // ------------------------------------------------------------------
-
-    /** upstream formulas of the desktop's indicator widgets (WidgetFactory) */
     /**
      * INT-426: the accumulated split against main's rule. Upstream has no
      * split (only the total TTWROR), so the reference is main's ClientIndex
@@ -1630,9 +1625,12 @@ public final class CrossCheckService
         double canaryRealized = last(PerformanceIndex.chainLink(minus(realized, realizedForex), totals, inbound));
 
         splitRow(ctx, key.withField("accumulated.unrealizedCapitalGains vs main's rule (forex included)"),
-                        acc.getUnrealizedCapitalGains(), mainUnrealized, canaryUnrealized);
+                        acc.getUnrealizedCapitalGains(), mainUnrealized, canaryUnrealized,
+                        "; like the money line capitalGains (CAPITAL_GAINS without forex)");
         splitRow(ctx, key.withField("accumulated.realizedCapitalGains vs main's rule (forex included)"),
-                        acc.getRealizedCapitalGains(), mainRealized, canaryRealized);
+                        acc.getRealizedCapitalGains(), mainRealized, canaryRealized,
+                        "; unlike the money line realizedCapitalGains, which keeps its currency part "
+                                        + "(REALIZED_CAPITAL_GAINS; the forex money line is unrealized only)");
 
         double parts = acc.getUnrealizedCapitalGains() + acc.getRealizedCapitalGains() + acc.getForexGains()
                         + acc.getEarnings();
@@ -1648,15 +1646,16 @@ public final class CrossCheckService
                                         acc.getTotal(), parts, mainParts, acc.getTotal() - mainParts));
     }
 
-    private static void splitRow(Context ctx, Key key, double served, double mainRule, double canaryRule)
+    private static void splitRow(Context ctx, Key key, double served, double mainRule, double canaryRule,
+                    String moneyNote)
     {
         boolean canaryRuleHolds = RowCollector.matches(served, canaryRule, RowCollector.NONE);
         ctx.rows.compare(key, served, mainRule, RowCollector.NONE,
                         canaryRuleHolds ? ExpectedDeviation.ACCUMULATED_SPLIT_WITHOUT_FOREX : null,
                         String.format(Locale.US,
                                         "fork: served (canary rule recomputed %.6f); upstream column: main's rule over the same "
-                                                        + "money series; currency part %+.4f pp",
-                                        canaryRule, (served - mainRule) * 100));
+                                                        + "money series; currency part %+.4f pp%s",
+                                        canaryRule, (served - mainRule) * 100, moneyNote));
     }
 
     private static long[] minus(long[] a, long[] b)
@@ -1672,6 +1671,11 @@ public final class CrossCheckService
         return values.length > 0 ? values[values.length - 1] : 0;
     }
 
+    // ------------------------------------------------------------------
+    // 4. widgets
+    // ------------------------------------------------------------------
+
+    /** upstream formulas of the desktop's indicator widgets (WidgetFactory) */
     private static final Map<String, java.util.function.Function<PerformanceIndex, Double>> INDICATORS = new HashMap<>();
 
     static
