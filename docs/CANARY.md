@@ -42,6 +42,15 @@ Pull requests into `upstream-sync` only build (no push and no dispatch).
 
 Both backends report branch and commit, so the running canary can be identified (see `/api/v1/version`).
 
+## Exchange rates and prices on the canary
+
+- **Where rates live.** The ECB rate cache (`ecb_exchange_rates.pb`) is not in the portfolio file. `ECBExchangeRateProvider` keeps it in the platform state location, i.e. inside the backend's `WORKSPACE_DIR` (or `ECB_DATA_DIR` if set). Each backend has its own workspace folder.
+- **What passive mode disables.** `PP_BACKGROUND_JOBS=off` stops `ScheduledPriceUpdateService`, the only place that calls `update()` + `save()` on the exchange rate providers (`updateExchangeRates()`). So a canary's cache never refreshes itself.
+- **Cause of the frozen rates (INT-432).** "Refresh canary data from stable" (pp-web, `pp-canary-seed`) copied only the portfolio folder, so the canary kept its own workspace's cache, last written on 2026-12-16 (EUR→USD 1.0733 vs stable 1.0704).
+- **Fix (investment-ops, not this repo).** `pp-canary-seed` also copies stable `pp-api`'s `ecb_exchange_rates.pb` (stable workspace mounted read-only) into both canary workspaces. Chosen over letting the canary fetch rates itself: same source and moment as stable, no network, no code change in the fork image, nothing written to stable. See investment-ops `docs/RUNBOOK.md`, "Canary exchange rates".
+- **How to verify.** After a refresh, EUR→USD for today on the canary equals stable's (parity page, or a Deep compare: exchange-rate rows exact, canary EUR/ILS account values move with stable's).
+- **Prices.** Prices are in the portfolio file and are copied with it. Remaining `lastPrice` / `dailyPriceChange` differences come from the canary applying Redis price events (`RedisPriceUpdateListener` is not covered by `PP_BACKGROUND_JOBS=off`) at its own moment; this is not changed here.
+
 ## Related
 
 - Canary data and background jobs (the canary works on its own copy of the portfolio folder, with background jobs off): tracked in the EP-11 decisions log.
