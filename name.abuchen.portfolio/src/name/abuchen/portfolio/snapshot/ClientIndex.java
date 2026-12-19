@@ -143,24 +143,38 @@ import java.util.stream.Collectors;
         var realizedChange = new long[size];
         var forexChange = new long[size];
         var earningsChange = new long[size];
-        feesAndTaxesChange = new long[size];
         for (int i = 1; i < size; i++)
         {
             unrealizedChange[i] = unrealizedCapitalGains[i] - unrealizedForexGains[i];
             realizedChange[i] = realizedCapitalGains[i] - realizedForexGains[i];
             forexChange[i] = realizedForexGains[i] + unrealizedForexGains[i];
             earningsChange[i] = dividends[i] + interest[i];
-
-            long dayChange = totals[i] + outboundTransferals[i] - totals[i - 1] - inboundTransferals[i];
-            feesAndTaxesChange[i] = dayChange - unrealizedChange[i] - realizedChange[i] - forexChange[i]
-                            - earningsChange[i];
         }
+        feesAndTaxesChange = feesAndTaxesChange(totals, inboundTransferals, outboundTransferals, unrealizedChange,
+                        realizedChange, forexChange, earningsChange);
 
         accumulatedUnrealizedCapitalGains = growthWeighted(unrealizedChange, totals, inboundTransferals, accumulated);
         accumulatedRealizedCapitalGains = growthWeighted(realizedChange, totals, inboundTransferals, accumulated);
         accumulatedForexGains = growthWeighted(forexChange, totals, inboundTransferals, accumulated);
         accumulatedEarnings = growthWeighted(earningsChange, totals, inboundTransferals, accumulated);
         accumulatedFeesAndTaxes = growthWeighted(feesAndTaxesChange, totals, inboundTransferals, accumulated);
+    }
+
+    /**
+     * The money change per day of the fees and taxes part: the day's change
+     * {@code totals[d] + outbound[d] - totals[d - 1] - inbound[d]} less the
+     * other four parts' money (INT-439). Index 0 (the reference day) is 0.
+     */
+    /* package */ static long[] feesAndTaxesChange(long[] totals, long[] inbound, long[] outbound,
+                    long[] unrealized, long[] realized, long[] forex, long[] earnings)
+    {
+        var result = new long[totals.length];
+        for (int i = 1; i < totals.length; i++)
+        {
+            long dayChange = totals[i] + outbound[i] - totals[i - 1] - inbound[i];
+            result[i] = dayChange - unrealized[i] - realized[i] - forex[i] - earnings[i];
+        }
+        return result;
     }
 
     protected void addValue(long[] array, String currencyCode, long value, Interval interval, LocalDate time)

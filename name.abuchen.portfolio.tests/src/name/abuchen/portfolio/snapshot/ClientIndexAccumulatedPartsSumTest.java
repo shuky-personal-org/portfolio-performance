@@ -118,7 +118,8 @@ public class ClientIndexAccumulatedPartsSumTest
      * 4.430%. Before INT-439 (each part chain-linked on its own, no fees and
      * taxes part) the parts were unrealized 3.020 + forex 1.000 + earnings
      * 0.583 = 4.603%; now unrealized 3.030 + forex 1.000 + earnings 0.600 +
-     * fees and taxes -0.200 = 4.430%.
+     * fees and taxes -0.200 = 4.430%. The fees and taxes money is derived
+     * by {@link ClientIndex#feesAndTaxesChange} from the day changes.
      */
     @Test
     public void workedExampleAddsUpTo4430()
@@ -129,7 +130,12 @@ public class ClientIndexAccumulatedPartsSumTest
         long[] unrealized = cents(0, 20, 10.30); // without its currency part
         long[] forex = cents(0, 10, 0);
         long[] earnings = cents(0, 0, 6);
-        long[] feesAndTaxes = cents(0, 0, -2);
+        long[] realized = cents(0, 0, 0);
+        // derived by ClientIndex's rule (the rest of the day change), not fed
+        // in: day 2 changes by 14.30 = 10.30 + 6 - 2, so the part is the fee
+        long[] feesAndTaxes = ClientIndex.feesAndTaxesChange(totals, inbound, outbound, unrealized, realized, forex,
+                        earnings);
+        assertThat(Arrays.equals(feesAndTaxes, cents(0, 0, -2)), is(true));
         double[] acc = accumulated(totals, inbound, outbound);
 
         assertThat(last(acc), closeTo(0.0443, 1e-12));
