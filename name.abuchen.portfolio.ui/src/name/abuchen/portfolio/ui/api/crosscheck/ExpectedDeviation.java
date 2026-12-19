@@ -78,7 +78,7 @@ public enum ExpectedDeviation
      */
     ACCUMULATED_SPLIT_WITHOUT_FOREX("Fork accumulated split (G-F10, INT-406 a4a5dc4dd, INT-426): the unrealized and realized "
                     + "TTWROR parts exclude their currency part, which the forex part reports; main's rule counted it twice "
-                    + "(in the part and in forex). The unrealized % then moves with the capitalGains money line; the "
+                    + "(in the part and in forex). The reference is main's % rule over the canary's money, not stable's served value (INT-430). The unrealized % then moves with the capitalGains money line; the "
                     + "realized money line still contains its currency part (open decision)");
 
     private final String reason;
