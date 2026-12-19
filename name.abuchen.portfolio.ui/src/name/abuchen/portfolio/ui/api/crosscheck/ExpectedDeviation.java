@@ -47,7 +47,9 @@ public enum ExpectedDeviation
      * INT-424: the fork values a short position at 0 (583649196, a29b48267:
      * PortfolioSnapshot#getValue, SecurityPosition#calculateValue,
      * ClientSnapshotIterator), upstream counts shares × price. Used on the
-     * per-position diagnostics rows only.
+     * short-position diagnostics rows and on the counted row 'totalValue vs
+     * the client total by upstream's short rule' when the client is net
+     * short in a security.
      */
     SHORT_VALUED_ZERO("Fork short-selling model (583649196, a29b48267, INT-424): a short position has no market value, in the "
                     + "client total and the securities accounts alike (its proceeds are a realized gain at the sale); upstream's "

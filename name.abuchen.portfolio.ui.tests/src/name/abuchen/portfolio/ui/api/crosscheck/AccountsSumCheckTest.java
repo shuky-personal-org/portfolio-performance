@@ -91,6 +91,13 @@ public class AccountsSumCheckTest
         assertThat(position.getReason(), containsString("Short Co: shares -5"));
         assertThat(position.getReason(), containsString("price 60"));
 
+        // upstream's rule: 1350 - 300 = 1050, the difference is the documented deviation
+        var upstreamRule = AccountsSumCheck.upstreamRuleRow(rows, client, CONVERTER, date, "today");
+        assertThat(upstreamRule.getForkValue(), closeTo(1350, 0.001));
+        assertThat(upstreamRule.getUpstreamValue(), closeTo(1050, 0.001));
+        assertThat(upstreamRule.getStatus(), is(CrossCheckRow.EXPECTED));
+        assertThat(upstreamRule.getReason(), containsString("Short Co -5"));
+
         var account_ = rows.getRows().stream().filter(r -> portfolio.getUUID().equals(r.getItemUuid())).findFirst()
                         .orElseThrow();
         assertThat(account_.getField(), is("short positions in securities account IBKR"));
@@ -134,6 +141,9 @@ public class AccountsSumCheckTest
         var position = rows.getRows().stream().filter(r -> option.getUUID().equals(r.getItemUuid())).findFirst()
                         .orElseThrow();
         assertThat(position.getUpstreamValue(), closeTo(-160, 0.001));
+        // upstream's rule keeps valuing the expired option: 1160 - 160 = 1000
+        assertThat(AccountsSumCheck.upstreamRuleRow(rows, client, CONVERTER, date, "today").getUpstreamValue(),
+                        closeTo(1000, 0.001));
         assertThat(position.getReason(), containsString("[option]"));
         assertThat(position.getReason(), containsString("option expired on 2026-11-20"));
         assertThat(position.getReason(), containsString("price is stale (from 2026-11-19)"));
@@ -182,6 +192,12 @@ public class AccountsSumCheckTest
         var row = AccountsSumCheck.sumRow(new RowCollector(), client, CONVERTER, date, "today");
         assertThat(row.getStatus(), is(CrossCheckRow.EXPECTED));
         assertThat(row.getReason(), containsString("S 10 shares netted"));
+
+        // G-F6 by upstream's rule: the joint portfolio nets +10 and -10 to 0
+        // shares (no position), so the client total is 2000 under both rules
+        var upstreamRule = AccountsSumCheck.upstreamRuleRow(new RowCollector(), client, CONVERTER, date, "today");
+        assertThat(upstreamRule.getUpstreamValue(), closeTo(2000, 0.001));
+        assertThat(upstreamRule.getStatus(), is(CrossCheckRow.MATCH));
 
         var offsets = AccountsSumCheck.offsets(client, CONVERTER, date);
         assertThat(offsets.size(), is(1));

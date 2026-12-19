@@ -2420,6 +2420,16 @@ public final class CrossCheckService
 
         try
         {
+            AccountsSumCheck.upstreamRuleRow(ctx.rows, ctx.client, ctx.converter, ctx.today, "today");
+        }
+        catch (RuntimeException e)
+        {
+            ctx.rows.error(new Key(AREA_ACCOUNTS, null, "portfolio",
+                            "totalValue vs the client total by upstream's short rule", "today"), e.getMessage());
+        }
+
+        try
+        {
             AccountsSumCheck.shortPositionRows(ctx.rows, ctx.client, ctx.converter, ctx.today, "today");
         }
         catch (RuntimeException e)

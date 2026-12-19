@@ -171,6 +171,53 @@ final class AccountsSumCheck
         }
     }
 
+    /**
+     * The client total by upstream's rule (upstream master 237c3b4fe:
+     * ClientSnapshot L123 adds the joint portfolio's getValue, which sums
+     * SecurityPosition#calculateValue = shares × price of every position, a
+     * short included). The fork's client total plus the upstream value of the
+     * joint portfolio's net-short positions.
+     */
+    static Money upstreamRuleClientTotal(ClientSnapshot snapshot, CurrencyConverter converter, LocalDate date)
+    {
+        long shorts = snapshot.getJointPortfolio().getPositions().stream().filter(p -> p.getShares() < 0)
+                        .mapToLong(p -> upstreamValue(p).with(converter.at(date)).getAmount()).sum();
+        return snapshot.getMonetaryAssets().add(Money.of(snapshot.getCurrencyCode(), shorts));
+    }
+
+    /**
+     * Counted row (accounts area): the fork's client total against the client
+     * total by upstream's rule. Equal without a net-short position; with one
+     * the difference is {@link ExpectedDeviation#SHORT_VALUED_ZERO}, so a
+     * future open short shows up as 'expected' with the positions named,
+     * not silently.
+     */
+    static CrossCheckRow upstreamRuleRow(RowCollector rows, Client client, CurrencyConverter converter, LocalDate date,
+                    String period)
+    {
+        ClientSnapshot snapshot = ClientSnapshot.create(client, converter, date);
+        var netShorts = snapshot.getJointPortfolio().getPositions().stream().filter(p -> p.getShares() < 0)
+                        .toList();
+        String note = "fork: ClientSnapshot#getMonetaryAssets (shorts at 0); upstream: the same plus shares × price "
+                        + "of the client's net-short positions (upstream ClientSnapshot L123, SecurityPosition L97-105)";
+        if (!netShorts.isEmpty())
+        {
+            List<String> names = new ArrayList<>();
+            for (SecurityPosition p : netShorts)
+                names.add(CrossCheckService.label(p.getSecurity()) + " " + Values.Share.format(p.getShares()) + " × "
+                                + Values.Quote.format(p.getPrice().getValue()) + " = " + String.format("%.2f",
+                                                upstreamValue(p).with(converter.at(date)).getAmount()
+                                                                / Values.Amount.divider()));
+            note += "; net-short positions: " + String.join(", ", names)
+                            + " (per account: diagnostics 'short positions in securities account')";
+        }
+        return rows.compare(new Key(CrossCheckService.AREA_ACCOUNTS, null, "portfolio",
+                        "totalValue vs the client total by upstream's short rule", period),
+                        snapshot.getMonetaryAssets().getAmount() / Values.Amount.divider(),
+                        upstreamRuleClientTotal(snapshot, converter, date).getAmount() / Values.Amount.divider(),
+                        RowCollector.CENTS, netShorts.isEmpty() ? null : ExpectedDeviation.SHORT_VALUED_ZERO, note);
+    }
+
     /** the sum of the securities accounts and the cash accounts, as /securityaccounts and /accounts serve them */
     static Money accountsPlusCash(Client client, CurrencyConverter converter, LocalDate date)
     {
@@ -202,6 +249,12 @@ final class AccountsSumCheck
      */
     static List<Offset> offsets(Client client, CurrencyConverter converter, LocalDate date)
     {
+        return offsets(client, ClientSnapshot.create(client, converter, date), converter, date);
+    }
+
+    private static List<Offset> offsets(Client client, ClientSnapshot snapshot, CurrencyConverter converter,
+                    LocalDate date)
+    {
         Map<Security, long[]> bySecurity = new LinkedHashMap<>();
         for (Portfolio portfolio : client.getPortfolios())
             for (SecurityPosition p : PortfolioSnapshot.create(portfolio, converter, date).getPositions())
@@ -227,7 +280,7 @@ final class AccountsSumCheck
             if (v[0] <= 0 || v[1] >= 0)
                 continue;
             if (joint == null)
-                joint = ClientSnapshot.create(client, converter, date).getJointPortfolio().getPositionsBySecurity();
+                joint = snapshot.getJointPortfolio().getPositionsBySecurity();
             SecurityPosition position = joint.get(entry.getKey());
             long jointValue = position == null ? 0 : position.calculateValue().with(converter.at(date)).getAmount();
             result.add(new Offset(entry.getKey(), Math.min(v[0], -v[1]), v[2], jointValue));
@@ -246,14 +299,14 @@ final class AccountsSumCheck
                     String period)
     {
         double accounts = accountsPlusCash(client, converter, date).getAmount() / Values.Amount.divider();
-        double total = ClientSnapshot.create(client, converter, date).getMonetaryAssets().getAmount()
-                        / Values.Amount.divider();
+        ClientSnapshot snapshot = ClientSnapshot.create(client, converter, date);
+        double total = snapshot.getMonetaryAssets().getAmount() / Values.Amount.divider();
 
         StringBuilder note = new StringBuilder("day-end ").append(date)
                         .append("; fork: sum of /securityaccounts values + /accounts values in the base currency; "
                                         + "reference: client total (ClientSnapshot#getMonetaryAssets, /totalValue)");
 
-        List<Offset> offsets = offsets(client, converter, date);
+        List<Offset> offsets = offsets(client, snapshot, converter, date);
         ExpectedDeviation expected = null;
         if (!offsets.isEmpty())
         {
