@@ -26,6 +26,7 @@ import name.abuchen.portfolio.ui.api.PortfolioApiServer;
 import name.abuchen.portfolio.ui.api.BackgroundJobs;
 import name.abuchen.portfolio.ui.api.redis.RedisFlexImportListener;
 import name.abuchen.portfolio.ui.api.redis.RedisPriceUpdateListener;
+import name.abuchen.portfolio.ui.api.service.PassivePriceRefreshService;
 import name.abuchen.portfolio.ui.api.service.PortfolioFileService;
 import name.abuchen.portfolio.ui.api.service.QuoteFeedApiKeyService;
 import name.abuchen.portfolio.ui.api.service.ScheduledPriceUpdateService;
@@ -46,6 +47,7 @@ public class ServerLauncher implements IApplication
     // read by the shutdown hook thread
     private volatile PortfolioApiServer apiServer;
     private ScheduledPriceUpdateService scheduledPriceUpdateService;
+    private PassivePriceRefreshService passivePriceRefreshService;
     private RedisPriceUpdateListener redisPriceUpdateListener;
     private RedisFlexImportListener redisFlexImportListener;
     private volatile boolean running = true;
@@ -100,8 +102,13 @@ public class ServerLauncher implements IApplication
                 // Start the scheduled price and exchange rate update service
                 if (BackgroundJobs.allow("Scheduled price update job (ScheduledPriceUpdateService)"))
                     startScheduledPriceUpdateService();
-                else if ("on".equalsIgnoreCase(System.getenv("PP_ECB_REFRESH")))
-                    startPassiveExchangeRateRefresh();
+                else
+                {
+                    if ("on".equalsIgnoreCase(System.getenv("PP_ECB_REFRESH")))
+                        startPassiveExchangeRateRefresh();
+                    if ("on".equalsIgnoreCase(System.getenv("PP_PRICE_REFRESH")))
+                        startPassivePriceRefresh();
+                }
 
                 startRedisPriceListener();
                 if (BackgroundJobs.allow("Redis Flex import listener"))
@@ -242,6 +249,9 @@ public class ServerLauncher implements IApplication
             }
         }
 
+        if (passivePriceRefreshService != null)
+            passivePriceRefreshService.stop();
+
         if (redisFlexImportListener != null)
         {
             try
@@ -303,6 +313,18 @@ public class ServerLauncher implements IApplication
                 }
             }
         }, 0, 1, TimeUnit.HOURS);
+    }
+
+    /**
+     * Passive mode with PP_PRICE_REFRESH=on (set only on pp-api-canary): fetch
+     * latest and historic prices from the quote feeds into memory, like
+     * stable does, but never save a file. See PassivePriceRefreshService.
+     */
+    private void startPassivePriceRefresh()
+    {
+        QuoteFeedApiKeyService.initializeApiKeys();
+        passivePriceRefreshService = new PassivePriceRefreshService(PortfolioFileService.getInstance());
+        passivePriceRefreshService.start();
     }
 
     /**

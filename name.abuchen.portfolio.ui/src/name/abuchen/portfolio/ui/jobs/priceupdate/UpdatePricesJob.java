@@ -57,8 +57,6 @@ public class UpdatePricesJob extends AbstractClientJob
 
     private boolean suppressAuthenticationDialog = false;
 
-    private final ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
-
     public UpdatePricesJob(Client client, Set<Target> target)
     {
         this(client, s -> true, target);
@@ -160,7 +158,9 @@ public class UpdatePricesJob extends AbstractClientJob
         // (see finally block).
         var throttle = new RecalculationThrottle(currentMillis());
 
-        // start periodic UI updates
+        // start periodic UI updates (own executor per run, shut down in the
+        // finally block: a job must not leave an idle thread behind)
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
         ScheduledFuture<?> periodicUpdate = scheduler.scheduleAtFixedRate(() -> {
             fireSnapshot(request);
 
@@ -196,6 +196,7 @@ public class UpdatePricesJob extends AbstractClientJob
         finally
         {
             periodicUpdate.cancel(false);
+            scheduler.shutdown();
             if (request.getAndResetDirty())
                 request.getClient().markDirty();
             fireSnapshot(request);
