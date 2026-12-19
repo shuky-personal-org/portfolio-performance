@@ -419,4 +419,18 @@ public class CrossCheckScenariosTest
         assertThat(describe(withStatus(after, CrossCheckRow.EXPECTED)),
                         withStatus(after, CrossCheckRow.EXPECTED).isEmpty(), is(true));
     }
+
+    /** INT-434: the section 'Daily chart vs range: stable's rule' is in the endpoint's JSON */
+    @Test
+    public void dailyVsRangeSectionIsServed() throws Exception
+    {
+        var rows = run(open(DailyVsRangeFixture.client()), CrossCheckService.AREA_DAILY_VS_RANGE);
+
+        var section = rows.stream().filter(r -> CrossCheckService.AREA_DAILY_VS_RANGE.equals(r.getArea())).toList();
+        // 13 sample dates, two rows each
+        assertThat(describe(rows), section.size(), is(26));
+        assertThat(describe(withStatus(rows, CrossCheckRow.MISMATCH, CrossCheckRow.ERROR)),
+                        withStatus(rows, CrossCheckRow.MISMATCH, CrossCheckRow.ERROR).size(), is(0));
+        assertDocumentedReasons(rows);
+    }
 }

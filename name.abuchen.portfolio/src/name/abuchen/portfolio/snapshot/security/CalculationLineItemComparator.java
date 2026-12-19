@@ -11,7 +11,7 @@ import name.abuchen.portfolio.model.PortfolioTransaction;
  * <br/>
  * b) that valuations are sorted at the start or end.
  */
-/* package */final class CalculationLineItemComparator implements Comparator<CalculationLineItem>
+public final class CalculationLineItemComparator implements Comparator<CalculationLineItem>
 {
     @Override
     public int compare(CalculationLineItem t1, CalculationLineItem t2)

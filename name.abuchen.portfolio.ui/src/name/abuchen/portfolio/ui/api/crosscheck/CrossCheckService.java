@@ -5,6 +5,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumSet;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -113,6 +114,11 @@ public final class CrossCheckService
     public static final String AREA_EARNINGS = "earnings";
     public static final String AREA_ACCOUNTS = "accounts";
     public static final String AREA_TAXONOMIES = "taxonomies";
+    /**
+     * INT-434: stable's daily-accumulated unrealized (main's rule) against
+     * the canary's range value, split by cause
+     */
+    public static final String AREA_DAILY_VS_RANGE = "dailyVsRange";
     /** per-security realized gains of each compared period (INT-421 (e)) */
     public static final String AREA_REALIZED = "realized";
     /**
@@ -123,7 +129,7 @@ public final class CrossCheckService
     public static final String AREA_DIAGNOSTICS = "diagnostics";
 
     public static final List<String> AREAS = List.of(AREA_SECURITIES, AREA_PERFORMANCE, AREA_REALIZED, AREA_DAILY,
-                    AREA_WIDGETS, AREA_OPTIONS, AREA_EARNINGS, AREA_ACCOUNTS, AREA_TAXONOMIES);
+                    AREA_WIDGETS, AREA_OPTIONS, AREA_EARNINGS, AREA_ACCOUNTS, AREA_TAXONOMIES, AREA_DAILY_VS_RANGE);
 
     /** at most this many breakdown rows per portfolio-level mismatch */
     static final int MAX_BREAKDOWN_ROWS = 25;
@@ -172,10 +178,17 @@ public final class CrossCheckService
 
         Context(String portfolioId, Client client, LocalDate today, Duration timeout)
         {
+            this(portfolioId, client, today, timeout, null);
+        }
+
+        /** with the given converter (tests: fixed exchange rates) */
+        Context(String portfolioId, Client client, LocalDate today, Duration timeout, CurrencyConverter converter)
+        {
             this.portfolioId = portfolioId;
             this.client = client;
             this.factory = new ExchangeRateProviderFactory(client);
-            this.converter = new CurrencyConverterImpl(factory, client.getBaseCurrency());
+            this.converter = converter != null ? converter
+                            : new CurrencyConverterImpl(factory, client.getBaseCurrency());
             this.today = today;
             this.deadline = System.nanoTime() + timeout.toNanos();
         }
@@ -238,6 +251,7 @@ public final class CrossCheckService
         runArea(ctx, areas, AREA_EARNINGS, () -> earnings(ctx, periods));
         runArea(ctx, areas, AREA_ACCOUNTS, () -> accounts(ctx, periods));
         runArea(ctx, areas, AREA_TAXONOMIES, () -> taxonomies(ctx));
+        runArea(ctx, areas, AREA_DAILY_VS_RANGE, () -> dailyVsRange(ctx, dailyVsRangeWindow(ctx.today), 13));
 
         List<CrossCheckRow> rows = ctx.rows.getRows();
 
@@ -279,9 +293,10 @@ public final class CrossCheckService
         Set<String> answer = new LinkedHashSet<>();
         for (String area : requested)
         {
-            String a = area.trim().toLowerCase();
-            if (!AREAS.contains(a))
-                throw new IllegalArgumentException("Unknown area: " + area + " (known: " + AREAS + ")");
+            // case-insensitive: the ids are camel case since 'dailyVsRange'
+            String a = AREAS.stream().filter(known -> known.equalsIgnoreCase(area.trim())).findFirst()
+                            .orElseThrow(() -> new IllegalArgumentException(
+                                            "Unknown area: " + area + " (known: " + AREAS + ")"));
             answer.add(a);
         }
         return answer;
@@ -1683,6 +1698,127 @@ public final class CrossCheckService
     private static double last(double[] values)
     {
         return values.length > 0 ? values[values.length - 1] : 0;
+    }
+
+    // ------------------------------------------------------------------
+    // 3b. daily chart vs range: stable's rule (INT-434)
+    // ------------------------------------------------------------------
+
+    /** the chart's window: one year back from today, as the mobile 'Statement of Assets - Chart' (1Y) */
+    static Interval dailyVsRangeWindow(LocalDate today)
+    {
+        return Interval.of(today.minusYears(1), today);
+    }
+
+    /**
+     * The sample dates, spaced evenly as pp-web's Daily vs range card does:
+     * the window start + round(days * i / count) for i = 1..count; the last
+     * one is the end.
+     */
+    static List<LocalDate> dailyVsRangeSamples(Interval window, int count)
+    {
+        long total = java.time.temporal.ChronoUnit.DAYS.between(window.getStart(), window.getEnd());
+        Set<LocalDate> days = new LinkedHashSet<>();
+        for (int i = 1; i <= count; i++)
+            days.add(window.getStart().plusDays(Math.round((double) total * i / count)));
+        return new ArrayList<>(days);
+    }
+
+    /**
+     * The rows of the section for the given window and a converter (for
+     * tests: fixed exchange rates).
+     */
+    static List<CrossCheckRow> dailyVsRangeRows(Client client, CurrencyConverter converter, Interval window,
+                    int sampleCount)
+    {
+        Context ctx = new Context("daily-vs-range", client, window.getEnd(), DEFAULT_TIMEOUT, converter);
+        new CrossCheckService().dailyVsRange(ctx, window, sampleCount);
+        return ctx.rows.getRows();
+    }
+
+    /**
+     * Why stable's daily-accumulated unrealized differs from its own range
+     * value (INT-434). For the chart's window and the sample dates, the
+     * unrealized the way main's DailyCapitalGainsCalculation computes it
+     * ({@link MainRuleDaily}, a faithful copy), then each cause switched to
+     * the canary's behaviour in a fixed order: (a) the exchange rate of each
+     * day, (b) G-C7, (c) G-C2 per-portfolio FIFO, (d) G-C3 order, (e) the
+     * rate recorded on a transaction and short covers / shares held. The
+     * reference is the canary's range value (FIFO over (start, D]), which
+     * the canary's daily accumulation matches. A row is 'expected' when the
+     * residual (reference - main's rule - the causes) is within 1 unit.
+     * Diagnostics rows give each cause's contribution.
+     */
+    private void dailyVsRange(Context ctx, Interval window, int sampleCount)
+    {
+        String area = AREA_DAILY_VS_RANGE;
+        Client client = ctx.client;
+        List<LocalDate> samples = dailyVsRangeSamples(window, sampleCount);
+        Set<LocalDate> sampleSet = new LinkedHashSet<>(samples);
+        String period = window.getStart() + ".." + window.getEnd();
+
+        // the canary's own daily accumulation over the same window
+        DailyCapitalGainsCalculation canaryDaily = new DailyCapitalGainsCalculation(client, ctx.converter, window);
+        canaryDaily.calculate();
+
+        // main's rule, then each cause switched to the canary's, cumulatively
+        MainRuleDaily.Cause[] causes = MainRuleDaily.Cause.values();
+        List<Map<LocalDate, Long>> steps = new ArrayList<>();
+        Set<MainRuleDaily.Cause> switched = EnumSet.noneOf(MainRuleDaily.Cause.class);
+        steps.add(new MainRuleDaily(client, ctx.converter, window, switched).accumulatedUnrealized(sampleSet));
+        for (MainRuleDaily.Cause cause : causes)
+        {
+            if (ctx.expired(area + ": cause " + cause))
+                return;
+            switched.add(cause);
+            steps.add(new MainRuleDaily(client, ctx.converter, window, switched).accumulatedUnrealized(sampleSet));
+        }
+
+        for (LocalDate day : samples)
+        {
+            if (ctx.expired(area + ": " + day + " and later days"))
+                return;
+
+            Key key = new Key(area, null, "portfolio", "unrealized: main's rule vs the canary's range", day.toString());
+            Key canaryKey = new Key(area, null, "portfolio", "unrealized: canary daily accumulated vs range",
+                            day.toString());
+
+            double range = day.isAfter(window.getStart())
+                            ? Gains.of(LazySecurityPerformanceSnapshot.create(client, ctx.converter,
+                                            Interval.of(window.getStart(), day)), CostMethod.FIFO).unrealizedAmount()
+                            : 0;
+            double mainRule = steps.get(0).get(day) / Values.Amount.divider();
+            double afterCauses = steps.get(steps.size() - 1).get(day) / Values.Amount.divider();
+            double residual = range - afterCauses;
+            boolean explained = RowCollector.matches(afterCauses, range, 1.0);
+
+            StringBuilder note = new StringBuilder();
+            note.append(String.format(Locale.US, "main's rule %.2f", mainRule));
+            for (int i = 0; i < causes.length; i++)
+                note.append(String.format(Locale.US, "; %s %+.2f", causes[i].description(),
+                                (steps.get(i + 1).get(day) - steps.get(i).get(day)) / Values.Amount.divider()));
+            note.append(String.format(Locale.US, "; = %.2f; residual vs the canary's range %.2f", afterCauses,
+                            residual));
+            ctx.rows.compare(key, mainRule, range, RowCollector.CENTS,
+                            explained ? ExpectedDeviation.DAILY_VS_RANGE_STABLE_RULE : null, note.toString());
+
+            ctx.rows.compare(canaryKey, amount(canaryDaily.getTotalUnrealizedGainsUpTo(day)), range,
+                            RowCollector.CENTS, null,
+                            "fork: the canary's DailyCapitalGainsCalculation accumulated over the window; upstream: "
+                                            + "FIFO over (" + window.getStart() + ", D]");
+
+            for (int i = 0; i < causes.length; i++)
+                ctx.rows.noUpstreamEquivalent(
+                                new Key(AREA_DIAGNOSTICS, null, "portfolio", "dailyVsRange cause " + causes[i].name(),
+                                                day.toString() + " (" + period + ")"),
+                                (steps.get(i + 1).get(day) - steps.get(i).get(day)) / Values.Amount.divider(),
+                                "contribution of " + causes[i].description()
+                                                + " to stable's daily-accumulated unrealized (switched on cumulatively, in this order)");
+            ctx.rows.noUpstreamEquivalent(
+                            new Key(AREA_DIAGNOSTICS, null, "portfolio", "dailyVsRange residual",
+                                            day.toString() + " (" + period + ")"),
+                            residual, "the canary's range value minus main's rule and all causes");
+        }
     }
 
     // ------------------------------------------------------------------

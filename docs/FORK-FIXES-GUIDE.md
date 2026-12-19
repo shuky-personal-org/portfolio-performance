@@ -40,6 +40,7 @@ It explains every fix of this Epic that did **not** come from upstream. Each sec
 | 22 | Forex not double-counted (G-F10) | Yes | 2025: 6.64% → 5.63% |
 | 23 | `avgPricePerShare` 0 closed (CC-10) | Yes | Missing → 0 |
 | 24 | G-F6 negative shorts (#85, reverted #87) | No | Under #85 accounts + cash were 428,365.32 below the client total |
+| 25 | Diagnostic: stable daily chart vs its range, split by cause (INT-434) | Yes (stable only) | Gap -25k to -360k; split on the canary run, not measured yet |
 
 PRs: #66 INT-362, #70 INT-376, #71 INT-390, #72 INT-393, #75 INT-398, #77 INT-403, #78 INT-402, #80 INT-404, #81 INT-406, #82 INT-407, #83 INT-409, #84 INT-411, #85 INT-422, #86 INT-421, #87 INT-424, #88 INT-426.
 
@@ -564,3 +565,21 @@ Why (b): the Cross-check recompute applies main's % rule to the **canary's** dai
 **Is stable still affected?** No. Stable never had #85. It values shorts at 0 (`main:PortfolioSnapshot.java:150`, `main:SecurityAccountsController.java:227`), the same as the canary now. The 428k is the difference to upstream's rule, and it exists on both.
 
 **Effect on the real portfolio.** 428,365.32 (Deep compare 2026-12-19). Which positions make it up: **not verified**, waiting on the Cross-check run.
+
+---
+
+# Diagnostic: why stable's daily chart sits below its own range (INT-434)
+
+## 25. Daily chart vs range on stable: the split by cause
+
+Not a fix: a Cross-check section (`dailyVsRange`, canary only, no served number changes) that explains the gap between stable's daily-accumulated unrealized (Mobile 'Statement of Assets - Chart', 1Y) and `/performanceCalculation` unrealized (-225,300 on 01-16, -359,558 on 05-08, -25,620 at the end, 2025-12-19..2026-12-19). On the canary the two are equal to the cent.
+
+The gap is the sum of the causes in §8 to §13, which the section separates by switching them from main's behaviour to the canary's, one at a time in this order: (a) each day's exchange rate instead of the interval-end rate (§10, `main:DailyCapitalGainsCalculation.java:335` vs `:585`), (b) the window's first day counted twice (§11, G-C7), (c) FIFO per portfolio and transfers (§12, G-C2), (d) same-day order (§13, G-C3), (e) the rate recorded on a transaction and short covers / shares held (§8, §9). Each row is `expected` when main's rule plus these causes reproduces the canary's range value within 1 unit, otherwise a mismatch.
+
+Example (fixture, 2015-01-13, USD security with a moving rate): main's rule 205.43; (a) -33.38; (b) -36.05; (c) +85.96; (d) -9.73; (e1) +31.36; (e2) 0.00; = 243.59 = the canary's range, residual 0.00. The contributions have different signs, so they partly cancel; the order they are applied in changes each one's size, not the total.
+
+**Where.** `api/crosscheck/MainRuleDaily.java` (the faithful copy of main's rule with a switch per cause), `api/crosscheck/CrossCheckService.java` (`dailyVsRange`), `uitests/.../DailyVsRangeCausesTest`.
+
+**Is stable still affected?** Yes, this is how stable behaves; the canary is not affected.
+
+**Effect on the real portfolio.** The split for 01-16, 05-08 and the end date is **not measured yet**; it comes from one `areas=dailyVsRange` Cross-check run on the canary. Realized +585 is G-C7 (§11).
