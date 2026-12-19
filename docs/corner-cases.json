@@ -5029,6 +5029,7 @@
       ],
       "useJsonValueInsteadOfCrosscheck": false,
       "valuesProvedBy": "CornerCaseExpectedValuesTest",
+      "intendedForkDeviation": "This is an intended fork deviation (INT-431): the fork short-selling model keeps shorts at 0 in the securities accounts, as the client total does (INT-424, reverting #85 via #87). Upstream values a short as shares × price (negative): here PB = -1000, so upstream's accounts sum would be 2000 (PA 1000 + PB -1000 + cash 2000). The fork's accounts sum is 3000 (PA 1000 + PB 0 + cash 2000). The expected 2000 is the client total, the same on upstream's engine.",
       "status": "fork deviation (INT-424): accounts 3000 vs client total 2000, documented"
     },
     {
