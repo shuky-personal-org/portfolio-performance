@@ -267,8 +267,19 @@ public class CanaryFlexImportTest
     @Test
     public void fridayAndMondayPlansReconcileInEitherXmlOrder() throws Exception
     {
-        String friday = TRADE.formatted("501").replace("20250102", "20250103");
-        String monday = TRADE.formatted("502").replace("20250102", "20250106");
+        reconcileTwoPlans(0);
+    }
+
+    @Test
+    public void januarySixthAndNinthExecutionsReconcileInEitherXmlOrder() throws Exception
+    {
+        reconcileTwoPlans(3);
+    }
+
+    private void reconcileTwoPlans(int shift) throws Exception
+    {
+        String earlier = TRADE.formatted("501").replace("20250102", "2025010" + (3 + shift));
+        String later = TRADE.formatted("502").replace("20250102", "2025010" + (6 + shift));
         report(2, TRADE.formatted("").replace("20250102", "20250103")
                         + TRADE.formatted("").replace("20250102", "20250106"));
         assertEquals(Outcome.SAVED, handler.receive(event.toString()));
@@ -289,7 +300,7 @@ public class CanaryFlexImportTest
         }
         files.saveFile(id);
         byte[] initial = Files.readAllBytes(target);
-        for (String rows : new String[] { monday + friday, friday + monday })
+        for (String rows : new String[] { later + earlier, earlier + later })
         {
             Files.write(target, initial);
             files.openFile("Example.portfolio", null);
@@ -304,7 +315,7 @@ public class CanaryFlexImportTest
             for (var plan : saved.getPlans())
             {
                 var booking = plan.getTransactions().get(0);
-                assertEquals(plan.getStart().atTime(13, 20), booking.getDateTime());
+                assertEquals(plan.getStart().plusDays(shift).atTime(13, 20), booking.getDateTime());
                 assertEquals(Values.Share.factorize(1), booking.getShares());
                 String key = "Transaction-ID: " + (plan.getStart().getDayOfMonth() == 3 ? "501" : "502");
                 assertTrue(booking.getSource().contains(UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)).toString()));

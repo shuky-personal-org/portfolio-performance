@@ -138,18 +138,29 @@ public class CanaryDuplicatesTest
     }
 
     @Test
-    public void reservesSameDayPlansBeforeShiftedExecutions() throws Exception
+    public void reconcilesSameDayExecutionsInBothOrders() throws Exception
     {
-        for (boolean mondayFirst : List.of(true, false))
+        reconcilePair(0);
+    }
+
+    @Test
+    public void forcedShiftedExecutionTakesPriorityOverSameDay() throws Exception
+    {
+        reconcilePair(3);
+    }
+
+    private void reconcilePair(int shift) throws Exception
+    {
+        for (boolean laterFirst : List.of(true, false))
         {
             reset();
             generatedBuy(3);
             generatedBuy(6);
-            var friday = fill(TX);
-            friday.setDate(LocalDateTime.of(2025, 1, 3, 13, 20));
-            var monday = fill("Transaction-ID: 92");
-            monday.setDate(LocalDateTime.of(2025, 1, 6, 13, 20));
-            var rows = mondayFirst ? List.of(monday, friday) : List.of(friday, monday);
+            var earlier = fill(TX);
+            earlier.setDate(LocalDateTime.of(2025, 1, 3 + shift, 13, 20));
+            var later = fill("Transaction-ID: 92");
+            later.setDate(LocalDateTime.of(2025, 1, 6 + shift, 13, 20));
+            var rows = laterFirst ? List.of(later, earlier) : List.of(earlier, later);
             var items = rows.stream().<Extractor.Item>map(Extractor.BuySellEntryItem::new).toList();
             var action = new CanaryDuplicates(client, false, portfolio(), items);
             for (var row : rows)

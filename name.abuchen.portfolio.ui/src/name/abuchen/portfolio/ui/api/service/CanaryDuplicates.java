@@ -179,26 +179,16 @@ final class CanaryDuplicates extends DetectDuplicatesAction
         return Status.OK_STATUS;
     }
 
-    // Exact matches are already reserved. Resolve tolerant matches across the whole report,
-    // giving same-day executions priority over executions shifted by up to five days.
+    // Resolve all eligible dates together. A same-day match can be the only booking
+    // available to a later execution, so date preference must not claim it first.
     boolean resolvePlans()
-    {
-        return assignPlans(true) && assignPlans(false);
-    }
-
-    private boolean assignPlans(boolean sameDay)
     {
         Map<BuySellEntry, Set<PortfolioTransaction>> remaining = new HashMap<>();
         planCandidates.forEach((entry, candidates) -> {
-            if (planMatches.containsKey(entry))
-                return;
-            var date = entry.getPortfolioTransaction().getDateTime().toLocalDate();
             var available = new HashSet<>(candidates);
             available.removeAll(consumed);
-            if (sameDay)
-                available.removeIf(t -> !date.equals(t.getDateTime().toLocalDate()));
-            if (!available.isEmpty())
-                remaining.put(entry, available);
+            // Keep empty sets: losing the last candidate is a conflict, not a new trade.
+            remaining.put(entry, available);
         });
 
         while (!remaining.isEmpty())
