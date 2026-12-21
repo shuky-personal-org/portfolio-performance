@@ -176,6 +176,33 @@ public class CanaryDuplicatesTest
     }
 
     @Test
+    public void exactPlanMatchPrecedesToleranceInBothOrders() throws Exception
+    {
+        for (boolean shiftedFirst : List.of(true, false))
+        {
+            reset();
+            generatedBuy(6);
+            var exact = fill(TX);
+            exact.setDate(LocalDateTime.of(2025, 1, 6, 0, 0));
+            var shifted = fill("Transaction-ID: 92");
+            shifted.setDate(LocalDateTime.of(2025, 1, 9, 0, 0));
+            var rows = shiftedFirst ? List.of(shifted, exact) : List.of(exact, shifted);
+            var items = rows.stream().<Extractor.Item>map(Extractor.BuySellEntryItem::new).toList();
+            var action = new CanaryDuplicates(client, false, portfolio(), items);
+            for (var row : rows)
+                assertEquals(row == exact ? Code.WARNING : Code.OK, action.process(row, account(0), portfolio()).getCode());
+            assertTrue(action.resolvePlans());
+            assertTrue(action.reconcile(new Extractor.BuySellEntryItem(exact)));
+            assertFalse(action.reconcile(new Extractor.BuySellEntryItem(shifted)));
+            new InsertAction(client).process(shifted, account(0), portfolio());
+            reopen();
+            balances(2, 2, 0);
+            owns(0, TX, true);
+            owns(1, "Transaction-ID: 92", true);
+        }
+    }
+
+    @Test
     public void rejectsEquallyEligiblePlansWithoutMutation()
     {
         reset();

@@ -265,6 +265,34 @@ public class CanaryFlexImportTest
     }
 
     @Test
+    public void exactAndShiftedDateOnlyExecutionsInEitherXmlOrder() throws Exception
+    {
+        String dateOnly = TRADE.replace(" tradeTime=\"132000\"", "");
+        String sixth = dateOnly.replace("20250102", "20250106");
+        String exact = sixth.formatted("501");
+        String shifted = dateOnly.replace("20250102", "20250109").formatted("502");
+        byte[] initial = generatedPlans(sixth.formatted(""));
+        for (String rows : new String[] { shifted + exact, exact + shifted })
+        {
+            Files.write(target, initial);
+            files.openFile("Example.portfolio", null);
+            report(3, rows);
+            assertEquals(Outcome.SAVED, handler.receive(event.toString()));
+            files.openFile("Example.portfolio", null);
+            assertEquals(Outcome.NOTHING_NEW, handler.receive(event.toString()));
+            count(2);
+            var saved = files.getPortfolio(id);
+            assertEquals(-20000L, saved.getAccounts().get(0).getCurrentAmount(LocalDateTime.MAX));
+            assertEquals(Values.Share.factorize(2), saved.getPortfolios().get(0).getTransactions().stream()
+                            .mapToLong(t -> t.getShares()).sum());
+            var booking = saved.getPlans().get(0).getTransactions().get(0);
+            assertEquals(LocalDate.of(2025, 1, 6).atStartOfDay(), booking.getDateTime());
+            String key = UUID.nameUUIDFromBytes("Transaction-ID: 501".getBytes(StandardCharsets.UTF_8)).toString();
+            assertTrue(booking.getSource().contains(key));
+        }
+    }
+
+    @Test
     public void fridayAndMondayPlansReconcileInEitherXmlOrder() throws Exception
     {
         reconcileTwoPlans(0);
@@ -276,12 +304,9 @@ public class CanaryFlexImportTest
         reconcileTwoPlans(3);
     }
 
-    private void reconcileTwoPlans(int shift) throws Exception
+    private byte[] generatedPlans(String trades) throws Exception
     {
-        String earlier = TRADE.formatted("501").replace("20250102", "2025010" + (3 + shift));
-        String later = TRADE.formatted("502").replace("20250102", "2025010" + (6 + shift));
-        report(2, TRADE.formatted("").replace("20250102", "20250103")
-                        + TRADE.formatted("").replace("20250102", "20250106"));
+        report(2, trades);
         assertEquals(Outcome.SAVED, handler.receive(event.toString()));
         var client = files.getPortfolio(id);
         var portfolio = client.getPortfolios().get(0);
@@ -299,7 +324,15 @@ public class CanaryFlexImportTest
             client.addPlan(plan);
         }
         files.saveFile(id);
-        byte[] initial = Files.readAllBytes(target);
+        return Files.readAllBytes(target);
+    }
+
+    private void reconcileTwoPlans(int shift) throws Exception
+    {
+        String earlier = TRADE.formatted("501").replace("20250102", "2025010" + (3 + shift));
+        String later = TRADE.formatted("502").replace("20250102", "2025010" + (6 + shift));
+        byte[] initial = generatedPlans(TRADE.formatted("").replace("20250102", "20250103")
+                        + TRADE.formatted("").replace("20250102", "20250106"));
         for (String rows : new String[] { later + earlier, earlier + later })
         {
             Files.write(target, initial);

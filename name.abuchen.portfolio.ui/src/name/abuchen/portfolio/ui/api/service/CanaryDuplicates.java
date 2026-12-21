@@ -36,7 +36,8 @@ final class CanaryDuplicates extends DetectDuplicatesAction
     private final Map<Set<String>, PortfolioTransaction> owners = new HashMap<>();
     private final Map<Set<String>, BuySellEntry> pending = new HashMap<>();
     private final Set<Set<String>> ambiguous = new HashSet<>();
-    private final Map<BuySellEntry, Set<PortfolioTransaction>> planCandidates = new HashMap<>();
+    private final Map<BuySellEntry, Account> unmatchedBuys = new HashMap<>();
+    private final Portfolio portfolio;
     private final Map<BuySellEntry, PortfolioTransaction> planMatches = new HashMap<>();
     private final Client client;
     private final boolean delivery;
@@ -45,6 +46,7 @@ final class CanaryDuplicates extends DetectDuplicatesAction
     {
         super(client);
         this.client = client;
+        this.portfolio = portfolio;
         this.delivery = delivery;
         // Join identifiers before matching: a bridge row (transaction + trade ID) can occur
         // after either single-ID row. Never change a live transaction during validation.
@@ -156,39 +158,31 @@ final class CanaryDuplicates extends DetectDuplicatesAction
             }
         }
 
-        // Use the normal plan tolerance, but never let InsertAction search other portfolios or
-        // reuse the same plan booking for a second execution.
         if (trade.getType() == Type.BUY)
-        {
+            unmatchedBuys.put(entry, account);
+        return Status.OK_STATUS;
+    }
+
+    boolean resolvePlans()
+    {
+        // All exact matches now own their bookings. Only unmatched buys with at least
+        // one remaining candidate participate in tolerant assignment across dates.
+        Map<BuySellEntry, Set<PortfolioTransaction>> remaining = new HashMap<>();
+        unmatchedBuys.forEach((entry, account) -> {
+            var trade = entry.getPortfolioTransaction();
             for (var plan : client.getPlans())
             {
-                if (plan.getPortfolio() != portfolio || plan.getAccount() != (delivery ? null : account) || plan.getSecurity() != trade.getSecurity())
+                if (plan.getPortfolio() != portfolio || plan.getAccount() != (delivery ? null : account)
+                                || plan.getSecurity() != trade.getSecurity())
                     continue;
                 for (var candidate : plan.getTransactions())
                 {
                     if (candidate instanceof PortfolioTransaction booked && eligiblePlanBooking(booked, account)
                                     && bookedIds.containsKey(booked) && bookedIds.get(booked).isEmpty()
                                     && !consumed.contains(booked) && findInvestmentPlanTransaction(trade, List.of(booked)) != null)
-                    {
-                        planCandidates.computeIfAbsent(entry, key -> new HashSet<>()).add(booked);
-                    }
+                        remaining.computeIfAbsent(entry, key -> new HashSet<>()).add(booked);
                 }
             }
-        }
-
-        return Status.OK_STATUS;
-    }
-
-    // Resolve all eligible dates together. A same-day match can be the only booking
-    // available to a later execution, so date preference must not claim it first.
-    boolean resolvePlans()
-    {
-        Map<BuySellEntry, Set<PortfolioTransaction>> remaining = new HashMap<>();
-        planCandidates.forEach((entry, candidates) -> {
-            var available = new HashSet<>(candidates);
-            available.removeAll(consumed);
-            // Keep empty sets: losing the last candidate is a conflict, not a new trade.
-            remaining.put(entry, available);
         });
 
         while (!remaining.isEmpty())
