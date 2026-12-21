@@ -5,10 +5,17 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.Before;
 import org.junit.Rule;
@@ -19,7 +26,9 @@ import com.google.gson.JsonObject;
 
 import name.abuchen.portfolio.model.Account;
 import name.abuchen.portfolio.model.ClientProperties;
+import name.abuchen.portfolio.model.InvestmentPlan;
 import name.abuchen.portfolio.model.Portfolio;
+import redis.clients.jedis.JedisPubSub;
 import name.abuchen.portfolio.ui.api.BackgroundJobs;
 import name.abuchen.portfolio.ui.api.redis.CanaryFlexImport.Outcome;
 import name.abuchen.portfolio.ui.api.service.FlexImportService;
@@ -37,6 +46,7 @@ public class CanaryFlexImportTest
                         multiplier="1" netCash="-100" ibCommission="0" ibCommissionCurrency="USD" taxes="0"
                         levelOfDetail="EXECUTION" transactionID="%s" />
                     """;
+    private volatile CountDownLatch waiting;
     private PortfolioFileService files;
     private Path reports;
     private Path target;
@@ -49,7 +59,17 @@ public class CanaryFlexImportTest
     @Before
     public void prepare() throws Exception
     {
-        files = new PortfolioFileService(folder.newFolder("canary").getPath());
+        files = new PortfolioFileService(folder.newFolder("canary").getPath())
+        {
+            @Override
+            public <T> T withFileLock(Path path, FileOperation<T> operation) throws IOException
+            {
+                var signal = waiting;
+                if (signal != null)
+                    signal.countDown();
+                return super.withFileLock(path, operation);
+            }
+        };
         id = files.createPortfolioFile("Example").getId();
         target = files.getPortfolioDirectory().resolve("Example.portfolio");
         var client = files.getPortfolio(id);
@@ -118,6 +138,179 @@ public class CanaryFlexImportTest
                     assertFalse(BackgroundJobs.canaryFlexEnabled(scenario::get));
                 }
         assertFalse(BackgroundJobs.canaryFlexEnabled(key -> null));
+    }
+
+    @Test
+    public void subscriberStartsWithoutReadingHistory() throws Exception
+    {
+        var subscribed = new CompletableFuture<JedisPubSub>();
+        var redis = new RedisConnectionConfig(true, "localhost", 6379, 0, Optional.empty(), Optional.empty(), 100, 10);
+        var listener = new RedisFlexImportListener(files, redis, handler)
+        {
+            @Override
+            void subscribe(JedisPubSub subscriber, String channel)
+            {
+                if ("flex:import_ready".equals(channel))
+                    subscribed.complete(subscriber);
+                try
+                {
+                    new CountDownLatch(1).await(10, TimeUnit.SECONDS);
+                }
+                catch (InterruptedException e)
+                {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        };
+        listener.start();
+        try
+        {
+            var subscriber = subscribed.get(5, TimeUnit.SECONDS);
+            count(0);
+            report(2, TRADE.formatted("201"));
+            subscriber.onMessage("flex:import_ready", event.toString());
+            count(1);
+        }
+        finally
+        {
+            listener.stop();
+        }
+    }
+
+    @Test
+    public void reservesExactMatchesBeforeAnonymousFills() throws Exception
+    {
+        report(2, TRADE.formatted("") + TRADE.formatted("A"));
+        assertEquals(Outcome.SAVED, handler.receive(event.toString()));
+        for (String trades : new String[] { TRADE.formatted("A") + TRADE.formatted("B"),
+                        TRADE.formatted("B") + TRADE.formatted("A") })
+        {
+            files.openFile("Example.portfolio", null);
+            report(3, trades);
+            assertEquals(Outcome.NOTHING_NEW, handler.receive(event.toString()));
+            count(2);
+        }
+    }
+
+    @Test
+    public void preservesBothExecutionKeysWithoutNotes() throws Exception
+    {
+        report(2, TRADE.formatted("91").replace("transactionID", "tradeID=\"41\" transactionID"));
+        assertEquals(Outcome.SAVED, handler.receive(event.toString()));
+        files.openFile("Example.portfolio", null);
+        report(3, TRADE.formatted("41").replace("transactionID", "tradeID"));
+        assertEquals(Outcome.NOTHING_NEW, handler.receive(event.toString()));
+        report(4, TRADE.formatted("91") + TRADE.formatted("92"));
+        assertEquals(Outcome.SAVED, handler.receive(event.toString()));
+        count(2);
+    }
+
+    @Test
+    public void reconcilesFridayPlanWithMondayExecution() throws Exception
+    {
+        report(2, TRADE.formatted("").replace("20250102", "20250103"));
+        assertEquals(Outcome.SAVED, handler.receive(event.toString()));
+        var client = files.getPortfolio(id);
+        var portfolio = client.getPortfolios().get(0);
+        var booking = portfolio.getTransactions().get(0);
+        var plan = new InvestmentPlan("Monthly");
+        plan.setType(InvestmentPlan.Type.PURCHASE_OR_DELIVERY);
+        plan.setStart(LocalDate.of(2025, 1, 3));
+        plan.setPortfolio(portfolio);
+        plan.setAccount(client.getAccounts().get(0));
+        plan.setSecurity(booking.getSecurity());
+        plan.getTransactions().add(booking);
+        client.addPlan(plan);
+        report(3, TRADE.formatted("501").replace("20250102", "20250106").replace("quantity=\"1\"", "quantity=\"1.1\""));
+        assertEquals(Outcome.SAVED, handler.receive(event.toString()));
+        assertEquals(LocalDate.of(2025, 1, 6), booking.getDateTime().toLocalDate());
+        files.openFile("Example.portfolio", null);
+        assertEquals(Outcome.NOTHING_NEW, handler.receive(event.toString()));
+        count(1);
+    }
+
+    @Test
+    public void replacementDuringLockWaitCannotRedirectRead() throws Exception
+    {
+        Path report = reports.resolve(event.get("relative_path").getAsString());
+        Path replacement = Files.writeString(folder.getRoot().toPath().resolve("replacement.xml"),
+                        Files.readString(report).replace("-100", "-900"));
+        try (var pool = Executors.newSingleThreadExecutor())
+        {
+            var result = files.withFileLock(target, () -> {
+                waiting = new CountDownLatch(1);
+                var pending = pool.submit(() -> handler.receive(event.toString()));
+                awaitLockAttempt();
+                Files.delete(report);
+                Files.createSymbolicLink(report, replacement);
+                return pending;
+            });
+            assertEquals(Outcome.SAVED, result.get(10, TimeUnit.SECONDS));
+            count(2);
+            assertEquals(10000L, files.getPortfolio(id).getAccounts().get(0).getTransactions().get(0).getAmount());
+        }
+    }
+
+    private void awaitLockAttempt() throws IOException
+    {
+        try
+        {
+            assertTrue(waiting.await(5, TimeUnit.SECONDS));
+        }
+        catch (InterruptedException e)
+        {
+            Thread.currentThread().interrupt();
+            throw new IOException(e);
+        }
+    }
+
+    @Test
+    public void waitingSaveCannotOverwriteNewClient() throws Exception
+    {
+        try (var pool = Executors.newSingleThreadExecutor())
+        {
+            var stale = files.withFileLock(target, () -> {
+                waiting = new CountDownLatch(1);
+                var pending = pool.submit(() -> {
+                    try
+                    {
+                        files.saveFile(id);
+                        return false;
+                    }
+                    catch (IOException expected)
+                    {
+                        return true;
+                    }
+                });
+                awaitLockAttempt();
+                files.openFile("Example.portfolio", null);
+                assertEquals(Outcome.SAVED, handler.receive(event.toString()));
+                return pending;
+            });
+            assertTrue(stale.get(10, TimeUnit.SECONDS));
+            files.openFile("Example.portfolio", null);
+            count(2);
+        }
+    }
+
+    @Test
+    public void concurrentReopenReadsCommittedImport() throws Exception
+    {
+        try (var pool = Executors.newSingleThreadExecutor())
+        {
+            var reload = files.withFileLock(target, () -> {
+                waiting = new CountDownLatch(1);
+                var pending = pool.submit(() -> files.openFile("Example.portfolio", null));
+                awaitLockAttempt();
+                assertEquals(Outcome.SAVED, handler.receive(event.toString()));
+                return pending;
+            });
+            reload.get(10, TimeUnit.SECONDS);
+            count(2);
+            files.saveFile(id);
+            files.openFile("Example.portfolio", null);
+            count(2);
+        }
     }
 
     @Test

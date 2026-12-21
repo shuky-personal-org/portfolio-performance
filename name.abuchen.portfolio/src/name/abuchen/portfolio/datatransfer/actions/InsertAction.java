@@ -119,23 +119,7 @@ public class InsertAction implements ImportAction
                 // update existingTransaction when found and return
                 if (existingTransaction != null)
                 {
-                    existingTransaction.setDateTime(t.getDateTime());
-                    existingTransaction.setNote(t.getNote());
-                    existingTransaction.setSource(t.getSource());
-                    existingTransaction.setShares(t.getShares());
-                    existingTransaction.setAmount(t.getAmount());
-                    existingTransaction.clearUnits();
-                    t.getUnits().forEach(existingTransaction::addUnit);
-
-                    if (existingTransaction.getCrossEntry() != null)
-                    {
-                        Transaction crossTransaction = existingTransaction.getCrossEntry()
-                                        .getCrossTransaction(existingTransaction);
-                        crossTransaction.setDateTime(t.getDateTime());
-                        crossTransaction.setAmount(t.getAmount());
-                        crossTransaction.setNote(t.getNote());
-                        crossTransaction.setSource(t.getSource());
-                    }
+                    updateInvestmentPlanTransaction(existingTransaction, t);
                     return Status.OK_STATUS;
                 }
             }
@@ -165,6 +149,28 @@ public class InsertAction implements ImportAction
             entry.setAccount(account);
             entry.insert();
             return Status.OK_STATUS;
+        }
+    }
+
+    /** Apply an execution to a previously matched plan booking and its cash leg. */
+    public static void updateInvestmentPlanTransaction(Transaction existingTransaction, PortfolioTransaction t)
+    {
+        existingTransaction.setDateTime(t.getDateTime());
+        existingTransaction.setNote(t.getNote());
+        existingTransaction.setSource(t.getSource());
+        existingTransaction.setShares(t.getShares());
+        existingTransaction.setAmount(t.getAmount());
+        existingTransaction.clearUnits();
+        t.getUnits().forEach(existingTransaction::addUnit);
+
+        if (existingTransaction.getCrossEntry() != null)
+        {
+            Transaction crossTransaction = existingTransaction.getCrossEntry()
+                            .getCrossTransaction(existingTransaction);
+            crossTransaction.setDateTime(t.getDateTime());
+            crossTransaction.setAmount(t.getAmount());
+            crossTransaction.setNote(t.getNote());
+            crossTransaction.setSource(t.getSource());
         }
     }
 

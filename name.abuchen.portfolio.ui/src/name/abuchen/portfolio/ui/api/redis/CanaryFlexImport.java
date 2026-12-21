@@ -1,7 +1,14 @@
 package name.abuchen.portfolio.ui.api.redis;
 
 import java.io.IOException;
+import java.nio.channels.Channels;
+import java.nio.channels.SeekableByteChannel;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.SecureDirectoryStream;
+import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributeView;
+import java.util.Set;
 import java.nio.file.Path;
 import java.util.HashMap;
 import java.util.Map;
@@ -13,6 +20,7 @@ import com.google.gson.JsonParser;
 import name.abuchen.portfolio.model.Client;
 import name.abuchen.portfolio.ui.api.service.FlexImportService;
 import name.abuchen.portfolio.ui.api.service.PortfolioFileService;
+import name.abuchen.portfolio.ui.api.service.SecurityPerformanceSnapshotCacheService;
 
 /** One live broadcast, one cached target. Never use the producer's absolute file_path. */
 record CanaryFlexImport(PortfolioFileService files, Path reports)
@@ -38,12 +46,6 @@ record CanaryFlexImport(PortfolioFileService files, Path reports)
             // FlexLogic writes <portfolio_id>/flex_report_<portfolio_id>_<query>_<timestamp>.xml.
             if (!relative.matches(id + "/flex_report_" + id + "_[A-Za-z0-9_-]+\\.xml"))
                 return Outcome.UNSAFE_OR_MISSING_REPORT;
-            Path report = reports.resolve(relative);
-            if (!Files.isRegularFile(report) || !Files.isReadable(report)
-                            || !report.toRealPath().equals(reports.toRealPath().resolve(relative))
-                            || (event.has("file_size") && Files.size(report) != event.get("file_size").getAsLong()))
-                return Outcome.UNSAFE_OR_MISSING_REPORT;
-
             failure = Outcome.INVALID_MAPPING;
             JsonObject config = event.get("import_config").getAsJsonObject();
             String portfolio = string(config.get("portfolioUUID"));
@@ -55,25 +57,54 @@ record CanaryFlexImport(PortfolioFileService files, Path reports)
             boolean dividends = flag(config, "removeDividends");
             boolean notes = flag(config, "importNotes");
 
-            failure = Outcome.IMPORT_OR_SAVE_FAILED;
-            return files.updateCachedPortfolio(id, Outcome.TARGET_UNAVAILABLE, client -> {
-                if (!TwsInstanceEventMatcher.matches(instance, client))
-                    return Outcome.INSTANCE_MISMATCH;
-                if (!hasPortfolio(client, portfolio) || (other != null && !hasPortfolio(client, other))
-                                || accounts.isEmpty() || !valid(client, accounts) || !valid(client, others))
-                    return Outcome.INVALID_MAPPING;
+            failure = Outcome.UNSAFE_OR_MISSING_REPORT;
+            Path report = Path.of(relative);
+            try (SeekableByteChannel input = openReport(report))
+            {
+                if (event.has("file_size") && input.size() != event.get("file_size").getAsLong())
+                    return failure;
+                failure = Outcome.IMPORT_OR_SAVE_FAILED;
+                Outcome status = files.updateCachedPortfolio(id, Outcome.TARGET_UNAVAILABLE, client -> {
+                    if (!TwsInstanceEventMatcher.matches(instance, client))
+                        return Outcome.INSTANCE_MISMATCH;
+                    if (!hasPortfolio(client, portfolio) || (other != null && !hasPortfolio(client, other))
+                                    || accounts.isEmpty() || !valid(client, accounts) || !valid(client, others))
+                        return Outcome.INVALID_MAPPING;
 
-                var result = new FlexImportService().importCanaryReport(client, report.toFile(), accounts, others,
-                                portfolio, other, delivery, dividends, notes);
-                if (!result.getErrors().isEmpty())
-                    return Outcome.VALIDATION_FAILED;
-                return result.getItemsImported() > 0 ? Outcome.SAVED : Outcome.NOTHING_NEW;
-            }, outcome -> outcome == Outcome.SAVED);
+                    var result = new FlexImportService().importCanaryReport(client, report.toFile(),
+                                    Channels.newInputStream(input), accounts, others,
+                                    portfolio, other, delivery, dividends, notes);
+                    if (!result.getErrors().isEmpty())
+                        return Outcome.VALIDATION_FAILED;
+                    return result.getItemsImported() > 0 ? Outcome.SAVED : Outcome.NOTHING_NEW;
+                }, outcome -> outcome == Outcome.SAVED);
+                if (status == Outcome.SAVED)
+                    SecurityPerformanceSnapshotCacheService.getInstance().handlePortfolioUpdate(id);
+                return status;
+            }
         }
         catch (IOException | RuntimeException e)
         {
             // No exception text: parser, file and service errors can contain account data or paths.
             return failure;
+        }
+    }
+
+    // Pin the file before waiting for the portfolio lock. The extractor never reopens the path.
+    private SeekableByteChannel openReport(Path report) throws IOException
+    {
+        try (var root = Files.newDirectoryStream(reports))
+        {
+            if (!(root instanceof SecureDirectoryStream<Path> secure))
+                throw new IOException("Secure directory access unavailable");
+            try (var folder = secure.newDirectoryStream(report.getParent(), LinkOption.NOFOLLOW_LINKS))
+            {
+                Path name = report.getFileName();
+                var attributes = folder.getFileAttributeView(name, BasicFileAttributeView.class, LinkOption.NOFOLLOW_LINKS);
+                if (!attributes.readAttributes().isRegularFile())
+                    throw new IOException("Not a regular report");
+                return folder.newByteChannel(name, Set.of(StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS));
+            }
         }
     }
 

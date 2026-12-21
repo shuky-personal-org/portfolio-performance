@@ -80,7 +80,7 @@ public class RedisFlexImportListener
         this(portfolioFileService, redisConfig, null);
     }
 
-    private RedisFlexImportListener(PortfolioFileService portfolioFileService, RedisConnectionConfig redisConfig,
+    RedisFlexImportListener(PortfolioFileService portfolioFileService, RedisConnectionConfig redisConfig,
                     CanaryFlexImport canary)
     {
         this.canary = canary;
@@ -90,7 +90,7 @@ public class RedisFlexImportListener
         // On unless FLEX_IMPORT_VIA_REDIS is false. Each import message names its
         // target portfolio and accounts, so nothing is imported for a portfolio
         // without a saved Flex config.
-        this.flexImportConfigured = envBool("FLEX_IMPORT_VIA_REDIS", true); //$NON-NLS-1$
+        this.flexImportConfigured = canary != null || envBool("FLEX_IMPORT_VIA_REDIS", true); //$NON-NLS-1$
     }
 
     private static String trimOrEmpty(String s)
@@ -184,10 +184,9 @@ public class RedisFlexImportListener
 
         while (running)
         {
-            try (Jedis jedis = new Jedis(new HostAndPort(redisConfig.host(), redisConfig.port()), buildClientConfig()))
+            try
             {
-                activeSubscriber = jedis;
-                jedis.subscribe(pubSub, CHANNEL_FLEX_IMPORT_READY);
+                subscribe(pubSub, CHANNEL_FLEX_IMPORT_READY);
             }
             catch (JedisConnectionException e)
             {
@@ -219,6 +218,15 @@ public class RedisFlexImportListener
         catch (Exception e)
         {
             logger.debug("Error unsubscribing Redis pub/sub: {}", e.getMessage()); //$NON-NLS-1$
+        }
+    }
+
+    void subscribe(JedisPubSub pubSub, String channel)
+    {
+        try (Jedis jedis = new Jedis(new HostAndPort(redisConfig.host(), redisConfig.port()), buildClientConfig()))
+        {
+            activeSubscriber = jedis;
+            jedis.subscribe(pubSub, channel);
         }
     }
 

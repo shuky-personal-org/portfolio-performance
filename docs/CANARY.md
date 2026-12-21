@@ -34,8 +34,8 @@ The `import_config` portfolio UUIDs and both currency-to-account maps must resol
 or missing currencies abort before insertion. Only the cached file is saved, under its normal atomic save lock.
 
 `Canary Flex: SAVED` means the save completed; `NOTHING_NEW` means no new items were selected.
-Trade executions use the extracted IB ID (an opaque source suffix when notes are disabled), or one-to-one
-matching by fill when IDs are absent. Without IDs, equally sized sets of indistinguishable fills cannot be
+Trade executions reserve matches on either IB trade or transaction ID (opaque source keys when notes are disabled) before one-to-one
+matching by fill when IDs are absent. Generated plan purchases reconcile only in the mapped portfolio and cash account. Without IDs, equally sized sets of indistinguishable fills cannot be
 distinguished from repeats. Other bookings use the existing duplicate checks. `TARGET_UNAVAILABLE`,
 `INSTANCE_MISMATCH`, invalid mapping/report and validation outcomes mean skipped. For `IMPORT_OR_SAVE_FAILED`,
 inspect the Canary file and in-memory state before further edits; a failed save may leave unsaved changes.

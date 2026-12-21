@@ -218,10 +218,11 @@ public class PortfolioFileService {
         try {
             logger.info("Loading portfolio file: {} with ClientFactory", file.getAbsolutePath());
             
-            MinimalProgressMonitor monitor = new MinimalProgressMonitor();
-            Client client = ClientFactory.load(file, password, monitor);
-            
-            clientCache.put(fileId, new CachedPortfolio(client, file.toPath()));
+            Client client = withFileLock(file.toPath(), () -> {
+                Client loaded = ClientFactory.load(file, password, new MinimalProgressMonitor());
+                clientCache.put(fileId, new CachedPortfolio(loaded, file.toPath()));
+                return loaded;
+            });
             logger.info("Successfully loaded portfolio file: {}", relativePath);
             
             return client;
@@ -1178,6 +1179,8 @@ public class PortfolioFileService {
         
         // Save using ClientFactory (atomic write), one save per file at a time
         withFileLock(file.toPath(), () -> {
+            if (cachedClient(portfolioId) != client)
+                throw new IOException("Portfolio reloaded while waiting to save");
             ClientFactory.save(client, file);
             return null;
         });

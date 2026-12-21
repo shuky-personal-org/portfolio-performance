@@ -2,6 +2,7 @@ package name.abuchen.portfolio.ui.api.service;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.text.MessageFormat;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -138,21 +139,22 @@ public class FlexImportService
                     boolean removeDividends, boolean importNotes)
     {
         return importReport(client, file, currencyAccountMap, currencySecondaryAccountMap, portfolioUUID,
-                        secondaryPortfolioUUID, convertBuySellToDelivery, removeDividends, importNotes, false);
+                        secondaryPortfolioUUID, convertBuySellToDelivery, removeDividends, importNotes, null);
     }
 
-    public ImportResult importCanaryReport(Client client, File file, Map<String, String> currencyAccountMap,
+    public ImportResult importCanaryReport(Client client, File file, InputStream pinnedReport, Map<String, String> currencyAccountMap,
                     Map<String, String> currencySecondaryAccountMap, String portfolioUUID, String secondaryPortfolioUUID,
                     boolean convertBuySellToDelivery, boolean removeDividends, boolean importNotes)
     {
         return importReport(client, file, currencyAccountMap, currencySecondaryAccountMap, portfolioUUID,
-                        secondaryPortfolioUUID, convertBuySellToDelivery, removeDividends, importNotes, true);
+                        secondaryPortfolioUUID, convertBuySellToDelivery, removeDividends, importNotes, pinnedReport);
     }
 
     private ImportResult importReport(Client client, File file, Map<String, String> currencyAccountMap,
                     Map<String, String> currencySecondaryAccountMap, String portfolioUUID, String secondaryPortfolioUUID,
-                    boolean convertBuySellToDelivery, boolean removeDividends, boolean importNotes, boolean canary)
+                    boolean convertBuySellToDelivery, boolean removeDividends, boolean importNotes, InputStream pinnedReport)
     {
+        boolean canary = pinnedReport != null;
         // Build account mappings
         Map<String, Account> primaryAccounts = new HashMap<>();
         Map<String, Account> secondaryAccounts = new HashMap<>();
@@ -217,7 +219,7 @@ public class FlexImportService
 
         // Extract items from file
         List<Exception> extractionErrors = new ArrayList<>();
-        List<Extractor.Item> extractedItems = extractItems(client, file, extractionErrors, canary);
+        List<Extractor.Item> extractedItems = extractItems(client, file, extractionErrors, pinnedReport);
 
         // Convert to ExtractedEntry list
         List<ExtractedEntry> entries = extractedItems.stream()
@@ -233,7 +235,8 @@ public class FlexImportService
 
         // Check entries for errors
         List<String> allErrors = new ArrayList<>();
-        checkEntries(entries, context, canary ? new CanaryDuplicates(client, importNotes) : new DetectDuplicatesAction(client),
+        var duplicates = canary ? new CanaryDuplicates(client, importNotes, primaryPortfolio, extractedItems) : null;
+        checkEntries(entries, context, canary ? duplicates : new DetectDuplicatesAction(client),
                         extractionErrors, allErrors);
         if (canary && !allErrors.isEmpty())
             return new ImportResult(false, allErrors, 0);
@@ -268,7 +271,8 @@ public class FlexImportService
                 if (entry.getSecurityOverride() != null)
                     entry.getItem().setSecurity(entry.getSecurityOverride());
 
-                entry.getItem().apply(action, context);
+                if (duplicates == null || !duplicates.reconcile(entry.getItem()))
+                    entry.getItem().apply(action, context);
                 itemsImported++;
             }
         }
@@ -346,7 +350,7 @@ public class FlexImportService
 
         // Extract items from file
         List<Exception> extractionErrors = new ArrayList<>();
-        List<Extractor.Item> extractedItems = extractItems(client, file, extractionErrors, false);
+        List<Extractor.Item> extractedItems = extractItems(client, file, extractionErrors, null);
 
         // Convert to ExtractedEntry list
         List<ExtractedEntry> entries = extractedItems.stream()
@@ -407,9 +411,9 @@ public class FlexImportService
      * portfolios the API caller passed in. The API keeps its contract: the
      * caller's mapping is the only source of targets.
      */
-    private List<Extractor.Item> extractItems(Client client, File file, List<Exception> extractionErrors, boolean canary)
+    private List<Extractor.Item> extractItems(Client client, File file, List<Exception> extractionErrors, InputStream pinnedReport)
     {
-        var extractor = new IBFlexStatementExtractor(client, canary);
+        var extractor = new IBFlexStatementExtractor(client, pinnedReport);
         var items = extractor.extract(List.of(new Extractor.InputFile(file)), extractionErrors);
 
         for (var item : items)
