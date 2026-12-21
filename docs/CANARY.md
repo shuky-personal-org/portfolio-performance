@@ -1,47 +1,75 @@
 # Canary branch policy (`upstream-sync`)
 
-`upstream-sync` is the fork branch that carries upstream fixes ahead of `main`. Its build is the canary.
+## Independent branches
 
-## Branches
+- **`main`** — the stable fork. Its images are `:latest` and `:<sha>`.
+- **`upstream-sync`** — the independent canary branch, used for reviewed upstream fixes (from `portfolio-performance/portfolio`, `master`) and canary-specific work. It need not contain every stable change.
 
-- **`main`** — the stable fork. Its images are `:latest` and `:<sha>`. Merges to `main` notify investment-ops as `pp-api` / `pp-ui`.
-- **`upstream-sync`** = `main` + upstream fixes (from `portfolio-performance/portfolio`, `master`).
+Neither branch automatically merges into the other, opens sync PRs, or initiates the other branch's build. Transfer selected changes in either direction only through an explicit, reviewed PR targeting the receiving branch (for example, cherry-pick onto a topic branch). Promotion to `main` is a separate reviewed PR and deployment decision.
 
-## Rules
+## Build and dispatch matrix
 
-1. `main` is merged into `upstream-sync` regularly, so the canary always contains everything stable has.
-2. Upstream commits come into `upstream-sync` as small pull requests. Each PR targets `upstream-sync`, not `main`, and is checked on the canary before it is considered done.
-3. Nothing is merged from `upstream-sync` into `main` as part of this policy. Promotion to `main` is a separate, later decision.
+`.github/workflows/build-and-push-api.yml` uses the actual Git ref, not the PR base, to decide whether to publish and which services to notify.
 
-## Automatic sync (`main` → `upstream-sync`)
+| Event / ref | Build | Published tags | `image-published` services in investment-ops |
+| --- | --- | --- | --- |
+| PR targeting either branch | Yes | None | None |
+| Push to `main` | Stable | `:latest`, `:<sha>` | `pp-api`, `pp-ui` only |
+| Manual build on `main` | Stable | `:latest`, `:<sha>` | `pp-api`, `pp-ui` only |
+| Push to `upstream-sync` | Canary | `:canary`, `:canary-<sha>` | `pp-api-canary`, `pp-ui-canary` only |
+| Manual build on `upstream-sync` | Canary | `:canary`, `:canary-<sha>` | `pp-api-canary`, `pp-ui-canary` only |
+| Push to other branches / tags | No | None | None |
+| Manual build on other available refs | Build only | None | None |
 
-`.github/workflows/sync-upstream-sync.yml` runs on every push to `main` (and on manual dispatch). It merges `main` into `upstream-sync` with a merge commit.
+All tags use `ghcr.io/shuky-personal-org/portfolio-performance`. Test workflows retain their existing PR path filters and manual triggers (`save-safety-tests.yml`, and `ibflex-tests.yml` / `upstream-stability-tests.yml` where present). No test workflow publishes or transfers code.
 
-- **Clean merge:** pushed to `upstream-sync`. The workflow then starts the canary build itself (`gh workflow run build-and-push-api.yml --ref upstream-sync`), because a push made with `GITHUB_TOKEN` does not trigger other workflows. The build's deploy re-seeds the canary's data copy.
-- **Conflict:** nothing is pushed. The workflow opens or updates a PR from `main` into `upstream-sync` that lists the conflicting files, and the job fails. Resolve locally (`git checkout upstream-sync && git merge origin/main`, fix, push), then close the PR.
-- **Push rejected:** GitHub refuses `GITHUB_TOKEN` pushes that create or change files under `.github/workflows/` (the permission cannot be granted). When a merge touches workflow files, the push fails; the workflow then opens the same PR (`main` → `upstream-sync`) and the job fails. Merge that PR with a merge commit (not squash); a person's push triggers the canary build normally.
-- **First run:** `docs/CANARY.md` was added separately on `main` and `upstream-sync`, so the first sync is expected to conflict on that file (add/add). Resolve it once, keeping the `main` version; later syncs are clean.
-- **Already up to date:** no-op. No push, no build.
-- Stable is never touched by the sync.
+## Retired sync workflow and promotion guard
 
-**Token:** none needed beyond the default `GITHUB_TOKEN` (`permissions: contents: write, actions: write`, plus `pull-requests: write` for the conflict PR; creating that PR also needs the repo setting "Allow GitHub Actions to create pull requests"). `workflow_dispatch` is the documented exception that `GITHUB_TOKEN` may trigger. If `upstream-sync` has branch protection, `github-actions[bot]` must be allowed to push to it. The image-published dispatch to investment-ops keeps using `OPSPROD_DISPATCH_TOKEN`.
+`sync-upstream-sync.yml` is deleted on `main` by INT-444. At review time the identical old file still exists on `upstream-sync`: its push trigger matches only `main`, but its `workflow_dispatch` has no ref guard and explicitly fetches and merges `origin/main` into `upstream-sync`. Deleting it on the default branch alone is not a sufficient retirement policy (old refs and manual dispatch/re-runs must not be relied on for safety).
 
-## Images and deployment
+The registered workflow (ID `455350830`) was disabled repository-wide for INT-444; keep it disabled. Do not manually dispatch or re-run historical sync jobs. Do not merge an old sync PR. Before any promotion, inspect the **resulting tree** of the promotion PR and ensure `.github/workflows/sync-upstream-sync.yml` remains absent (including when resolving conflicts or replacing files from canary). Review all workflow changes for cross-branch writes or dispatches; do not re-enable the retired workflow. Remove the residual file on `upstream-sync` in a future explicit reviewed canary PR, outside the old-stable fallback window, since a push there legitimately starts a canary build.
 
-Pushes to `upstream-sync` and `workflow_dispatch` runs on ref `upstream-sync` (how the sync starts the build) behave identically, because `.github/workflows/build-and-push-api.yml` only checks `github.ref`. Either one does the following:
+### Verify the retirement on the main push
 
-- push `ghcr.io/shuky-personal-org/portfolio-performance:canary` and `:canary-<sha>`;
-- never touch `:latest` or `:<sha>` for stable;
-- send `image-published` dispatches to investment-ops for `pp-api-canary` and `pp-ui-canary`.
+Baseline recorded before INT-444 (2026-12-21):
 
-investment-ops runs these as `pp-api-canary` / `pp-ui-canary`, next to stable `pp-api` / `pp-ui`. Stable keeps running unchanged. Until investment-ops knows these service names, the dispatches are ignored.
+- `main`: `e239147e9aa05be34e7735ddb0bade333fbdde1d`
+- `upstream-sync`: `cd884cda1d5897976cc06305ffe7b5535b88453a`
 
-Pull requests into `upstream-sync` only build (no push and no dispatch).
+1. Immediately before the owner merges the retirement PR, confirm the stable `pp-api` / `pp-ui` image hold and independent data policy are in place in investment-ops. Record the current branch refs (if other reviewed changes landed, use this fresh baseline instead):
+
+   ```sh
+   git ls-remote https://github.com/shuky-personal-org/portfolio-performance.git refs/heads/main refs/heads/upstream-sync
+   ```
+
+2. Verify retirement of the registered sync workflow (expect `disabled_manually`; after deletion GitHub may no longer list it). If still active, disable it before merging. Check there are no queued or running old sync jobs or open automatic sync PRs.
+
+   ```sh
+   gh api repos/shuky-personal-org/portfolio-performance/actions/workflows/455350830 --jq .state
+   ```
+
+   ```sh
+   gh run list -R shuky-personal-org/portfolio-performance -w 455350830 --limit 20 --json databaseId,status,event,headBranch,createdAt
+   ```
+
+   ```sh
+   gh pr list -R shuky-personal-org/portfolio-performance --base upstream-sync --head main --state open
+   ```
+
+3. After the owner merges and the main build finishes, repeat the ref command: `main` must advance to the reviewed merge result; `upstream-sync` must equal the pre-merge SHA. Verify Actions runs around the merge time (expect only the main push build, no new sync workflow or canary build caused by it):
+
+   ```sh
+   gh run list -R shuky-personal-org/portfolio-performance --limit 30 --json workflowName,event,headBranch,headSha,status,createdAt
+   ```
+
+   Open the main build's logs in Actions: only the stable notify steps should execute, both canary notify steps should be skipped. Repeat the open sync PR check (expect none). The stable image may publish, but the stable hold must prevent it moving the deployed pins. No canary dispatch, data refresh or portfolio operation is part of this check.
+
+## Persistent portfolio data and deployment
+
+investment-ops runs `pp-api-canary` / `pp-ui-canary` next to stable `pp-api` / `pp-ui`. The stable and canary portfolio directories are separate and persistent. Deploy, restart, first start, re-pin, promotion and rollback must never seed or copy portfolio data. In particular the old stable image on the canary after promotion is an isolated browser fallback, not a live stable replica.
+
+Only an explicit operator-requested manual refresh may replace canary data from stable (never the reverse); see `make canary-refresh` in investment-ops' `docs/RUNBOOK.md`. It replaces canary data, so do not run it as part of a code transfer or verification. Keep canary background jobs passive: no duplicate Flex imports or stable writes. Background jobs, other users and widgets stay on stable.
 
 ## Build info
 
-Both backends report branch and commit, so the running canary can be identified (see `/api/v1/version`).
-
-## Related
-
-- Canary data and background jobs (the canary works on its own copy of the portfolio folder, with background jobs off): tracked in the EP-11 decisions log.
+Both backends report branch and commit, so the running build can be identified (see `/api/v1/version`).
