@@ -36,7 +36,9 @@ final class CanaryDuplicates extends DetectDuplicatesAction
     private final Map<Set<String>, PortfolioTransaction> owners = new HashMap<>();
     private final Map<Set<String>, BuySellEntry> pending = new HashMap<>();
     private final Set<Set<String>> ambiguous = new HashSet<>();
-    private final Map<BuySellEntry, Set<PortfolioTransaction>> planCandidates = new HashMap<>();
+    private final Map<BuySellEntry, Set<PortfolioTransaction>> candidatesByEntry = new HashMap<>();
+    private final Set<PortfolioTransaction> generated = new HashSet<>();
+    private final Set<BuySellEntry> exactMatches = new HashSet<>();
     private final Portfolio portfolio;
     private final Map<BuySellEntry, PortfolioTransaction> planMatches = new HashMap<>();
     private final Client client;
@@ -141,20 +143,19 @@ final class CanaryDuplicates extends DetectDuplicatesAction
             entry.setSource(source(trade, ids, false));
         }
 
-        // Only defer an exact booking if the current plan can actually reconcile it.
-        // An edited plan can still contain purchases of its previous security.
+        // If a plan can also own this execution, choosing an ordinary exact match
+        // locally could hide either a unique full assignment or a tie.
         var candidates = planCandidates(trade, account);
         for (var booked : portfolio.getTransactions())
         {
             if (target(trade, booked, account) && !consumed.contains(booked)
                             && (ids.isEmpty() || bookedIds.get(booked).isEmpty()) && sameFill(trade, booked))
             {
-                if (candidates.contains(booked))
+                if (!candidates.isEmpty())
+                {
+                    candidates.add(booked);
                     continue;
-                // Assigning a key to the ordinary booking here would arbitrarily leave
-                // another identical execution for the plan, depending on XML order.
-                if (!ids.isEmpty() && candidates.stream().anyMatch(plan -> sameFill(trade, plan)))
-                    return conflict();
+                }
                 consumed.add(booked);
                 if (!ids.isEmpty())
                     learned.put(booked, ids);
@@ -163,7 +164,7 @@ final class CanaryDuplicates extends DetectDuplicatesAction
         }
 
         if (!candidates.isEmpty())
-            planCandidates.put(entry, candidates);
+            candidatesByEntry.put(entry, candidates);
         return Status.OK_STATUS;
     }
 
@@ -175,15 +176,18 @@ final class CanaryDuplicates extends DetectDuplicatesAction
         var candidates = new HashSet<PortfolioTransaction>();
         for (var plan : client.getPlans())
         {
-            if (plan.getPortfolio() != portfolio || plan.getAccount() != (delivery ? null : account)
-                            || plan.getSecurity() != trade.getSecurity())
+            // Plans can change security. The tolerance check compares the actual historical holding.
+            if (plan.getPortfolio() != portfolio || plan.getAccount() != (delivery ? null : account))
                 continue;
             for (var candidate : plan.getTransactions())
             {
                 if (candidate instanceof PortfolioTransaction booked && eligiblePlanBooking(booked, account)
                                 && bookedIds.containsKey(booked) && bookedIds.get(booked).isEmpty()
                                 && !consumed.contains(booked) && findInvestmentPlanTransaction(trade, List.of(booked)) != null)
+                {
+                    generated.add(booked);
                     candidates.add(booked);
+                }
             }
         }
         return candidates;
@@ -191,12 +195,22 @@ final class CanaryDuplicates extends DetectDuplicatesAction
 
     boolean resolvePlans()
     {
-        var matches = new PlanAssignment(planCandidates).uniqueBest();
+        var matches = new PlanAssignment(candidatesByEntry).uniqueBest();
         if (matches == null)
             return false;
         matches.forEach((entry, booked) -> {
-            entry.setSource(source(entry.getPortfolioTransaction(), keys(entry), true));
-            planMatches.put(entry, booked);
+            if (sameFill(entry.getPortfolioTransaction(), booked))
+            {
+                // Keep existing notes, charges and any previously known keys intact.
+                exactMatches.add(entry);
+                if (generated.contains(booked) || !keys(entry).isEmpty())
+                    learned.put(booked, keys(entry));
+            }
+            else
+            {
+                entry.setSource(source(entry.getPortfolioTransaction(), keys(entry), true));
+                planMatches.put(entry, booked);
+            }
         });
         return true;
     }
@@ -214,7 +228,7 @@ final class CanaryDuplicates extends DetectDuplicatesAction
     boolean applyLearnedKeys()
     {
         learned.forEach((booking, keys) -> {
-            String updated = source(booking, keys, reconciled(booking));
+            String updated = source(booking, keys, generated.contains(booking) || reconciled(booking));
             if (booking.getCrossEntry() instanceof BuySellEntry buy)
                 buy.setSource(updated);
             else
@@ -236,8 +250,15 @@ final class CanaryDuplicates extends DetectDuplicatesAction
         return prefix + MARKER + (plan ? RECONCILED + "," : "") + String.join(",", ids);
     }
 
+    boolean metadataOnly(Extractor.Item item)
+    {
+        return item.getSubject() instanceof BuySellEntry entry && exactMatches.contains(entry);
+    }
+
     boolean reconcile(Extractor.Item item)
     {
+        if (metadataOnly(item))
+            return true;
         if (item.getSubject() instanceof BuySellEntry entry && planMatches.containsKey(entry))
         {
             InsertAction.updateInvestmentPlanTransaction(planMatches.get(entry), entry.getPortfolioTransaction());

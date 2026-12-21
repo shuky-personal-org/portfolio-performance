@@ -280,7 +280,8 @@ public class FlexImportService
 
                 if (duplicates == null || !duplicates.reconcile(entry.getItem()))
                     entry.getItem().apply(action, context);
-                itemsImported++;
+                if (duplicates == null || !duplicates.metadataOnly(entry.getItem()))
+                    itemsImported++;
             }
         }
 

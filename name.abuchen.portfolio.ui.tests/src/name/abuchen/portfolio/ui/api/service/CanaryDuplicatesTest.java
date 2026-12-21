@@ -197,6 +197,7 @@ public class CanaryDuplicatesTest
             assertTrue(action.resolvePlans());
             assertTrue(action.reconcile(new Extractor.BuySellEntryItem(exact)));
             assertFalse(action.reconcile(new Extractor.BuySellEntryItem(shifted)));
+            assertTrue(action.applyLearnedKeys());
             new InsertAction(client).process(shifted, account(0), portfolio());
             reopen();
             balances(2, 2, 0);
@@ -240,6 +241,17 @@ public class CanaryDuplicatesTest
     @Test
     public void historicalBuyStillMatchesAfterPlanChangesSecurity() throws Exception
     {
+        historicalBuyAfterEdit(DATE_ONLY.formatted(6, "91"), 0);
+    }
+
+    @Test
+    public void timedBuyStillMatchesAfterPlanChangesSecurity() throws Exception
+    {
+        historicalBuyAfterEdit(DATE_ONLY.formatted(6, "91").replace("buySell=", "tradeTime=\"132000\" buySell="), 1);
+    }
+
+    private void historicalBuyAfterEdit(String xml, int expected) throws Exception
+    {
         reset();
         generatedBuy(6);
         var replacement = new Security("Replacement", "USD");
@@ -247,8 +259,7 @@ public class CanaryDuplicatesTest
         client.addSecurity(replacement);
         client.getPlans().get(0).setSecurity(replacement);
         reopen();
-        String xml = DATE_ONLY.formatted(6, "91");
-        importXml(xml, 0);
+        importXml(xml, expected);
         reopen();
         importXml(xml, 0);
         balances(1, 1, 0);
@@ -257,16 +268,58 @@ public class CanaryDuplicatesTest
         assertEquals("NEW", client.getPlans().get(0).getSecurity().getTickerSymbol());
     }
 
-    @Test
-    public void ordinaryAndGeneratedBuyCannotClaimInterchangeableIds() throws Exception
+    private java.io.File mixedPurchases(int planDay) throws Exception
     {
         reset();
         var ordinary = fill(null);
         ordinary.setDate(LocalDateTime.of(2025, 1, 6, 0, 0));
         new InsertAction(client).process(ordinary, account(0), portfolio());
-        generatedBuy(6);
+        generatedBuy(planDay);
         var initial = folder.newFile("initial.portfolio");
         ClientFactory.saveAs(client, initial, null, EnumSet.of(SaveFlag.BINARY, SaveFlag.COMPRESSED));
+        return initial;
+    }
+
+    @Test
+    public void ordinaryAndGeneratedPurchasesHaveUniqueFullAssignment() throws Exception
+    {
+        var initial = mixedPurchases(6);
+        String a = DATE_ONLY.formatted(6, "91");
+        String b = DATE_ONLY.formatted(9, "92");
+        for (String rows : List.of(a + b, b + a))
+        {
+            client = ClientFactory.load(initial, null, new NullProgressMonitor());
+            importXml(rows, 1);
+            reopen();
+            importXml(rows, 0);
+            importXml(a, 0);
+            importXml(b, 0);
+            balances(2, 2, 0);
+            var plan = client.getPlans().get(0).getTransactions().get(0);
+            int index = portfolio().getTransactions().indexOf(plan);
+            owns(index, "Transaction-ID: 92", true);
+            owns(index, TX, false);
+            owns(1 - index, TX, true);
+            owns(1 - index, "Transaction-ID: 92", false);
+            assertEquals(LocalDateTime.of(2025, 1, 9, 0, 0), plan.getDateTime());
+        }
+    }
+
+    @Test
+    public void ordinaryAndGeneratedBuyCannotClaimInterchangeableIds() throws Exception
+    {
+        assertAmbiguousOwnership(6);
+    }
+
+    @Test
+    public void shiftedPlanAndOrdinaryBuyCannotClaimInterchangeableIds() throws Exception
+    {
+        assertAmbiguousOwnership(3);
+    }
+
+    private void assertAmbiguousOwnership(int planDay) throws Exception
+    {
+        var initial = mixedPurchases(planDay);
         String a = DATE_ONLY.formatted(6, "91");
         String b = DATE_ONLY.formatted(6, "92");
         for (String rows : List.of(a + b, b + a))
