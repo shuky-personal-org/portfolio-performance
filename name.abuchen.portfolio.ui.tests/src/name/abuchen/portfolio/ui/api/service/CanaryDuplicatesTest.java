@@ -5,9 +5,11 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.time.LocalDateTime;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import org.eclipse.core.runtime.NullProgressMonitor;
@@ -27,6 +29,7 @@ import name.abuchen.portfolio.model.Portfolio;
 import name.abuchen.portfolio.model.PortfolioTransaction.Type;
 import name.abuchen.portfolio.model.SaveFlag;
 import name.abuchen.portfolio.model.Security;
+import name.abuchen.portfolio.money.Values;
 
 @SuppressWarnings("nls")
 public class CanaryDuplicatesTest
@@ -81,7 +84,7 @@ public class CanaryDuplicatesTest
         entry.setDate(LocalDateTime.of(2025, 1, 2, 13, 20));
         entry.setCurrencyCode("USD");
         entry.setAmount(10000);
-        entry.setShares(1000000);
+        entry.setShares(Values.Share.factorize(1));
         entry.setNote(note);
         return entry;
     }
@@ -106,7 +109,7 @@ public class CanaryDuplicatesTest
     private void balances(int purchases, int a, int b)
     {
         assertEquals(purchases, portfolio().getTransactions().size());
-        assertEquals(1000000L * purchases, portfolio().getTransactions().stream().mapToLong(t -> t.getShares()).sum());
+        assertEquals(Values.Share.factorize(purchases), portfolio().getTransactions().stream().mapToLong(t -> t.getShares()).sum());
         assertEquals(-10000L * a, account(0).getCurrentAmount(LocalDateTime.MAX));
         assertEquals(-10000L * b, account(1).getCurrentAmount(LocalDateTime.MAX));
     }
@@ -190,7 +193,7 @@ public class CanaryDuplicatesTest
             var items = rows.stream().<Extractor.Item>map(Extractor.BuySellEntryItem::new).toList();
             var action = new CanaryDuplicates(client, false, portfolio(), items);
             for (var row : rows)
-                assertEquals(row == exact ? Code.WARNING : Code.OK, action.process(row, account(0), portfolio()).getCode());
+                assertEquals(Code.OK, action.process(row, account(0), portfolio()).getCode());
             assertTrue(action.resolvePlans());
             assertTrue(action.reconcile(new Extractor.BuySellEntryItem(exact)));
             assertFalse(action.reconcile(new Extractor.BuySellEntryItem(shifted)));
@@ -199,6 +202,62 @@ public class CanaryDuplicatesTest
             balances(2, 2, 0);
             owns(0, TX, true);
             owns(1, "Transaction-ID: 92", true);
+        }
+    }
+
+    private void importXml(String trades, int expected) throws Exception
+    {
+        var file = folder.newFile(UUID.randomUUID() + ".xml");
+        Files.writeString(file.toPath(), """
+                        <FlexQueryResponse queryName="Test" type="AF"><FlexStatements count="1">
+                          <FlexStatement accountId="U1" fromDate="20250101" toDate="20250110">
+                            <AccountInformation accountId="U1" currency="USD" />
+                            <Trades>%s</Trades>
+                          </FlexStatement>
+                        </FlexStatements></FlexQueryResponse>
+                        """.formatted(trades));
+        try (var input = Files.newInputStream(file.toPath()))
+        {
+            var result = new FlexImportService().importCanaryReport(client, file, input,
+                            Map.of("USD", account(0).getUUID()), Map.of(), portfolio().getUUID(), null, false, false, false);
+            assertTrue(result.getErrors().toString(), result.getErrors().isEmpty());
+            assertEquals(expected, result.getItemsImported());
+        }
+    }
+
+    @Test
+    public void dateOnlyXmlMaximizesPlanCoverageBeforeExactDates() throws Exception
+    {
+        String row = """
+                        <Trade accountId="U1" currency="USD" assetCategory="STK" symbol="EX" conid="123"
+                            description="Example" tradeDate="2025010%d" buySell="BUY" quantity="1"
+                            multiplier="1" netCash="-100" ibCommission="0" ibCommissionCurrency="USD" taxes="0"
+                            levelOfDetail="EXECUTION" transactionID="%s" />
+                        """;
+        String sixth = row.formatted(6, "91");
+        String ninth = row.formatted(9, "92");
+        for (String rows : List.of(sixth + ninth, ninth + sixth))
+        {
+            reset();
+            generatedBuy(3);
+            generatedBuy(6);
+            reopen();
+            importXml(rows, 2);
+            reopen();
+            importXml(rows, 0);
+            importXml(ninth, 0);
+            importXml(sixth, 0);
+            reopen();
+            balances(2, 2, 0);
+            assertEquals(2, client.getPlans().size());
+            for (var plan : client.getPlans())
+            {
+                var booking = plan.getTransactions().get(0);
+                assertEquals(plan.getStart().plusDays(3).atStartOfDay(), booking.getDateTime());
+                int index = portfolio().getTransactions().indexOf(booking);
+                owns(index, TX, plan.getStart().getDayOfMonth() == 3);
+                owns(index, "Transaction-ID: 92", plan.getStart().getDayOfMonth() == 6);
+            }
         }
     }
 

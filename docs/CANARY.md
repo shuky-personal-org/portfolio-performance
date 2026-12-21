@@ -40,7 +40,9 @@ Trade executions reserve matches on either IB trade or transaction ID (opaque so
 matching by fill when IDs are absent. Matches must have the intended booking type and, for cash
 trades, the mapped cash account. Otherwise-identical fills with only incomparable IDs (trade vs transaction)
 fail validation until a report links them. A link to multiple existing bookings also fails validation;
-no bookings are merged or rewritten automatically. Generated plan purchases reconcile only in the mapped portfolio and cash account. Without IDs, equally sized sets of indistinguishable fills cannot be
+no bookings are merged or rewritten automatically. Generated plan purchases reconcile only in the mapped portfolio and cash account.
+Across a report, maximize the number of one-to-one plan matches first, then prefer same-day executions.
+If multiple assignments still tie, validation fails before any booking is changed. Without IDs, equally sized sets of indistinguishable fills cannot be
 distinguished from repeats. Other bookings use the existing duplicate checks. `TARGET_UNAVAILABLE`,
 `INSTANCE_MISMATCH`, invalid mapping/report and validation outcomes mean skipped. For `IMPORT_OR_SAVE_FAILED`,
 inspect the Canary file and in-memory state before further edits; a failed save may leave unsaved changes.

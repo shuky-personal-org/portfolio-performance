@@ -146,12 +146,12 @@ final class CanaryDuplicates extends DetectDuplicatesAction
             if (target(trade, booked, account) && !consumed.contains(booked)
                             && (ids.isEmpty() || bookedIds.get(booked).isEmpty()) && sameFill(trade, booked))
             {
-                consumed.add(booked);
                 if (bookedIds.get(booked).isEmpty() && eligiblePlanBooking(booked, account)
                                 && client.getPlans().stream().anyMatch(plan -> plan.getPortfolio() == portfolio
                                                 && plan.getAccount() == (delivery ? null : account)
                                                 && plan.getTransactions().contains(booked)))
-                    return matchPlan(entry, booked, ids);
+                    continue; // Generated purchases compete with shifted candidates below.
+                consumed.add(booked);
                 if (!ids.isEmpty())
                     learned.put(booked, ids);
                 return duplicate();
@@ -185,29 +185,14 @@ final class CanaryDuplicates extends DetectDuplicatesAction
             }
         });
 
-        while (!remaining.isEmpty())
-        {
-            // Only a forced assignment is safe. A tie or two executions competing for
-            // the same last booking must not turn into a new purchase by XML order.
-            var forced = remaining.entrySet().stream().filter(e -> e.getValue().size() == 1).findFirst();
-            if (forced.isEmpty())
-                return false;
-            var entry = forced.get().getKey();
-            var booked = remaining.remove(entry).iterator().next();
-            consumed.add(booked);
-            matchPlan(entry, booked, keys(entry));
-            for (var candidates : remaining.values())
-                if (candidates.remove(booked) && candidates.isEmpty())
-                    return false;
-        }
+        var matches = new PlanAssignment(remaining).uniqueBest();
+        if (matches == null)
+            return false;
+        matches.forEach((entry, booked) -> {
+            entry.setSource(source(entry.getPortfolioTransaction(), keys(entry), true));
+            planMatches.put(entry, booked);
+        });
         return true;
-    }
-
-    private Status matchPlan(BuySellEntry entry, PortfolioTransaction booked, Set<String> ids)
-    {
-        entry.setSource(source(entry.getPortfolioTransaction(), ids, true));
-        planMatches.put(entry, booked);
-        return new Status(Status.Code.WARNING, Messages.InvestmentPlanItemImportToolTip);
     }
 
     private boolean eligiblePlanBooking(PortfolioTransaction booked, Account account)
