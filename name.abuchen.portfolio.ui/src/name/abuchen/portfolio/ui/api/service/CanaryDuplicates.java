@@ -2,6 +2,9 @@ package name.abuchen.portfolio.ui.api.service;
 
 import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.ResolverStyle;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -30,6 +33,10 @@ import name.abuchen.portfolio.money.Money;
 final class CanaryDuplicates extends DetectDuplicatesAction
 {
     private static final Pattern ID = Pattern.compile("(?:Transaction-ID|Trade-ID): ([^ |]+)");
+    private static final Pattern REPORT_DATE = Pattern.compile("_(\\d{8}_\\d{6})\\.xml$");
+    private static final DateTimeFormatter REPORT_TIME = DateTimeFormatter.ofPattern("uuuuMMdd_HHmmss")
+                    .withResolverStyle(ResolverStyle.STRICT);
+    private static final String REVISION = "rev:";
     private static final String MARKER = "#flex-";
     private static final String RECONCILED = "plan";
     private final Map<String, Set<String>> aliases = new HashMap<>();
@@ -47,10 +54,21 @@ final class CanaryDuplicates extends DetectDuplicatesAction
     private final Map<BuySellEntry, PortfolioTransaction> planMatches = new HashMap<>();
     private final Client client;
     private final boolean delivery;
+    private final LocalDateTime reportTime;
+    private final boolean importNotes;
 
     CanaryDuplicates(Client client, boolean delivery, Portfolio portfolio, List<Extractor.Item> items)
     {
+        this(client, delivery, portfolio, items, "", true);
+    }
+
+    CanaryDuplicates(Client client, boolean delivery, Portfolio portfolio, List<Extractor.Item> items,
+                    String filename, boolean importNotes)
+    {
         super(client);
+        var timestamp = REPORT_DATE.matcher(filename);
+        reportTime = timestamp.find() ? LocalDateTime.parse(timestamp.group(1), REPORT_TIME) : null;
+        this.importNotes = importNotes;
         this.client = client;
         this.portfolio = portfolio;
         this.delivery = delivery;
@@ -141,11 +159,14 @@ final class CanaryDuplicates extends DetectDuplicatesAction
                     return sameUnits(trade, earlier.getPortfolioTransaction()) ? duplicate() : conflict();
                 if (planHistory.contains(owner) && !sameUnits(trade, owner))
                 {
+                    if (!newerThan(owner))
+                        return conflict();
                     entry.setSource(source(trade, ids, true));
                     planMatches.put(entry, owner);
                     return Status.OK_STATUS;
                 }
-                if (!bookedIds.get(owner).containsAll(ids))
+                // A later confirmation of the same charges also supersedes older reports.
+                if (!bookedIds.get(owner).containsAll(ids) || (reconciled(owner) && newerThan(owner)))
                     learned.put(owner, ids);
                 return duplicate();
             }
@@ -171,7 +192,7 @@ final class CanaryDuplicates extends DetectDuplicatesAction
         // If a plan can also own this execution, choosing an ordinary exact match
         // locally could hide either a unique full assignment or a tie.
         var candidates = new HashSet<PortfolioTransaction>();
-        if (!collectPlanCandidates(trade, account, candidates))
+        if (!collectPlanCandidates(trade, account, candidates, !ids.isEmpty()))
             return conflict();
         for (var booked : portfolio.getTransactions())
         {
@@ -195,18 +216,25 @@ final class CanaryDuplicates extends DetectDuplicatesAction
         return Status.OK_STATUS;
     }
 
-    private boolean collectPlanCandidates(PortfolioTransaction trade, Account account, Set<PortfolioTransaction> candidates)
+    private boolean collectPlanCandidates(PortfolioTransaction trade, Account account, Set<PortfolioTransaction> candidates,
+                    boolean identified)
     {
         if (trade.getType() != Type.BUY)
             return true;
 
         for (var booked : planHistory)
         {
-            if (reconciled(booked) || !bookedIds.get(booked).isEmpty() || consumed.contains(booked)
+            // A reconciled anonymous booking can learn its first ID, but is never
+            // available to a different execution through the plan date tolerance.
+            boolean anonymousMatch = reconciled(booked);
+            if ((anonymousMatch && (!identified || !sameFill(trade, booked)))
+                            || !bookedIds.get(booked).isEmpty() || consumed.contains(booked)
                             || (booked.getType() != Type.BUY && booked.getType() != Type.DELIVERY_INBOUND)
-                            || findInvestmentPlanTransaction(trade, List.of(booked)) == null)
+                            || (!anonymousMatch && findInvestmentPlanTransaction(trade, List.of(booked)) == null))
                 continue;
             if (!target(trade, booked, account) || !ownedByTarget(booked, account))
+                return false;
+            if (anonymousMatch && !sameUnits(trade, booked) && !newerThan(booked))
                 return false;
             generated.add(booked);
             candidates.add(booked);
@@ -291,12 +319,33 @@ final class CanaryDuplicates extends DetectDuplicatesAction
         return Objects.toString(trade.getSource(), "").contains(MARKER + RECONCILED);
     }
 
-    private static String source(PortfolioTransaction trade, Set<String> ids, boolean plan)
+    private static LocalDateTime revision(PortfolioTransaction trade)
+    {
+        String source = Objects.toString(trade.getSource(), "");
+        int index = source.lastIndexOf("," + REVISION);
+        if (!reconciled(trade) || index < source.lastIndexOf(MARKER))
+            return null;
+        return LocalDateTime.parse(source.substring(index + 1 + REVISION.length()), REPORT_TIME);
+    }
+
+    private boolean newerThan(PortfolioTransaction booking)
+    {
+        var previous = revision(booking);
+        return previous != null && reportTime != null && reportTime.isAfter(previous);
+    }
+
+    private String source(PortfolioTransaction trade, Set<String> ids, boolean plan)
     {
         String original = Objects.toString(trade.getSource(), "");
         int suffix = original.lastIndexOf(MARKER);
         String prefix = suffix < 0 ? original : original.substring(0, suffix);
-        return prefix + MARKER + (plan ? RECONCILED + "," : "") + String.join(",", ids);
+        String metadata = prefix + MARKER + (plan ? RECONCILED + "," : "") + String.join(",", ids);
+        if (!plan)
+            return metadata;
+        // Persist the producer timestamp on the booking, not the notification arrival time.
+        var previous = revision(trade);
+        var latest = previous != null && (reportTime == null || previous.isAfter(reportTime)) ? previous : reportTime;
+        return latest == null ? metadata : metadata + "," + REVISION + REPORT_TIME.format(latest);
     }
 
     boolean metadataOnly(Extractor.Item item)
@@ -310,7 +359,20 @@ final class CanaryDuplicates extends DetectDuplicatesAction
             return true;
         if (item.getSubject() instanceof BuySellEntry entry && planMatches.containsKey(entry))
         {
-            InsertAction.updateInvestmentPlanTransaction(planMatches.get(entry), entry.getPortfolioTransaction());
+            var booked = planMatches.get(entry);
+            var trade = entry.getPortfolioTransaction();
+            if (!importNotes && sameFill(trade, booked))
+            {
+                // A charge-only revision must not overwrite either leg's annotation.
+                booked.clearUnits();
+                booked.addUnits(trade.getUnits());
+                if (booked.getCrossEntry() instanceof BuySellEntry buy)
+                    buy.setSource(trade.getSource());
+                else
+                    booked.setSource(trade.getSource());
+            }
+            else
+                InsertAction.updateInvestmentPlanTransaction(booked, trade);
             return true;
         }
         return false;
@@ -328,6 +390,7 @@ final class CanaryDuplicates extends DetectDuplicatesAction
         {
             var keys = new HashSet<>(List.of(source.substring(source.lastIndexOf(MARKER) + MARKER.length()).split(",")));
             keys.remove(RECONCILED);
+            keys.removeIf(key -> key.isEmpty() || key.startsWith(REVISION));
             return keys;
         }
         var matcher = ID.matcher(Objects.toString(trade.getNote(), ""));

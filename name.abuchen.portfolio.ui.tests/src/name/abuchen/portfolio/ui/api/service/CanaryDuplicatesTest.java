@@ -40,6 +40,7 @@ public class CanaryDuplicatesTest
     private static final String TRADE = "Trade-ID: 41";
     private static final String BOTH = TRADE + " | " + TX;
     private Client client;
+    private int reportNumber;
 
     @Rule
     public TemporaryFolder folder = new TemporaryFolder();
@@ -215,7 +216,12 @@ public class CanaryDuplicatesTest
 
     private FlexImportService.ImportResult importXml(String trades, Portfolio target, Account cash) throws Exception
     {
-        var file = folder.newFile(UUID.randomUUID() + ".xml");
+        return importXml(trades, target, cash, "flex_report_test_20250110_0900%02d.xml".formatted(++reportNumber));
+    }
+
+    private FlexImportService.ImportResult importXml(String trades, Portfolio target, Account cash, String name) throws Exception
+    {
+        var file = new java.io.File(folder.getRoot(), name);
         Files.writeString(file.toPath(), """
                         <FlexQueryResponse queryName="Test" type="AF"><FlexStatements count="1">
                           <FlexStatement accountId="U1" fromDate="20250101" toDate="20250110">
@@ -296,6 +302,73 @@ public class CanaryDuplicatesTest
         importXml(corrected, 0);
         balances(1, 1, 0);
         assertEquals(Money.of("USD", 10000), portfolio().getTransactions().get(0).getGrossValue());
+    }
+
+    @Test
+    public void oldNotificationCannotUndoChargeCorrection() throws Exception
+    {
+        reset();
+        generatedBuy(6);
+        String original = DATE_ONLY.formatted(6, "91");
+        String corrected = original.replace("ibCommission=\"0\"", "ibCommission=\"-1\"")
+                        .replace("taxes=\"0\"", "taxes=\"-0.25\"");
+        String first = "flex_report_test_20250110_080000.xml";
+        assertTrue(importXml(original, portfolio(), account(0), first).isSuccess());
+        reopen();
+        importXml(corrected, 1);
+        reopen();
+        assertFalse(importXml(original, portfolio(), account(0), first).getErrors().isEmpty());
+        assertFalse(importXml(original, portfolio(), account(0), "no_timestamp.xml").getErrors().isEmpty());
+        assertFalse(importXml(original, portfolio(), account(0), "other_20250110_090001.xml").getErrors().isEmpty());
+        reopen();
+        balances(1, 1, 0);
+        owns(0, TX, true);
+        assertCharges();
+        // A genuinely later report can also reduce charges.
+        importXml(original, 1);
+        reopen();
+        assertEquals(Money.of("USD", 10000), portfolio().getTransactions().get(0).getGrossValue());
+    }
+
+    @Test
+    public void firstIdentifierAlsoCorrectsAnonymousPlanCharges() throws Exception
+    {
+        reset();
+        generatedBuy(6);
+        importXml(DATE_ONLY.formatted(6, ""), 0);
+        reopen();
+        String charged = DATE_ONLY.formatted(6, "91").replace("ibCommission=\"0\"", "ibCommission=\"-1\"")
+                        .replace("taxes=\"0\"", "taxes=\"-0.25\"");
+        importXml(charged, 1);
+        reopen();
+        balances(1, 1, 0);
+        owns(0, TX, true);
+        assertCharges();
+        importXml(charged, 0);
+    }
+
+    @Test
+    public void chargeCorrectionPreservesAnnotationsWhenNotesDisabled() throws Exception
+    {
+        reset();
+        generatedBuy(6);
+        String original = DATE_ONLY.formatted(6, "91");
+        importXml(original, 0);
+        var booking = portfolio().getTransactions().get(0);
+        booking.setNote("Purchase annotation");
+        var debit = account(0).getTransactions().get(0);
+        debit.setNote("Cash annotation");
+        importXml(original.replace("ibCommission=\"0\"", "ibCommission=\"-1\""), 1);
+        assertEquals("Purchase annotation", booking.getNote());
+        assertEquals("Cash annotation", debit.getNote());
+        // Binary portfolios serialize a buy/sell pair with one shared note.
+        debit.setNote(booking.getNote());
+        reopen();
+        importXml(original.replace("ibCommission=\"0\"", "ibCommission=\"-2\""), 1);
+        reopen();
+        assertEquals("Purchase annotation", portfolio().getTransactions().get(0).getNote());
+        assertEquals("Purchase annotation", account(0).getTransactions().get(0).getNote());
+        assertEquals(Money.of("USD", 200), portfolio().getTransactions().get(0).getUnitSum(Unit.Type.FEE));
     }
 
     private void assertCharges()

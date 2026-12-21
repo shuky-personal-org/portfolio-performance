@@ -236,7 +236,8 @@ public class FlexImportService
 
         // Check entries for errors
         List<String> allErrors = new ArrayList<>();
-        var duplicates = canary ? new CanaryDuplicates(client, convertBuySellToDelivery, primaryPortfolio, extractedItems) : null;
+        var duplicates = canary ? new CanaryDuplicates(client, convertBuySellToDelivery, primaryPortfolio,
+                        extractedItems, file.getName(), importNotes) : null;
         // Match constrained rows first; keep the original insertion order and security dependencies.
         var validationOrder = canary ? entries.stream()
                         .sorted(Comparator.comparing((ExtractedEntry e) -> CanaryDuplicates.anonymous(e.getItem())))

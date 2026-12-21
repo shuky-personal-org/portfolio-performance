@@ -33,7 +33,7 @@ encrypted). The instance matcher always runs, including its existing primary/def
 The `import_config` portfolio UUIDs and both currency-to-account maps must resolve locally. Invalid entries
 or missing currencies abort before insertion. Only the cached file is saved, under its normal atomic save lock.
 
-`Canary Flex: SAVED` means the save completed; `METADATA_SAVED` means an overlap supplied additional execution IDs without adding trades;
+`Canary Flex: SAVED` means the save completed; `METADATA_SAVED` means an overlap supplied additional execution IDs or confirmed a later report timestamp without adding trades;
 `NOTHING_NEW` means no new items or keys were selected. Manual and live imports share the same per-file
 lock while enabled.
 Trade executions reserve matches on either IB trade or transaction ID (opaque source keys independent of notes) before one-to-one
@@ -42,7 +42,10 @@ trades, the mapped cash account. Otherwise-identical fills with only incomparabl
 fail validation until a report links them. A link to multiple existing bookings also fails validation;
 no bookings are merged or rewritten automatically. Generated plan purchases reconcile only in the mapped portfolio and cash account.
 Across a report, maximize the number of one-to-one plan matches first, then prefer same-day executions.
-If multiple assignments still tie, validation fails before any booking is changed. Without IDs, equally sized sets of indistinguishable fills cannot be
+If multiple assignments still tie, validation fails before any booking is changed.
+Canary records the producer filename timestamp (`YYYYMMDD_HHMMSS`) on reconciled plan bookings.
+Conflicting charges require a strictly newer report; stale, tied or missing timestamps fail validation.
+When note import is off, charge-only revisions leave the original annotations intact. Without IDs, equally sized sets of indistinguishable fills cannot be
 distinguished from repeats. Other bookings use the existing duplicate checks. `TARGET_UNAVAILABLE`,
 `INSTANCE_MISMATCH`, invalid mapping/report and validation outcomes mean skipped. For `IMPORT_OR_SAVE_FAILED`,
 inspect the Canary file and in-memory state before further edits; a failed save may leave unsaved changes.
