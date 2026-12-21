@@ -226,6 +226,27 @@ public class CanaryFlexImportTest
     }
 
     @Test
+    public void sameReportLinksExistingExecutionAndAddsDistinctFill() throws Exception
+    {
+        report(2, TRADE.formatted("91"));
+        assertEquals(Outcome.SAVED, handler.receive(event.toString()));
+        byte[] initial = Files.readAllBytes(target);
+        String bridge = TRADE.formatted("91").replace("transactionID", "tradeID=\"41\" transactionID");
+        String other = TRADE.formatted("42").replace("transactionID", "tradeID");
+        for (String rows : new String[] { bridge + other, other + bridge })
+        {
+            Files.write(target, initial);
+            files.openFile("Example.portfolio", null);
+            report(3, rows);
+            assertEquals(Outcome.SAVED, handler.receive(event.toString()));
+            files.openFile("Example.portfolio", null);
+            assertEquals(Outcome.NOTHING_NEW, handler.receive(event.toString()));
+            count(2);
+            assertEquals(-20000L, files.getPortfolio(id).getAccounts().get(0).getCurrentAmount(java.time.LocalDateTime.MAX));
+        }
+    }
+
+    @Test
     public void preservesBothExecutionKeysWithoutNotes() throws Exception
     {
         report(2, TRADE.formatted("91").replace("transactionID", "tradeID=\"41\" transactionID"));

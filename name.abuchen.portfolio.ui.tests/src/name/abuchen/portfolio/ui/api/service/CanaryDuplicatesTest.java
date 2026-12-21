@@ -199,6 +199,38 @@ public class CanaryDuplicatesTest
     }
 
     @Test
+    public void bridgeDistinguishesAnotherIdenticalFillInEitherOrder() throws Exception
+    {
+        String other = "Trade-ID: 42";
+        for (boolean bridgeFirst : List.of(true, false))
+        {
+            reset();
+            assertEquals(Code.OK, receive(TX, 0, false));
+            reopen();
+            var bridge = fill(BOTH);
+            var distinct = fill(other);
+            var rows = bridgeFirst ? List.of(bridge, distinct) : List.of(distinct, bridge);
+            var action = new CanaryDuplicates(client, false, portfolio(),
+                            rows.stream().<Extractor.Item>map(Extractor.BuySellEntryItem::new).toList());
+            for (var row : rows)
+                assertEquals(row == bridge ? Code.WARNING : Code.OK, action.process(row, account(0), portfolio()).getCode());
+            distinct.setNote(null);
+            new InsertAction(client).process(distinct, account(0), portfolio());
+            assertTrue(action.applyLearnedKeys());
+            reopen();
+            assertEquals(Code.WARNING, receive(TRADE, 0, false));
+            assertEquals(Code.WARNING, receive(other, 0, false));
+            balances(2, 2, 0);
+            owns(0, TX, true);
+            owns(0, TRADE, true);
+            owns(0, other, false);
+            owns(1, TX, false);
+            owns(1, TRADE, false);
+            owns(1, other, true);
+        }
+    }
+
+    @Test
     public void bridgeCannotClaimTwoExistingPurchases() throws Exception
     {
         reset();

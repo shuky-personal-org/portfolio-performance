@@ -61,7 +61,7 @@ final class CanaryDuplicates extends DetectDuplicatesAction
         bookedIds.forEach((booking, ids) -> {
             if (!ids.isEmpty())
             {
-                var group = aliases.get(ids.iterator().next());
+                var group = resolved(ids);
                 if (owners.putIfAbsent(group, booking) != null)
                     ambiguous.add(group);
             }
@@ -87,7 +87,12 @@ final class CanaryDuplicates extends DetectDuplicatesAction
 
     private Set<String> keys(BuySellEntry entry)
     {
-        var ids = identifiers(entry.getPortfolioTransaction());
+        return resolved(identifiers(entry.getPortfolioTransaction()));
+    }
+
+    // Use all links in the report for comparisons, but keep bookedIds unchanged until validation succeeds.
+    private Set<String> resolved(Set<String> ids)
+    {
         return ids.isEmpty() ? Set.of() : aliases.get(ids.iterator().next());
     }
 
@@ -118,7 +123,7 @@ final class CanaryDuplicates extends DetectDuplicatesAction
             // columns on an otherwise identical fill cannot prove either identity.
             for (var booking : bookedIds.entrySet())
                 if (target(trade, booking.getKey(), account) && sameFill(trade, booking.getKey())
-                                && incomparable(ids, booking.getValue()))
+                                && incomparable(ids, resolved(booking.getValue())))
                     return conflict();
             for (var previous : pending.entrySet())
             {
