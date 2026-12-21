@@ -22,6 +22,7 @@ import name.abuchen.portfolio.model.Account;
 import name.abuchen.portfolio.model.BuySellEntry;
 import name.abuchen.portfolio.model.Client;
 import name.abuchen.portfolio.model.ClientFactory;
+import name.abuchen.portfolio.model.InvestmentPlan;
 import name.abuchen.portfolio.model.Portfolio;
 import name.abuchen.portfolio.model.PortfolioTransaction.Type;
 import name.abuchen.portfolio.model.SaveFlag;
@@ -118,6 +119,65 @@ public class CanaryDuplicatesTest
         assertEquals(expected, source != null && source.contains(digest));
         if (booking.getCrossEntry() instanceof BuySellEntry buy)
             assertEquals(source, buy.getAccountTransaction().getSource());
+    }
+
+    private void generatedBuy(int day)
+    {
+        var generated = fill(null);
+        var date = LocalDateTime.of(2025, 1, day, 0, 0);
+        generated.setDate(date);
+        new InsertAction(client).process(generated, account(0), portfolio());
+        var plan = new InvestmentPlan("Plan " + day);
+        plan.setStart(date.toLocalDate());
+        plan.setType(InvestmentPlan.Type.PURCHASE_OR_DELIVERY);
+        plan.setPortfolio(portfolio());
+        plan.setAccount(account(0));
+        plan.setSecurity(client.getSecurities().get(0));
+        plan.getTransactions().add(generated.getPortfolioTransaction());
+        client.addPlan(plan);
+    }
+
+    @Test
+    public void reservesSameDayPlansBeforeShiftedExecutions() throws Exception
+    {
+        for (boolean mondayFirst : List.of(true, false))
+        {
+            reset();
+            generatedBuy(3);
+            generatedBuy(6);
+            var friday = fill(TX);
+            friday.setDate(LocalDateTime.of(2025, 1, 3, 13, 20));
+            var monday = fill("Transaction-ID: 92");
+            monday.setDate(LocalDateTime.of(2025, 1, 6, 13, 20));
+            var rows = mondayFirst ? List.of(monday, friday) : List.of(friday, monday);
+            var items = rows.stream().<Extractor.Item>map(Extractor.BuySellEntryItem::new).toList();
+            var action = new CanaryDuplicates(client, false, portfolio(), items);
+            for (var row : rows)
+                assertEquals(Code.OK, action.process(row, account(0), portfolio()).getCode());
+            assertTrue(action.resolvePlans());
+            for (var item : items)
+                assertTrue(action.reconcile(item));
+            reopen();
+            balances(2, 2, 0);
+            owns(0, TX, true);
+            owns(1, "Transaction-ID: 92", true);
+        }
+    }
+
+    @Test
+    public void rejectsEquallyEligiblePlansWithoutMutation()
+    {
+        reset();
+        generatedBuy(3);
+        generatedBuy(3);
+        var row = fill(TX);
+        row.setDate(LocalDateTime.of(2025, 1, 6, 13, 20));
+        var action = new CanaryDuplicates(client, false, portfolio(), List.of(new Extractor.BuySellEntryItem(row)));
+        action.process(row, account(0), portfolio());
+        assertFalse(action.resolvePlans());
+        balances(2, 2, 0);
+        owns(0, TX, false);
+        owns(1, TX, false);
     }
 
     @Test

@@ -36,6 +36,7 @@ final class CanaryDuplicates extends DetectDuplicatesAction
     private final Map<Set<String>, PortfolioTransaction> owners = new HashMap<>();
     private final Map<Set<String>, BuySellEntry> pending = new HashMap<>();
     private final Set<Set<String>> ambiguous = new HashSet<>();
+    private final Map<BuySellEntry, Set<PortfolioTransaction>> planCandidates = new HashMap<>();
     private final Map<BuySellEntry, PortfolioTransaction> planMatches = new HashMap<>();
     private final Client client;
     private final boolean delivery;
@@ -169,14 +170,53 @@ final class CanaryDuplicates extends DetectDuplicatesAction
                                     && bookedIds.containsKey(booked) && bookedIds.get(booked).isEmpty()
                                     && !consumed.contains(booked) && findInvestmentPlanTransaction(trade, List.of(booked)) != null)
                     {
-                        consumed.add(booked);
-                        return matchPlan(entry, booked, ids);
+                        planCandidates.computeIfAbsent(entry, key -> new HashSet<>()).add(booked);
                     }
                 }
             }
         }
 
         return Status.OK_STATUS;
+    }
+
+    // Exact matches are already reserved. Resolve tolerant matches across the whole report,
+    // giving same-day executions priority over executions shifted by up to five days.
+    boolean resolvePlans()
+    {
+        return assignPlans(true) && assignPlans(false);
+    }
+
+    private boolean assignPlans(boolean sameDay)
+    {
+        Map<BuySellEntry, Set<PortfolioTransaction>> remaining = new HashMap<>();
+        planCandidates.forEach((entry, candidates) -> {
+            if (planMatches.containsKey(entry))
+                return;
+            var date = entry.getPortfolioTransaction().getDateTime().toLocalDate();
+            var available = new HashSet<>(candidates);
+            available.removeAll(consumed);
+            if (sameDay)
+                available.removeIf(t -> !date.equals(t.getDateTime().toLocalDate()));
+            if (!available.isEmpty())
+                remaining.put(entry, available);
+        });
+
+        while (!remaining.isEmpty())
+        {
+            // Only a forced assignment is safe. A tie or two executions competing for
+            // the same last booking must not turn into a new purchase by XML order.
+            var forced = remaining.entrySet().stream().filter(e -> e.getValue().size() == 1).findFirst();
+            if (forced.isEmpty())
+                return false;
+            var entry = forced.get().getKey();
+            var booked = remaining.remove(entry).iterator().next();
+            consumed.add(booked);
+            matchPlan(entry, booked, keys(entry));
+            for (var candidates : remaining.values())
+                if (candidates.remove(booked) && candidates.isEmpty())
+                    return false;
+        }
+        return true;
     }
 
     private Status matchPlan(BuySellEntry entry, PortfolioTransaction booked, Set<String> ids)

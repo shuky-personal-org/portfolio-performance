@@ -6,12 +6,15 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
@@ -25,9 +28,11 @@ import org.junit.rules.TemporaryFolder;
 import com.google.gson.JsonObject;
 
 import name.abuchen.portfolio.model.Account;
+import name.abuchen.portfolio.model.BuySellEntry;
 import name.abuchen.portfolio.model.ClientProperties;
 import name.abuchen.portfolio.model.InvestmentPlan;
 import name.abuchen.portfolio.model.Portfolio;
+import name.abuchen.portfolio.money.Values;
 import redis.clients.jedis.JedisPubSub;
 import name.abuchen.portfolio.ui.api.BackgroundJobs;
 import name.abuchen.portfolio.ui.api.redis.CanaryFlexImport.Outcome;
@@ -257,6 +262,54 @@ public class CanaryFlexImportTest
         report(4, TRADE.formatted("91") + TRADE.formatted("92"));
         assertEquals(Outcome.SAVED, handler.receive(event.toString()));
         count(2);
+    }
+
+    @Test
+    public void fridayAndMondayPlansReconcileInEitherXmlOrder() throws Exception
+    {
+        String friday = TRADE.formatted("501").replace("20250102", "20250103");
+        String monday = TRADE.formatted("502").replace("20250102", "20250106");
+        report(2, TRADE.formatted("").replace("20250102", "20250103")
+                        + TRADE.formatted("").replace("20250102", "20250106"));
+        assertEquals(Outcome.SAVED, handler.receive(event.toString()));
+        var client = files.getPortfolio(id);
+        var portfolio = client.getPortfolios().get(0);
+        for (var booking : portfolio.getTransactions())
+        {
+            var day = booking.getDateTime().toLocalDate();
+            ((BuySellEntry) booking.getCrossEntry()).setDate(day.atStartOfDay());
+            var plan = new InvestmentPlan("Plan " + day);
+            plan.setType(InvestmentPlan.Type.PURCHASE_OR_DELIVERY);
+            plan.setStart(day);
+            plan.setPortfolio(portfolio);
+            plan.setAccount(client.getAccounts().get(0));
+            plan.setSecurity(booking.getSecurity());
+            plan.getTransactions().add(booking);
+            client.addPlan(plan);
+        }
+        files.saveFile(id);
+        byte[] initial = Files.readAllBytes(target);
+        for (String rows : new String[] { monday + friday, friday + monday })
+        {
+            Files.write(target, initial);
+            files.openFile("Example.portfolio", null);
+            report(3, rows);
+            assertEquals(Outcome.SAVED, handler.receive(event.toString()));
+            files.openFile("Example.portfolio", null);
+            assertEquals(Outcome.NOTHING_NEW, handler.receive(event.toString()));
+            count(2);
+            var saved = files.getPortfolio(id);
+            assertEquals(-20000L, saved.getAccounts().get(0).getCurrentAmount(LocalDateTime.MAX));
+            assertEquals(2, saved.getPlans().size());
+            for (var plan : saved.getPlans())
+            {
+                var booking = plan.getTransactions().get(0);
+                assertEquals(plan.getStart().atTime(13, 20), booking.getDateTime());
+                assertEquals(Values.Share.factorize(1), booking.getShares());
+                String key = "Transaction-ID: " + (plan.getStart().getDayOfMonth() == 3 ? "501" : "502");
+                assertTrue(booking.getSource().contains(UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)).toString()));
+            }
+        }
     }
 
     @Test

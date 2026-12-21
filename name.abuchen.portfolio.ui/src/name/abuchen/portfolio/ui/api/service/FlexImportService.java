@@ -243,6 +243,8 @@ public class FlexImportService
                         .toList() : entries;
         checkEntries(validationOrder, context, canary ? duplicates : new DetectDuplicatesAction(client),
                         extractionErrors, allErrors);
+        if (canary && allErrors.isEmpty() && !duplicates.resolvePlans())
+            allErrors.add("Ambiguous Flex investment plan executions");
         if (canary && !allErrors.isEmpty())
             return new ImportResult(false, allErrors, 0);
 
