@@ -266,7 +266,7 @@ final class CanaryDuplicates extends DetectDuplicatesAction
 
     boolean resolvePlans()
     {
-        var matches = new PlanAssignment(candidatesByEntry, anonymousRows, bookedIds).uniqueBest();
+        var matches = new PlanAssignment(candidatesByEntry, anonymousRows, bookedIds, generated).uniqueBest();
         if (matches == null)
             return false;
         for (var match : matches.entrySet())

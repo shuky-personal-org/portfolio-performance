@@ -376,6 +376,52 @@ public class CanaryDuplicatesTest
     }
 
     @Test
+    public void anonymousConfirmationLeavesIdenticalEstimateOpen() throws Exception
+    {
+        reset();
+        generatedBuy(6);
+        var first = DATE_ONLY.formatted(6, "91");
+        importXml(first, 0);
+        generatedBuy(6);
+        reopen();
+        importXml(DATE_ONLY.formatted(6, ""), 0);
+        reopen();
+        assertPurchases(20000, 0, 0);
+        owns(0, TX, true);
+        assertFalse(String.valueOf(portfolio().getTransactions().get(1).getSource()).contains("#flex-plan"));
+
+        var second = DATE_ONLY.formatted(6, "92").replace("buySell=", "tradeTime=\"145000\" buySell=")
+                        .replace("netCash=\"-100\"", "netCash=\"-99.50\"");
+        importXml(second, 1);
+        assertPurchases(19950, 0, 0);
+        reopen();
+        importXml(second, 0);
+        importXml(first + second, 0);
+        assertPurchases(19950, 0, 0);
+        owns(0, TX, true);
+        owns(1, "Transaction-ID: 92", true);
+    }
+
+    @Test
+    public void partialAnonymousOverlapDoesNotBlockNewTrade() throws Exception
+    {
+        reset();
+        generatedBuy(6);
+        var row = DATE_ONLY.formatted(6, "").replace("ibCommission=\"0\"", "ibCommission=\"-1\"");
+        importXml(row, 1);
+        importXml(row.repeat(3), 2);
+        reopen();
+        assertPurchases(30000, 100, 100, 100);
+        var overlap = row.repeat(2) + DATE_ONLY.formatted(9, "92");
+        importXml(overlap, 1);
+        assertPurchases(40000, 100, 100, 100, 0);
+        reopen();
+        importXml(overlap, 0);
+        assertPurchases(40000, 100, 100, 100, 0);
+        owns(3, "Transaction-ID: 92", true);
+    }
+
+    @Test
     public void identicalAnonymousOccurrencesConsumeCompletedPlanOnce() throws Exception
     {
         reset();
