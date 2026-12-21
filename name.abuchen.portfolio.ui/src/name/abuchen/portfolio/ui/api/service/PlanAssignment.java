@@ -8,7 +8,8 @@ import name.abuchen.portfolio.model.BuySellEntry;
 import name.abuchen.portfolio.model.PortfolioTransaction;
 
 /** Maximum coverage first, then the most same-day plan executions. */
-record PlanAssignment(Map<BuySellEntry, Set<PortfolioTransaction>> candidates)
+record PlanAssignment(Map<BuySellEntry, Set<PortfolioTransaction>> candidates, Set<BuySellEntry> anonymousRows,
+                Map<PortfolioTransaction, Set<String>> bookedIds)
 {
     /** Return null rather than choosing an execution owner by report order. */
     Map<BuySellEntry, PortfolioTransaction> uniqueBest()
@@ -26,9 +27,13 @@ record PlanAssignment(Map<BuySellEntry, Set<PortfolioTransaction>> candidates)
     private long cost(BuySellEntry row, PortfolioTransaction booking, Map<BuySellEntry, PortfolioTransaction> avoid)
     {
         var date = row.getPortfolioTransaction().getDateTime().toLocalDate();
-        // One shifted date costs more than all the tie-break penalties combined.
-        long shift = date.equals(booking.getDateTime().toLocalDate()) ? 0 : candidates.size() + 1L;
-        return shift + (avoid.get(row) == booking ? 1 : 0);
+        // Each priority outweighs all lower priorities across the whole report:
+        // same day, identified row, anonymous booking for an anonymous row, tie probe.
+        long base = candidates.size() + 1L;
+        long cost = date.equals(booking.getDateTime().toLocalDate()) ? 0 : base * base * base;
+        if (anonymousRows.contains(row))
+            cost += base * base + (bookedIds.get(booking).isEmpty() ? 0 : base);
+        return cost + (avoid.get(row) == booking ? 1 : 0);
     }
 
     private Map<BuySellEntry, PortfolioTransaction> solve(Map<BuySellEntry, PortfolioTransaction> avoid)

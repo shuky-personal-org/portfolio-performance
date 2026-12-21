@@ -49,6 +49,7 @@ final class CanaryDuplicates extends DetectDuplicatesAction
     private final Map<BuySellEntry, Set<PortfolioTransaction>> candidatesByEntry = new HashMap<>();
     private final Set<PortfolioTransaction> generated = new HashSet<>();
     private final Set<PortfolioTransaction> planHistory = new HashSet<>();
+    private final Set<BuySellEntry> anonymousRows = new HashSet<>();
     private final Set<BuySellEntry> exactMatches = new HashSet<>();
     private final Portfolio portfolio;
     private final Map<BuySellEntry, PortfolioTransaction> planMatches = new HashMap<>();
@@ -212,7 +213,11 @@ final class CanaryDuplicates extends DetectDuplicatesAction
         }
 
         if (!candidates.isEmpty())
+        {
             candidatesByEntry.put(entry, candidates);
+            if (ids.isEmpty())
+                anonymousRows.add(entry);
+        }
         return Status.OK_STATUS;
     }
 
@@ -224,17 +229,19 @@ final class CanaryDuplicates extends DetectDuplicatesAction
 
         for (var booked : planHistory)
         {
-            // A reconciled anonymous booking can learn its first ID, but is never
-            // available to a different execution through the plan date tolerance.
-            boolean anonymousMatch = reconciled(booked);
-            if ((anonymousMatch && (!identified || !sameFill(trade, booked)))
-                            || !bookedIds.get(booked).isEmpty() || consumed.contains(booked)
-                            || (booked.getType() != Type.BUY && booked.getType() != Type.DELIVERY_INBOUND)
-                            || (!anonymousMatch && findInvestmentPlanTransaction(trade, List.of(booked)) == null))
+            // Completed plans can confirm exact fills, never shifted ones. Only
+            // anonymous rows can match a keyed booking here (known IDs went first).
+            if (consumed.contains(booked) || (identified && !bookedIds.get(booked).isEmpty())
+                            || (booked.getType() != Type.BUY && booked.getType() != Type.DELIVERY_INBOUND))
+                continue;
+            if (reconciled(booked) || !bookedIds.get(booked).isEmpty())
+            {
+                if (!sameFill(trade, booked))
+                    continue;
+            }
+            else if (findInvestmentPlanTransaction(trade, List.of(booked)) == null)
                 continue;
             if (!target(trade, booked, account) || !ownedByTarget(booked, account))
-                return false;
-            if (anonymousMatch && !sameUnits(trade, booked) && !newerThan(booked))
                 return false;
             generated.add(booked);
             candidates.add(booked);
@@ -259,24 +266,31 @@ final class CanaryDuplicates extends DetectDuplicatesAction
 
     boolean resolvePlans()
     {
-        var matches = new PlanAssignment(candidatesByEntry).uniqueBest();
+        var matches = new PlanAssignment(candidatesByEntry, anonymousRows, bookedIds).uniqueBest();
         if (matches == null)
             return false;
-        matches.forEach((entry, booked) -> {
+        for (var match : matches.entrySet())
+        {
+            var entry = match.getKey();
+            var booked = match.getValue();
+            var ids = anonymousRows.contains(entry) ? bookedIds.get(booked) : keys(entry);
             var trade = entry.getPortfolioTransaction();
             if (sameFill(trade, booked) && (!generated.contains(booked) || sameUnits(trade, booked)))
             {
                 // Keep existing notes, charges and any previously known keys intact.
                 exactMatches.add(entry);
-                if (generated.contains(booked) || !keys(entry).isEmpty())
-                    learned.put(booked, keys(entry));
+                if (!bookedIds.get(booked).containsAll(ids)
+                                || (generated.contains(booked) && (!reconciled(booked) || newerThan(booked))))
+                    learned.put(booked, ids);
             }
             else
             {
-                entry.setSource(source(entry.getPortfolioTransaction(), keys(entry), true));
+                if (reconciled(booked) && !newerThan(booked))
+                    return false;
+                entry.setSource(source(trade, ids, true));
                 planMatches.put(entry, booked);
             }
-        });
+        }
         return true;
     }
 

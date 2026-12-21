@@ -331,6 +331,56 @@ public class CanaryDuplicatesTest
     }
 
     @Test
+    public void anonymousAndIdentifiedRowsCannotShareOnePlanBooking() throws Exception
+    {
+        var anonymous = DATE_ONLY.formatted(6, "");
+        var identified = DATE_ONLY.formatted(6, "91");
+        for (var report : List.of(identified + anonymous, anonymous + identified))
+        {
+            reset();
+            generatedBuy(6);
+            importXml(anonymous, 0);
+            reopen();
+            importXml(report, 1);
+            balances(2, 2, 0);
+            owns(0, TX, true);
+            owns(1, TX, false);
+            reopen();
+            importXml(report, 0);
+            importXml(identified, 0);
+            importXml(anonymous, 0);
+            reopen();
+            balances(2, 2, 0);
+            owns(0, TX, true);
+            owns(1, TX, false);
+        }
+    }
+
+    @Test
+    public void anonymousConfirmationProtectsChargesAcrossReopen() throws Exception
+    {
+        reset();
+        generatedBuy(6);
+        var anonymous = DATE_ONLY.formatted(6, "");
+        var charged = DATE_ONLY.formatted(6, "91").replace("ibCommission=\"0\"", "ibCommission=\"-1\"")
+                        .replace("taxes=\"0\"", "taxes=\"-0.25\"");
+        assertTrue(importXml(anonymous, portfolio(), account(0), "first_20250110_080000.xml").isSuccess());
+        var confirmation = importXml(anonymous, portfolio(), account(0), "confirmed_20250110_100000.xml");
+        assertTrue(confirmation.isSuccess());
+        assertEquals(0, confirmation.getItemsImported());
+        reopen();
+        assertFalse(importXml(charged, portfolio(), account(0), "late_20250110_090000.xml").getErrors().isEmpty());
+        balances(1, 1, 0);
+        owns(0, TX, false);
+        assertEquals(Money.of("USD", 10000), portfolio().getTransactions().get(0).getGrossValue());
+        assertEquals(1, importXml(charged, portfolio(), account(0), "new_20250110_110000.xml").getItemsImported());
+        reopen();
+        balances(1, 1, 0);
+        owns(0, TX, true);
+        assertCharges();
+    }
+
+    @Test
     public void firstIdentifierAlsoCorrectsAnonymousPlanCharges() throws Exception
     {
         reset();
