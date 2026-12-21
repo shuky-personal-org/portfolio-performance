@@ -205,7 +205,7 @@ public class CanaryDuplicatesTest
         }
     }
 
-    private void importXml(String trades, int expected) throws Exception
+    private FlexImportService.ImportResult importXml(String trades) throws Exception
     {
         var file = folder.newFile(UUID.randomUUID() + ".xml");
         Files.writeString(file.toPath(), """
@@ -218,24 +218,78 @@ public class CanaryDuplicatesTest
                         """.formatted(trades));
         try (var input = Files.newInputStream(file.toPath()))
         {
-            var result = new FlexImportService().importCanaryReport(client, file, input,
+            return new FlexImportService().importCanaryReport(client, file, input,
                             Map.of("USD", account(0).getUUID()), Map.of(), portfolio().getUUID(), null, false, false, false);
-            assertTrue(result.getErrors().toString(), result.getErrors().isEmpty());
-            assertEquals(expected, result.getItemsImported());
+        }
+    }
+
+    private void importXml(String trades, int expected) throws Exception
+    {
+        var result = importXml(trades);
+        assertTrue(result.getErrors().toString(), result.getErrors().isEmpty());
+        assertEquals(expected, result.getItemsImported());
+    }
+
+    private static final String DATE_ONLY = """
+                        <Trade accountId="U1" currency="USD" assetCategory="STK" symbol="EX" conid="123"
+                            description="Example" tradeDate="2025010%d" buySell="BUY" quantity="1"
+                            multiplier="1" netCash="-100" ibCommission="0" ibCommissionCurrency="USD" taxes="0"
+                            levelOfDetail="EXECUTION" transactionID="%s" />
+                        """;
+
+    @Test
+    public void historicalBuyStillMatchesAfterPlanChangesSecurity() throws Exception
+    {
+        reset();
+        generatedBuy(6);
+        var replacement = new Security("Replacement", "USD");
+        replacement.setTickerSymbol("NEW");
+        client.addSecurity(replacement);
+        client.getPlans().get(0).setSecurity(replacement);
+        reopen();
+        String xml = DATE_ONLY.formatted(6, "91");
+        importXml(xml, 0);
+        reopen();
+        importXml(xml, 0);
+        balances(1, 1, 0);
+        owns(0, TX, true);
+        assertEquals("EX", portfolio().getTransactions().get(0).getSecurity().getTickerSymbol());
+        assertEquals("NEW", client.getPlans().get(0).getSecurity().getTickerSymbol());
+    }
+
+    @Test
+    public void ordinaryAndGeneratedBuyCannotClaimInterchangeableIds() throws Exception
+    {
+        reset();
+        var ordinary = fill(null);
+        ordinary.setDate(LocalDateTime.of(2025, 1, 6, 0, 0));
+        new InsertAction(client).process(ordinary, account(0), portfolio());
+        generatedBuy(6);
+        var initial = folder.newFile("initial.portfolio");
+        ClientFactory.saveAs(client, initial, null, EnumSet.of(SaveFlag.BINARY, SaveFlag.COMPRESSED));
+        String a = DATE_ONLY.formatted(6, "91");
+        String b = DATE_ONLY.formatted(6, "92");
+        for (String rows : List.of(a + b, b + a))
+        {
+            client = ClientFactory.load(initial, null, new NullProgressMonitor());
+            var result = importXml(rows);
+            assertFalse(result.getErrors().isEmpty());
+            assertEquals(0, result.getItemsImported());
+            reopen();
+            balances(2, 2, 0);
+            for (int i = 0; i < 2; i++)
+            {
+                owns(i, TX, false);
+                owns(i, "Transaction-ID: 92", false);
+            }
         }
     }
 
     @Test
     public void dateOnlyXmlMaximizesPlanCoverageBeforeExactDates() throws Exception
     {
-        String row = """
-                        <Trade accountId="U1" currency="USD" assetCategory="STK" symbol="EX" conid="123"
-                            description="Example" tradeDate="2025010%d" buySell="BUY" quantity="1"
-                            multiplier="1" netCash="-100" ibCommission="0" ibCommissionCurrency="USD" taxes="0"
-                            levelOfDetail="EXECUTION" transactionID="%s" />
-                        """;
-        String sixth = row.formatted(6, "91");
-        String ninth = row.formatted(9, "92");
+        String sixth = DATE_ONLY.formatted(6, "91");
+        String ninth = DATE_ONLY.formatted(9, "92");
         for (String rows : List.of(sixth + ninth, ninth + sixth))
         {
             reset();
