@@ -186,6 +186,15 @@ public class IBFlexStatementExtractor implements Extractor
      */
     public IBFlexStatementExtractor(Client client)
     {
+        this(client, false);
+    }
+
+    private final boolean singleStatement;
+
+    /** A single automated target must not receive the combined rows of multiple accounts. */
+    public IBFlexStatementExtractor(Client client, boolean singleStatement)
+    {
+        this.singleStatement = singleStatement;
         this.client = client;
         allSecurities.addAll(client.getSecurities());
 
@@ -302,6 +311,8 @@ public class IBFlexStatementExtractor implements Extractor
 
             // Process each FlexStatement separately (one per account)
             NodeList statements = doc.getElementsByTagName("FlexStatement");
+            if (singleStatement && statements.getLength() != 1)
+                throw new SAXException("Expected one Flex statement");
             for (int i = 0; i < statements.getLength(); i++)
             {
                 Node node = statements.item(i);

@@ -1,0 +1,236 @@
+package name.abuchen.portfolio.ui.api.redis;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
+import java.util.Map;
+
+import org.junit.Before;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import com.google.gson.JsonObject;
+
+import name.abuchen.portfolio.model.Account;
+import name.abuchen.portfolio.model.ClientProperties;
+import name.abuchen.portfolio.model.Portfolio;
+import name.abuchen.portfolio.ui.api.BackgroundJobs;
+import name.abuchen.portfolio.ui.api.redis.CanaryFlexImport.Outcome;
+import name.abuchen.portfolio.ui.api.service.FlexImportService;
+import name.abuchen.portfolio.ui.api.service.PortfolioFileService;
+
+@SuppressWarnings("nls")
+public class CanaryFlexImportTest
+{
+    @Rule
+    public TemporaryFolder folder = new TemporaryFolder();
+
+    private static final String TRADE = """
+                    <Trade accountId="U1" currency="USD" assetCategory="STK" symbol="TEST" conid="123"
+                        description="Test" tradeDate="20250102" tradeTime="132000" buySell="BUY" quantity="1"
+                        multiplier="1" netCash="-100" ibCommission="0" ibCommissionCurrency="USD" taxes="0"
+                        levelOfDetail="EXECUTION" transactionID="%s" />
+                    """;
+    private PortfolioFileService files;
+    private Path reports;
+    private Path target;
+    private String id;
+    private CanaryFlexImport handler;
+    private final JsonObject event = new JsonObject();
+    private final JsonObject config = new JsonObject();
+    private final JsonObject accounts = new JsonObject();
+
+    @Before
+    public void prepare() throws Exception
+    {
+        files = new PortfolioFileService(folder.newFolder("canary").getPath());
+        id = files.createPortfolioFile("Example").getId();
+        target = files.getPortfolioDirectory().resolve("Example.portfolio");
+        var client = files.getPortfolio(id);
+        new ClientProperties(client).setTwsInstanceId("second");
+        var cash = new Account("Cash");
+        cash.setCurrencyCode("USD");
+        client.addAccount(cash);
+        var portfolio = new Portfolio("Example");
+        portfolio.setReferenceAccount(cash);
+        client.addPortfolio(portfolio);
+        files.saveFile(id);
+
+        accounts.addProperty("USD", cash.getUUID());
+        config.add("currencyAccountMap", accounts);
+        config.add("currencySecondaryAccountMap", new JsonObject());
+        config.addProperty("portfolioUUID", portfolio.getUUID());
+        config.addProperty("secondaryPortfolioUUID", (String) null);
+        config.addProperty("convertBuySellToDelivery", false);
+        config.addProperty("removeDividends", false);
+        config.addProperty("importNotes", false);
+        event.addProperty("type", "flex_import_ready");
+        event.addProperty("portfolio_id", id);
+        event.addProperty("tws_instance_id", "second");
+        event.add("import_config", config);
+        reports = folder.newFolder("shared", id).toPath().getParent();
+        report(1, TRADE.formatted("101") + TRADE.formatted("102"));
+        handler = new CanaryFlexImport(files, reports);
+    }
+
+    private Path report(int query, String trades) throws Exception
+    {
+        String relative = id + "/flex_report_" + id + "_" + query + "_20250103_090000.xml";
+        Path xml = Files.writeString(reports.resolve(relative), """
+                        <FlexQueryResponse queryName="Test" type="AF"><FlexStatements count="1">
+                        <FlexStatement accountId="U1" fromDate="20250102" toDate="20250102">
+                        <AccountInformation accountId="U1" currency="USD" />
+                        <Trades>%s</Trades></FlexStatement></FlexStatements></FlexQueryResponse>
+                        """.formatted(trades));
+        event.addProperty("relative_path", relative);
+        event.addProperty("file_path", "/producer/" + relative);
+        event.addProperty("file_size", Files.size(xml));
+        return xml;
+    }
+
+    private void count(int expected)
+    {
+        var client = files.getPortfolio(id);
+        assertEquals(expected, client.getPortfolios().get(0).getTransactions().size());
+        assertEquals(expected, client.getAccounts().get(0).getTransactions().size());
+    }
+
+    @Test
+    public void onlyExplicitPassiveServerOptIn()
+    {
+        for (String passive : new String[] { "on", "off" })
+            for (String optIn : new String[] { "", "false", "true" })
+                for (String redis : new String[] { "", "false", "true" })
+                {
+                    var env = Map.of("PP_BACKGROUND_JOBS", passive, "PP_CANARY_FLEX_IMPORT", optIn,
+                                    "FLEX_IMPORT_VIA_REDIS", redis);
+                    assertEquals(passive.equals("off") && optIn.equals("true") && redis.equals("true"),
+                                    BackgroundJobs.canaryFlexEnabled(env::get));
+                    assertEquals(passive.equals("on"), BackgroundJobs.isEnabled(env::get));
+                    var scenario = new HashMap<>(env);
+                    scenario.put("PP_SCENARIOS_COMMIT", "unknown");
+                    assertFalse(BackgroundJobs.canaryFlexEnabled(scenario::get));
+                }
+        assertFalse(BackgroundJobs.canaryFlexEnabled(key -> null));
+    }
+
+    @Test
+    public void liveOnlyIndependentFilesAndOverlappingExecutionsSurviveReopen() throws Exception
+    {
+        Path stable = Files.copy(target, folder.newFolder("stable").toPath().resolve(target.getFileName()));
+        byte[] original = Files.readAllBytes(stable);
+        // The old report exists at startup but its fills must not appear.
+        count(0);
+        Path xml = report(2, TRADE.formatted("201") + TRADE.formatted("202"));
+        byte[] shared = Files.readAllBytes(xml);
+        assertEquals(Outcome.SAVED, handler.receive(event.toString()));
+        count(2);
+        assertEquals(Outcome.NOTHING_NEW, handler.receive(event.toString()));
+        assertArrayEquals(shared, Files.readAllBytes(xml));
+        files.clearCache();
+        files.openFile("Example.portfolio", null);
+        assertEquals(Outcome.NOTHING_NEW, handler.receive(event.toString()));
+        count(2);
+        report(3, TRADE.formatted("202") + TRADE.formatted("203"));
+        assertEquals(Outcome.SAVED, handler.receive(event.toString()));
+        files.openFile("Example.portfolio", null);
+        assertEquals(Outcome.NOTHING_NEW, handler.receive(event.toString()));
+        count(3);
+        assertArrayEquals(original, Files.readAllBytes(stable));
+    }
+
+    @Test
+    public void normalAndPassiveConsumersUseOneReportWithSeparateFiles() throws Exception
+    {
+        Path stable = folder.newFolder("stable").toPath();
+        Path copy = Files.copy(target, stable.resolve(target.getFileName()));
+        var normal = new PortfolioFileService(stable.toString());
+        normal.openFile("Example.portfolio", null);
+        var xml = reports.resolve(event.get("relative_path").getAsString());
+        var result = new FlexImportService().importFlexReport(normal.getPortfolio(id), xml.toFile(),
+                        Map.of("USD", accounts.get("USD").getAsString()), Map.of(),
+                        config.get("portfolioUUID").getAsString(), null, false, false, true);
+        assertTrue(result.isSuccess());
+        normal.saveFile(id);
+        byte[] saved = Files.readAllBytes(copy);
+        count(0);
+        assertEquals(Outcome.SAVED, handler.receive(event.toString()));
+        count(2);
+        assertArrayEquals(saved, Files.readAllBytes(copy));
+    }
+
+    @Test
+    public void partialMappingDoesNotEvenInsertSecurity() throws Exception
+    {
+        var cash = new Account("Euro");
+        cash.setCurrencyCode("EUR");
+        files.getPortfolio(id).addAccount(cash);
+        accounts.remove("USD");
+        accounts.addProperty("EUR", cash.getUUID());
+        assertEquals(Outcome.VALIDATION_FAILED, handler.receive(event.toString()));
+        assertTrue(files.getPortfolio(id).getSecurities().isEmpty());
+        count(0);
+    }
+
+    @Test
+    public void withoutIdsConsumesIdenticalFillsOneForOne() throws Exception
+    {
+        config.addProperty("importNotes", true);
+        report(2, TRADE.formatted("").repeat(2));
+        assertEquals(Outcome.SAVED, handler.receive(event.toString()));
+        files.openFile("Example.portfolio", null);
+        report(3, TRADE.formatted("").repeat(3));
+        assertEquals(Outcome.SAVED, handler.receive(event.toString()));
+        assertEquals(Outcome.NOTHING_NEW, handler.receive(event.toString()));
+        count(3);
+    }
+
+    @Test
+    public void rejectsWrongInstanceAndMappingsBeforeMutation()
+    {
+        event.addProperty("tws_instance_id", "default");
+        assertEquals(Outcome.INSTANCE_MISMATCH, handler.receive(event.toString()));
+        event.addProperty("tws_instance_id", "second");
+        config.addProperty("secondaryPortfolioUUID", "unknown");
+        assertEquals(Outcome.INVALID_MAPPING, handler.receive(event.toString()));
+        config.remove("secondaryPortfolioUUID");
+        config.getAsJsonObject("currencySecondaryAccountMap").addProperty("USD", "unknown");
+        assertEquals(Outcome.INVALID_MAPPING, handler.receive(event.toString()));
+        config.add("currencySecondaryAccountMap", new JsonObject());
+        accounts.add("EUR", accounts.remove("USD"));
+        assertEquals(Outcome.INVALID_MAPPING, handler.receive(event.toString()));
+        accounts.remove("EUR");
+        assertEquals(Outcome.INVALID_MAPPING, handler.receive(event.toString()));
+        accounts.addProperty("USD", "unknown");
+        assertEquals(Outcome.INVALID_MAPPING, handler.receive(event.toString()));
+        count(0);
+    }
+
+    @Test
+    public void rejectsUnavailableTargetsAndUnsafePaths() throws Exception
+    {
+        String valid = event.toString();
+        for (String path : new String[] { "../report.xml", "/tmp/report.xml", "other/report.xml" })
+        {
+            event.addProperty("relative_path", path);
+            assertEquals(Outcome.UNSAFE_OR_MISSING_REPORT, handler.receive(event.toString()));
+        }
+        Path link = report(4, TRADE.formatted("401"));
+        Path outside = Files.move(link, folder.getRoot().toPath().resolve("outside.xml"));
+        Files.createSymbolicLink(link, outside);
+        assertEquals(Outcome.UNSAFE_OR_MISSING_REPORT, handler.receive(event.toString()));
+        files.clearCache();
+        assertEquals(Outcome.TARGET_UNAVAILABLE, handler.receive(valid));
+        assertTrue(files.getCachedPortfolioIds().isEmpty());
+        files.openFile("Example.portfolio", null);
+        Files.delete(target);
+        assertEquals(Outcome.TARGET_UNAVAILABLE, handler.receive(valid));
+        count(0);
+    }
+}

@@ -137,6 +137,22 @@ public class FlexImportService
                     String secondaryPortfolioUUID, boolean convertBuySellToDelivery,
                     boolean removeDividends, boolean importNotes)
     {
+        return importReport(client, file, currencyAccountMap, currencySecondaryAccountMap, portfolioUUID,
+                        secondaryPortfolioUUID, convertBuySellToDelivery, removeDividends, importNotes, false);
+    }
+
+    public ImportResult importCanaryReport(Client client, File file, Map<String, String> currencyAccountMap,
+                    Map<String, String> currencySecondaryAccountMap, String portfolioUUID, String secondaryPortfolioUUID,
+                    boolean convertBuySellToDelivery, boolean removeDividends, boolean importNotes)
+    {
+        return importReport(client, file, currencyAccountMap, currencySecondaryAccountMap, portfolioUUID,
+                        secondaryPortfolioUUID, convertBuySellToDelivery, removeDividends, importNotes, true);
+    }
+
+    private ImportResult importReport(Client client, File file, Map<String, String> currencyAccountMap,
+                    Map<String, String> currencySecondaryAccountMap, String portfolioUUID, String secondaryPortfolioUUID,
+                    boolean convertBuySellToDelivery, boolean removeDividends, boolean importNotes, boolean canary)
+    {
         // Build account mappings
         Map<String, Account> primaryAccounts = new HashMap<>();
         Map<String, Account> secondaryAccounts = new HashMap<>();
@@ -201,7 +217,7 @@ public class FlexImportService
 
         // Extract items from file
         List<Exception> extractionErrors = new ArrayList<>();
-        List<Extractor.Item> extractedItems = extractItems(client, file, extractionErrors);
+        List<Extractor.Item> extractedItems = extractItems(client, file, extractionErrors, canary);
 
         // Convert to ExtractedEntry list
         List<ExtractedEntry> entries = extractedItems.stream()
@@ -217,7 +233,10 @@ public class FlexImportService
 
         // Check entries for errors
         List<String> allErrors = new ArrayList<>();
-        checkEntries(entries, context, client, extractionErrors, allErrors);
+        checkEntries(entries, context, canary ? new CanaryDuplicates(client, importNotes) : new DetectDuplicatesAction(client),
+                        extractionErrors, allErrors);
+        if (canary && !allErrors.isEmpty())
+            return new ImportResult(false, allErrors, 0);
 
         // Collect errors from entries that have ERROR status (these won't be imported)
         List<String> skippedErrors = new ArrayList<>(allErrors);
@@ -258,7 +277,8 @@ public class FlexImportService
         {
             client.markDirty();
             // Run consistency checks
-            new ConsistencyChecksJob(client, false).schedule();
+            if (!canary)
+                new ConsistencyChecksJob(client, false).schedule();
         }
 
         // Return success if any items were imported, with errors for skipped entries
@@ -326,7 +346,7 @@ public class FlexImportService
 
         // Extract items from file
         List<Exception> extractionErrors = new ArrayList<>();
-        List<Extractor.Item> extractedItems = extractItems(client, file, extractionErrors);
+        List<Extractor.Item> extractedItems = extractItems(client, file, extractionErrors, false);
 
         // Convert to ExtractedEntry list
         List<ExtractedEntry> entries = extractedItems.stream()
@@ -342,7 +362,7 @@ public class FlexImportService
 
         // Check entries for errors
         List<String> allErrors = new ArrayList<>();
-        checkEntries(entries, context, client, extractionErrors, allErrors);
+        checkEntries(entries, context, new DetectDuplicatesAction(client), extractionErrors, allErrors);
 
         // Convert to DTOs
         List<ExtractedEntryDto> entryDtos = entries.stream()
@@ -387,9 +407,9 @@ public class FlexImportService
      * portfolios the API caller passed in. The API keeps its contract: the
      * caller's mapping is the only source of targets.
      */
-    private List<Extractor.Item> extractItems(Client client, File file, List<Exception> extractionErrors)
+    private List<Extractor.Item> extractItems(Client client, File file, List<Exception> extractionErrors, boolean canary)
     {
-        var extractor = new IBFlexStatementExtractor(client);
+        var extractor = new IBFlexStatementExtractor(client, canary);
         var items = extractor.extract(List.of(new Extractor.InputFile(file)), extractionErrors);
 
         for (var item : items)
@@ -519,14 +539,14 @@ public class FlexImportService
     /**
      * Check entries for validation errors and warnings.
      */
-    private void checkEntries(List<ExtractedEntry> entries, ImportContext context, Client client,
+    private void checkEntries(List<ExtractedEntry> entries, ImportContext context, ImportAction duplicates,
                     List<Exception> extractionErrors, List<String> allErrors)
     {
         List<ImportAction> actions = new ArrayList<>();
         actions.add(new CheckTransactionDateAction());
         actions.add(new CheckValidTypesAction());
         actions.add(new CheckSecurityRelatedValuesAction());
-        actions.add(new DetectDuplicatesAction(client));
+        actions.add(duplicates);
         actions.add(new CheckCurrenciesAction());
         actions.add(new CheckForexGrossValueAction());
 

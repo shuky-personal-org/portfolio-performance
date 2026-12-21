@@ -25,6 +25,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -69,7 +71,9 @@ public class PortfolioFileService {
     private final Path portfolioDirectory;
     
     // Cache for loaded clients to avoid reloading the same file
-    private final Map<String, Client> clientCache = new ConcurrentHashMap<>();
+    private record CachedPortfolio(Client client, Path path) { }
+
+    private final Map<String, CachedPortfolio> clientCache = new ConcurrentHashMap<>();
 
     // One lock per canonical file path: the scheduled price job, the Flex
     // import and API requests must never write the same file at the same time
@@ -217,7 +221,7 @@ public class PortfolioFileService {
             MinimalProgressMonitor monitor = new MinimalProgressMonitor();
             Client client = ClientFactory.load(file, password, monitor);
             
-            clientCache.put(fileId, client);
+            clientCache.put(fileId, new CachedPortfolio(client, file.toPath()));
             logger.info("Successfully loaded portfolio file: {}", relativePath);
             
             return client;
@@ -253,7 +257,7 @@ public class PortfolioFileService {
      * Sets base currency on file info from cache or a lightweight read of the file header.
      */
     private void enrichBaseCurrencyFromFile(PortfolioFileInfo fileInfo, File file) {
-        Client cached = clientCache.get(fileInfo.getId());
+        Client cached = cachedClient(fileInfo.getId());
         if (cached != null) {
             fileInfo.setBaseCurrency(cached.getBaseCurrency());
             fileInfo.setTwsInstanceId(new ClientProperties(cached).getTwsInstanceId());
@@ -608,7 +612,7 @@ public class PortfolioFileService {
 
         String relativePath = portfolioDirectory.relativize(targetPath).toString();
         String fileId = generateFileId(relativePath);
-        clientCache.put(fileId, client);
+        clientCache.put(fileId, new CachedPortfolio(client, targetPath));
 
         var fileInfo = createBasicFileInfo(targetPath.toFile(), relativePath, fileId);
         populateClientData(fileInfo, client, targetPath.toFile());
@@ -663,9 +667,9 @@ public class PortfolioFileService {
 
         String relativePath = portfolioDirectory.relativize(targetPath).toString();
         String renamedFileId = generateFileId(relativePath);
-        Client cachedClient = clientCache.remove(fileId);
+        CachedPortfolio cachedClient = clientCache.remove(fileId);
         if (cachedClient != null) {
-            clientCache.put(renamedFileId, cachedClient);
+            clientCache.put(renamedFileId, new CachedPortfolio(cachedClient.client(), targetPath));
         }
 
         return createBasicFileInfo(targetPath.toFile(), relativePath, renamedFileId);
@@ -1095,6 +1099,35 @@ public class PortfolioFileService {
         return openFile(relativePath, password);
     }
     
+    private Client cachedClient(String id) {
+        var cached = clientCache.get(id);
+        return cached == null ? null : cached.client();
+    }
+
+    /** No lookup by scanning disk. Serialize validation, mutation and atomic save on the same file lock. */
+    public <T> T updateCachedPortfolio(String id, T unavailable, Function<Client, T> mutation,
+                    Predicate<T> save) throws IOException {
+        var cached = clientCache.get(id);
+        if (cached == null)
+            return unavailable;
+
+        Path path = cached.path();
+        return withFileLock(path, () -> {
+            if (clientCache.get(id) != cached || !isPortfolioFile(path) || !Files.isRegularFile(path) || !Files.isWritable(path)
+                            || !Files.isWritable(path.getParent()) || !path.startsWith(portfolioDirectory)
+                            || !path.toRealPath().equals(portfolioDirectory.toRealPath().resolve(portfolioDirectory.relativize(path))))
+                return unavailable;
+
+            T result = mutation.apply(cached.client());
+            if (save.test(result)) {
+                if (clientCache.get(id) != cached)
+                    throw new IOException("Portfolio cache changed during import");
+                ClientFactory.save(cached.client(), path.toFile());
+            }
+            return result;
+        });
+    }
+
     /**
      * Get a cached Client by portfolio ID.
      * This method only returns clients that are already in the cache.
@@ -1111,7 +1144,7 @@ public class PortfolioFileService {
         }
         
         // Use the portfolio ID directly as the cache key (without password for now)
-        Client client = clientCache.get(portfolioId);
+        Client client = cachedClient(portfolioId);
         
         if (client != null) {
             logger.debug("Found cached client for portfolio ID: {}", portfolioId);

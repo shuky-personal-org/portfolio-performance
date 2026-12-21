@@ -19,6 +19,7 @@ import com.google.gson.JsonParser;
 import com.google.gson.JsonSyntaxException;
 
 import name.abuchen.portfolio.model.Client;
+import name.abuchen.portfolio.ui.api.BackgroundJobs;
 import name.abuchen.portfolio.ui.api.service.FlexImportService;
 import name.abuchen.portfolio.ui.api.service.PortfolioFileService;
 import redis.clients.jedis.DefaultJedisClientConfig;
@@ -54,6 +55,21 @@ public class RedisFlexImportListener
 
     private final boolean flexImportConfigured;
 
+    private final CanaryFlexImport canary;
+
+    public static RedisFlexImportListener forServer()
+    {
+        if (!BackgroundJobs.canaryFlexEnabled(System::getenv))
+            return new RedisFlexImportListener();
+
+        var files = PortfolioFileService.getInstance();
+        String directory = System.getenv("FLEX_REPORTS_DIR");
+        if (directory == null || !Path.of(directory).isAbsolute())
+            throw new IllegalStateException("Canary Flex requires an absolute FLEX_REPORTS_DIR");
+        return new RedisFlexImportListener(files, RedisConnectionConfig.fromEnvironment(),
+                        new CanaryFlexImport(files, Path.of(directory)));
+    }
+
     public RedisFlexImportListener()
     {
         this(PortfolioFileService.getInstance(), RedisConnectionConfig.fromEnvironment());
@@ -61,6 +77,13 @@ public class RedisFlexImportListener
 
     RedisFlexImportListener(PortfolioFileService portfolioFileService, RedisConnectionConfig redisConfig)
     {
+        this(portfolioFileService, redisConfig, null);
+    }
+
+    private RedisFlexImportListener(PortfolioFileService portfolioFileService, RedisConnectionConfig redisConfig,
+                    CanaryFlexImport canary)
+    {
+        this.canary = canary;
         this.portfolioFileService = Objects.requireNonNull(portfolioFileService);
         this.redisConfig = Objects.requireNonNull(redisConfig);
 
@@ -209,7 +232,10 @@ public class RedisFlexImportListener
                 if (!CHANNEL_FLEX_IMPORT_READY.equals(channel))
                     return;
 
-                handleFlexImportMessage(message);
+                if (canary != null)
+                    logger.info("Canary Flex: {}", canary.receive(message));
+                else
+                    handleFlexImportMessage(message);
             }
 
             @Override

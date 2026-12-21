@@ -111,7 +111,7 @@ public class ServerLauncher implements IApplication
                 }
 
                 startRedisPriceListener();
-                if (BackgroundJobs.allow("Redis Flex import listener"))
+                if (BackgroundJobs.canaryFlexEnabled(System::getenv) || BackgroundJobs.allow("Redis Flex import listener"))
                     startRedisFlexImportListener();
 
                 PortfolioLog.info("📋 Press Ctrl+C to stop the server");
@@ -556,7 +556,7 @@ public class ServerLauncher implements IApplication
     {
         try
         {
-            redisFlexImportListener = new RedisFlexImportListener();
+            redisFlexImportListener = RedisFlexImportListener.forServer();
             redisFlexImportListener.start();
         }
         catch (Exception e)
