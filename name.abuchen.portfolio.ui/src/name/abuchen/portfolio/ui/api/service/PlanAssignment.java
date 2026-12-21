@@ -1,7 +1,9 @@
 package name.abuchen.portfolio.ui.api.service;
 
+import java.math.BigInteger;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 import name.abuchen.portfolio.model.BuySellEntry;
@@ -18,40 +20,71 @@ record PlanAssignment(Map<BuySellEntry, Set<PortfolioTransaction>> candidates, S
         if (best.isEmpty())
             return best;
 
-        // Among equally good assignments, minimize reuse of the first solution's edges.
-        // Any distinct optimum must reuse fewer, so two solves suffice to detect ambiguity.
-        var alternative = solve(best);
-        return best.equals(alternative) ? best : null;
+        // Penalize reuse of each booking's original execution, including equivalent
+        // anonymous copies. Swapping copies cannot hide a genuinely different optimum.
+        Map<PortfolioTransaction, BuySellEntry> owners = new HashMap<>();
+        best.forEach((row, booking) -> owners.put(booking, row));
+        var alternative = solve(owners);
+        return alternative.entrySet().stream().allMatch(e -> equivalent(e.getKey(), owners.get(e.getValue())))
+                        ? best : null;
     }
 
-    private long cost(BuySellEntry row, PortfolioTransaction booking, Map<BuySellEntry, PortfolioTransaction> avoid)
+    private boolean equivalent(BuySellEntry row, BuySellEntry other)
     {
-        var date = row.getPortfolioTransaction().getDateTime().toLocalDate();
-        // Each priority outweighs all lower priorities across the whole report:
-        // same day, identified row, anonymous booking for an anonymous row, tie probe.
-        long base = candidates.size() + 1L;
-        long cost = date.equals(booking.getDateTime().toLocalDate()) ? 0 : base * base * base;
-        if (anonymousRows.contains(row))
-            cost += base * base + (bookedIds.get(booking).isEmpty() ? 0 : base);
-        return cost + (avoid.get(row) == booking ? 1 : 0);
+        if (row == other)
+            return true;
+        if (other == null || !anonymousRows.contains(row) || !anonymousRows.contains(other))
+            return false;
+        var a = row.getPortfolioTransaction();
+        var b = other.getPortfolioTransaction();
+        return a.getType() == b.getType() && CanaryDuplicates.sameFill(a, b) && CanaryDuplicates.sameUnits(a, b)
+                        && Objects.equals(a.getNote(), b.getNote());
     }
 
-    private Map<BuySellEntry, PortfolioTransaction> solve(Map<BuySellEntry, PortfolioTransaction> avoid)
+    private BigInteger cost(BuySellEntry row, PortfolioTransaction booking, Map<PortfolioTransaction, BuySellEntry> avoid)
     {
+        var trade = row.getPortfolioTransaction();
+        boolean anonymous = anonymousRows.contains(row);
+        // One digit per priority, with no carry even across the whole assignment.
+        var base = BigInteger.valueOf(candidates.size() + 1L);
+        boolean shifted = !trade.getDateTime().toLocalDate().equals(booking.getDateTime().toLocalDate());
+        boolean confirmation = anonymous && CanaryDuplicates.sameUnits(trade, booking);
+        return priority(base, shifted, anonymous, !CanaryDuplicates.sameFill(trade, booking),
+                        anonymous && !confirmation, anonymous && !bookedIds.get(booking).isEmpty(),
+                        confirmation && !CanaryDuplicates.reconciled(booking), equivalent(row, avoid.get(booking)));
+    }
+
+    private static BigInteger priority(BigInteger base, boolean... penalties)
+    {
+        var result = BigInteger.ZERO;
+        for (boolean penalty : penalties)
+            result = result.multiply(base).add(penalty ? BigInteger.ONE : BigInteger.ZERO);
+        return result;
+    }
+
+    private Map<BuySellEntry, PortfolioTransaction> solve(Map<PortfolioTransaction, BuySellEntry> avoid)
+    {
+        // Compare financial units once per edge, not on every path relaxation.
+        Map<BuySellEntry, Map<PortfolioTransaction, BigInteger>> costs = new HashMap<>();
+        candidates.forEach((row, bookings) -> {
+            Map<PortfolioTransaction, BigInteger> edges = new HashMap<>();
+            bookings.forEach(booking -> edges.put(booking, cost(row, booking, avoid)));
+            costs.put(row, edges);
+        });
         Map<BuySellEntry, PortfolioTransaction> matches = new HashMap<>();
         Map<PortfolioTransaction, BuySellEntry> owners = new HashMap<>();
         while (true)
         {
             // Shortest augmenting path from any unmatched execution to any free booking.
             // Reversing an existing assignment refunds its cost, so relax negative edges too.
-            Map<BuySellEntry, Long> distance = new HashMap<>();
+            Map<BuySellEntry, BigInteger> distance = new HashMap<>();
             Map<PortfolioTransaction, BuySellEntry> predecessor = new HashMap<>();
             for (var row : candidates.keySet())
                 if (!matches.containsKey(row))
-                    distance.put(row, 0L);
+                    distance.put(row, BigInteger.ZERO);
 
             PortfolioTransaction end = null;
-            long minimum = Long.MAX_VALUE;
+            BigInteger minimum = null;
             boolean changed;
             do
             {
@@ -65,10 +98,10 @@ record PlanAssignment(Map<BuySellEntry, Set<PortfolioTransaction>> candidates, S
                         var owner = owners.get(booking);
                         if (owner == row)
                             continue;
-                        long next = distance.get(row) + cost(row, booking, avoid);
+                        var next = distance.get(row).add(costs.get(row).get(booking));
                         if (owner == null)
                         {
-                            if (next < minimum)
+                            if (minimum == null || next.compareTo(minimum) < 0)
                             {
                                 minimum = next;
                                 end = booking;
@@ -77,8 +110,8 @@ record PlanAssignment(Map<BuySellEntry, Set<PortfolioTransaction>> candidates, S
                         }
                         else
                         {
-                            next -= cost(owner, booking, avoid);
-                            if (next < distance.getOrDefault(owner, Long.MAX_VALUE))
+                            next = next.subtract(costs.get(owner).get(booking));
+                            if (!distance.containsKey(owner) || next.compareTo(distance.get(owner)) < 0)
                             {
                                 distance.put(owner, next);
                                 predecessor.put(booking, row);

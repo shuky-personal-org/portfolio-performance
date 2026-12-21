@@ -285,7 +285,7 @@ final class CanaryDuplicates extends DetectDuplicatesAction
             }
             else
             {
-                if (reconciled(booked) && !newerThan(booked))
+                if ((reconciled(booked) || !bookedIds.get(booked).isEmpty()) && !newerThan(booked))
                     return false;
                 entry.setSource(source(trade, ids, true));
                 planMatches.put(entry, booked);
@@ -311,7 +311,7 @@ final class CanaryDuplicates extends DetectDuplicatesAction
         return result;
     }
 
-    private static boolean sameUnits(PortfolioTransaction trade, PortfolioTransaction booked)
+    static boolean sameUnits(PortfolioTransaction trade, PortfolioTransaction booked)
     {
         return units(trade).equals(units(booked));
     }
@@ -328,7 +328,7 @@ final class CanaryDuplicates extends DetectDuplicatesAction
         return !learned.isEmpty();
     }
 
-    private static boolean reconciled(PortfolioTransaction trade)
+    static boolean reconciled(PortfolioTransaction trade)
     {
         return Objects.toString(trade.getSource(), "").contains(MARKER + RECONCILED);
     }
@@ -446,7 +446,7 @@ final class CanaryDuplicates extends DetectDuplicatesAction
                         && buy.getAccount() == account;
     }
 
-    private static boolean sameFill(PortfolioTransaction trade, PortfolioTransaction booked)
+    static boolean sameFill(PortfolioTransaction trade, PortfolioTransaction booked)
     {
         return trade.getDateTime().equals(booked.getDateTime())
                         && trade.getCurrencyCode().equals(booked.getCurrencyCode())

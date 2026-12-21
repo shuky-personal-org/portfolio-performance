@@ -330,6 +330,90 @@ public class CanaryDuplicatesTest
         assertEquals(Money.of("USD", 10000), portfolio().getTransactions().get(0).getGrossValue());
     }
 
+    private void assertPurchases(long debit, long... fees)
+    {
+        assertEquals(fees.length, portfolio().getTransactions().size());
+        assertEquals(fees.length, account(0).getTransactions().size());
+        assertEquals(-debit, account(0).getCurrentAmount(LocalDateTime.MAX));
+        for (int i = 0; i < fees.length; i++)
+        {
+            var purchase = portfolio().getTransactions().get(i);
+            assertEquals(Values.Share.factorize(1), purchase.getShares());
+            assertEquals(fees[i], purchase.getUnitSum(Unit.Type.FEE).getAmount());
+        }
+    }
+
+    @Test
+    public void anonymousOverlapConfirmsExactExecutionBeforeEstimate() throws Exception
+    {
+        reset();
+        generatedBuy(6);
+        var first = DATE_ONLY.formatted(6, "91").replace("buySell=", "tradeTime=\"132000\" buySell=")
+                        .replace("ibCommission=\"0\"", "ibCommission=\"-1\"");
+        importXml(first, 1);
+        generatedBuy(6);
+        ((BuySellEntry) portfolio().getTransactions().get(1).getCrossEntry()).setAmount(9950);
+        reopen();
+        var anonymous = first.replace("transactionID=\"91\"", "transactionID=\"\"");
+        for (var report : List.of(anonymous, anonymous, first))
+        {
+            importXml(report, 0);
+            assertPurchases(19950, 100, 0);
+            reopen();
+            assertPurchases(19950, 100, 0);
+            owns(0, TX, true);
+            var estimate = portfolio().getTransactions().get(1);
+            assertEquals(9950, estimate.getAmount());
+            assertEquals(LocalDateTime.of(2025, 1, 6, 0, 0), estimate.getDateTime());
+            assertFalse(String.valueOf(estimate.getSource()).contains("#flex-plan"));
+        }
+        var second = DATE_ONLY.formatted(6, "92").replace("buySell=", "tradeTime=\"145000\" buySell=");
+        importXml(first + second, 1);
+        reopen();
+        importXml(second + first, 0);
+        assertPurchases(20000, 100, 0);
+        owns(1, "Transaction-ID: 92", true);
+    }
+
+    @Test
+    public void identicalAnonymousOccurrencesConsumeCompletedPlanOnce() throws Exception
+    {
+        reset();
+        generatedBuy(6);
+        var row = DATE_ONLY.formatted(6, "").replace("ibCommission=\"0\"", "ibCommission=\"-1\"");
+        importXml(row, 1);
+        reopen();
+        importXml(row + row, 1);
+        assertPurchases(20000, 100, 100);
+        for (var report : List.of(row + row, row, row + row))
+        {
+            reopen();
+            importXml(report, 0);
+            assertPurchases(20000, 100, 100);
+        }
+    }
+
+    @Test
+    public void historicalExecutionRequiresOrderedChargeCorrectionEvenWithoutId() throws Exception
+    {
+        reset();
+        generatedBuy(6);
+        var purchase = portfolio().getTransactions().get(0);
+        ((BuySellEntry) purchase.getCrossEntry()).setNote(TX);
+        purchase.addUnit(new Unit(Unit.Type.FEE, Money.of("USD", 100)));
+        reopen();
+        var identified = DATE_ONLY.formatted(6, "91");
+        var anonymous = DATE_ONLY.formatted(6, "");
+        for (var report : List.of(identified, anonymous, anonymous, identified + DATE_ONLY.formatted(7, "92")))
+        {
+            assertFalse(importXml(report).getErrors().isEmpty());
+            assertPurchases(10000, 100);
+            reopen();
+            assertPurchases(10000, 100);
+            assertEquals(TX, portfolio().getTransactions().get(0).getNote());
+        }
+    }
+
     @Test
     public void anonymousAndIdentifiedRowsCannotShareOnePlanBooking() throws Exception
     {
