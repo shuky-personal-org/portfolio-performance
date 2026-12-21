@@ -28,7 +28,7 @@ record CanaryFlexImport(PortfolioFileService files, Path reports)
     enum Outcome
     {
         INVALID_EVENT, UNSAFE_OR_MISSING_REPORT, TARGET_UNAVAILABLE, INSTANCE_MISMATCH, INVALID_MAPPING,
-        VALIDATION_FAILED, NOTHING_NEW, SAVED, IMPORT_OR_SAVE_FAILED
+        VALIDATION_FAILED, NOTHING_NEW, METADATA_SAVED, SAVED, IMPORT_OR_SAVE_FAILED
     }
 
     Outcome receive(String message)
@@ -76,8 +76,10 @@ record CanaryFlexImport(PortfolioFileService files, Path reports)
                                     portfolio, other, delivery, dividends, notes);
                     if (!result.getErrors().isEmpty())
                         return Outcome.VALIDATION_FAILED;
-                    return result.getItemsImported() > 0 ? Outcome.SAVED : Outcome.NOTHING_NEW;
-                }, outcome -> outcome == Outcome.SAVED);
+                    if (result.getItemsImported() > 0)
+                        return Outcome.SAVED;
+                    return result.isSuccess() ? Outcome.METADATA_SAVED : Outcome.NOTHING_NEW;
+                }, outcome -> outcome == Outcome.SAVED || outcome == Outcome.METADATA_SAVED);
                 if (status == Outcome.SAVED)
                     SecurityPerformanceSnapshotCacheService.getInstance().handlePortfolioUpdate(id);
                 return status;

@@ -7,6 +7,7 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.function.Function;
 
 import javax.ws.rs.Consumes;
 import javax.ws.rs.GET;
@@ -21,11 +22,13 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import name.abuchen.portfolio.model.Client;
+import name.abuchen.portfolio.ui.api.BackgroundJobs;
 import name.abuchen.portfolio.ui.api.dto.FlexImportRequest;
 import name.abuchen.portfolio.ui.api.dto.FlexImportResponse;
 import name.abuchen.portfolio.ui.api.dto.FlexImportPreviewResponse;
 import name.abuchen.portfolio.ui.api.service.FlexImportService;
 import name.abuchen.portfolio.ui.api.service.PortfolioFileService;
+import name.abuchen.portfolio.ui.api.service.SecurityPerformanceSnapshotCacheService;
 
 /**
  * REST Controller for IB Flex report imports.
@@ -285,13 +288,20 @@ public class FlexImportController extends BaseController
             // Perform import
             logger.info("Starting Flex report import - file: {}, portfolioUUID: {}", file.getName(), request.getPortfolioUUID());
             FlexImportService service = new FlexImportService();
-            FlexImportService.ImportResult result = service.importFlexReport(client, file,
+            Function<Client, FlexImportService.ImportResult> mutation = target -> service.importFlexReport(target, file,
                             currencyAccountMap, currencySecondaryAccountMap, request.getPortfolioUUID(),
                             request.getSecondaryPortfolioUUID(), request.isConvertBuySellToDelivery(),
                             request.isRemoveDividends(), request.isImportNotes());
 
-            // Save client if any items were imported
-            if (result.getItemsImported() > 0)
+            // In live Canary mode, select the current client and run duplicate detection, insertion
+            // and save under the same lock as the Redis listener. Keep Stable's existing save policy.
+            boolean live = BackgroundJobs.canaryFlexEnabled(System::getenv);
+            var result = live ? portfolioFileService.importManualFlex(portfolioId, mutation) : mutation.apply(client);
+            if (result == null)
+                return createPreconditionRequiredResponse("PORTFOLIO_NOT_FOUND", "Portfolio unavailable");
+            if (live && result.getItemsImported() > 0)
+                SecurityPerformanceSnapshotCacheService.getInstance().handlePortfolioUpdate(portfolioId);
+            if (!live && result.getItemsImported() > 0)
             {
                 try
                 {

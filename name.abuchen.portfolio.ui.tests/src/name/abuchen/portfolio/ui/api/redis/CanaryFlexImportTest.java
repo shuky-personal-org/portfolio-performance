@@ -182,11 +182,44 @@ public class CanaryFlexImportTest
     {
         report(2, TRADE.formatted("") + TRADE.formatted("A"));
         assertEquals(Outcome.SAVED, handler.receive(event.toString()));
-        for (String trades : new String[] { TRADE.formatted("A") + TRADE.formatted("B"),
-                        TRADE.formatted("B") + TRADE.formatted("A") })
+        byte[] initial = Files.readAllBytes(target);
+        for (String first : new String[] { "A", "" })
         {
+            for (String trades : new String[] { TRADE.formatted(first) + TRADE.formatted("B"),
+                            TRADE.formatted("B") + TRADE.formatted(first) })
+            {
+                Files.write(target, initial);
+                files.openFile("Example.portfolio", null);
+                report(3, trades);
+                assertEquals(Outcome.METADATA_SAVED, handler.receive(event.toString()));
+                files.openFile("Example.portfolio", null);
+                assertEquals(Outcome.NOTHING_NEW, handler.receive(event.toString()));
+                count(2);
+            }
+        }
+    }
+
+    @Test
+    public void learnedKeysSurviveReopenWithOrWithoutNotes() throws Exception
+    {
+        byte[] initial = Files.readAllBytes(target);
+        for (boolean notes : new boolean[] { true, false })
+        {
+            Files.write(target, initial);
             files.openFile("Example.portfolio", null);
-            report(3, trades);
+            config.addProperty("importNotes", notes);
+            report(2, TRADE.formatted(""));
+            assertEquals(Outcome.SAVED, handler.receive(event.toString()));
+            report(3, TRADE.formatted("91"));
+            assertEquals(Outcome.METADATA_SAVED, handler.receive(event.toString()));
+            files.openFile("Example.portfolio", null);
+            report(4, TRADE.formatted("92"));
+            assertEquals(Outcome.SAVED, handler.receive(event.toString()));
+            count(2);
+            report(5, TRADE.formatted("91").replace("transactionID", "tradeID=\"41\" transactionID"));
+            assertEquals(Outcome.METADATA_SAVED, handler.receive(event.toString()));
+            files.openFile("Example.portfolio", null);
+            report(6, TRADE.formatted("41").replace("transactionID", "tradeID"));
             assertEquals(Outcome.NOTHING_NEW, handler.receive(event.toString()));
             count(2);
         }
@@ -208,6 +241,28 @@ public class CanaryFlexImportTest
     @Test
     public void reconcilesFridayPlanWithMondayExecution() throws Exception
     {
+        reconcilePlan(false, "501");
+    }
+
+    @Test
+    public void anonymousPlanExecutionIsNotReusedForTuesday() throws Exception
+    {
+        reconcilePlan(false, "");
+        report(4, TRADE.formatted("").replace("20250102", "20250107"));
+        assertEquals(Outcome.SAVED, handler.receive(event.toString()));
+        files.openFile("Example.portfolio", null);
+        count(2);
+    }
+
+    @Test
+    public void accountlessPlanReconcilesAsDelivery() throws Exception
+    {
+        reconcilePlan(true, "502");
+    }
+
+    private void reconcilePlan(boolean delivery, String execution) throws Exception
+    {
+        config.addProperty("convertBuySellToDelivery", delivery);
         report(2, TRADE.formatted("").replace("20250102", "20250103"));
         assertEquals(Outcome.SAVED, handler.receive(event.toString()));
         var client = files.getPortfolio(id);
@@ -217,16 +272,48 @@ public class CanaryFlexImportTest
         plan.setType(InvestmentPlan.Type.PURCHASE_OR_DELIVERY);
         plan.setStart(LocalDate.of(2025, 1, 3));
         plan.setPortfolio(portfolio);
-        plan.setAccount(client.getAccounts().get(0));
+        if (!delivery)
+            plan.setAccount(client.getAccounts().get(0));
         plan.setSecurity(booking.getSecurity());
         plan.getTransactions().add(booking);
         client.addPlan(plan);
-        report(3, TRADE.formatted("501").replace("20250102", "20250106").replace("quantity=\"1\"", "quantity=\"1.1\""));
+        report(3, TRADE.formatted(execution).replace("20250102", "20250106").replace("quantity=\"1\"", "quantity=\"1.1\""));
         assertEquals(Outcome.SAVED, handler.receive(event.toString()));
         assertEquals(LocalDate.of(2025, 1, 6), booking.getDateTime().toLocalDate());
         files.openFile("Example.portfolio", null);
         assertEquals(Outcome.NOTHING_NEW, handler.receive(event.toString()));
-        count(1);
+        assertEquals(1, files.getPortfolio(id).getPortfolios().get(0).getTransactions().size());
+        assertEquals(delivery ? 0 : 1, files.getPortfolio(id).getAccounts().get(0).getTransactions().size());
+    }
+
+    @Test
+    public void manualAndLiveImportSerializeBeforeDuplicateCheck() throws Exception
+    {
+        var xml = report(2, TRADE.formatted("601"));
+        try (var pool = Executors.newSingleThreadExecutor())
+        {
+            var live = new CompletableFuture<Outcome>();
+            var manual = files.importManualFlex(id, client -> {
+                waiting = new CountDownLatch(1);
+                pool.submit(() -> live.complete(handler.receive(event.toString())));
+                try
+                {
+                    awaitLockAttempt();
+                }
+                catch (IOException e)
+                {
+                    throw new AssertionError(e);
+                }
+                assertFalse(live.isDone());
+                return new FlexImportService().importFlexReport(client, xml.toFile(),
+                                Map.of("USD", accounts.get("USD").getAsString()), Map.of(),
+                                config.get("portfolioUUID").getAsString(), null, false, false, true);
+            });
+            assertTrue(manual.isSuccess());
+            assertEquals(Outcome.NOTHING_NEW, live.get(10, TimeUnit.SECONDS));
+            files.openFile("Example.portfolio", null);
+            count(1);
+        }
     }
 
     @Test

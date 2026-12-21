@@ -5,6 +5,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.text.MessageFormat;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -235,8 +236,12 @@ public class FlexImportService
 
         // Check entries for errors
         List<String> allErrors = new ArrayList<>();
-        var duplicates = canary ? new CanaryDuplicates(client, importNotes, primaryPortfolio, extractedItems) : null;
-        checkEntries(entries, context, canary ? duplicates : new DetectDuplicatesAction(client),
+        var duplicates = canary ? new CanaryDuplicates(client, convertBuySellToDelivery, primaryPortfolio, extractedItems) : null;
+        // Match constrained rows first; keep the original insertion order and security dependencies.
+        var validationOrder = canary ? entries.stream()
+                        .sorted(Comparator.comparing((ExtractedEntry e) -> CanaryDuplicates.anonymous(e.getItem())))
+                        .toList() : entries;
+        checkEntries(validationOrder, context, canary ? duplicates : new DetectDuplicatesAction(client),
                         extractionErrors, allErrors);
         if (canary && !allErrors.isEmpty())
             return new ImportResult(false, allErrors, 0);
@@ -277,7 +282,8 @@ public class FlexImportService
             }
         }
 
-        if (itemsImported > 0)
+        boolean metadataChanged = canary && duplicates.applyLearnedKeys();
+        if (itemsImported > 0 || metadataChanged)
         {
             client.markDirty();
             // Run consistency checks
@@ -286,7 +292,7 @@ public class FlexImportService
         }
 
         // Return success if any items were imported, with errors for skipped entries
-        return new ImportResult(itemsImported > 0, skippedErrors, itemsImported);
+        return new ImportResult(itemsImported > 0 || metadataChanged, skippedErrors, itemsImported);
     }
 
     /**

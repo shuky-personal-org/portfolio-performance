@@ -1105,6 +1105,11 @@ public class PortfolioFileService {
         return cached == null ? null : cached.client();
     }
 
+    public FlexImportService.ImportResult importManualFlex(String id,
+                    Function<Client, FlexImportService.ImportResult> mutation) throws IOException {
+        return updateCachedPortfolio(id, null, mutation, result -> result.getItemsImported() > 0);
+    }
+
     /** No lookup by scanning disk. Serialize validation, mutation and atomic save on the same file lock. */
     public <T> T updateCachedPortfolio(String id, T unavailable, Function<Client, T> mutation,
                     Predicate<T> save) throws IOException {
