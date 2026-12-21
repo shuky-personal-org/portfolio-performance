@@ -33,7 +33,9 @@ final class CanaryDuplicates extends DetectDuplicatesAction
     private final Map<PortfolioTransaction, Set<String>> learned = new HashMap<>();
     private final Set<PortfolioTransaction> consumed = new HashSet<>();
     private final Map<PortfolioTransaction, Set<String>> bookedIds = new HashMap<>();
-    private final Set<String> executions = new HashSet<>();
+    private final Map<Set<String>, PortfolioTransaction> owners = new HashMap<>();
+    private final Map<Set<String>, BuySellEntry> pending = new HashMap<>();
+    private final Set<Set<String>> ambiguous = new HashSet<>();
     private final Map<BuySellEntry, PortfolioTransaction> planMatches = new HashMap<>();
     private final Client client;
     private final boolean delivery;
@@ -55,21 +57,22 @@ final class CanaryDuplicates extends DetectDuplicatesAction
             if (item.getSubject() instanceof BuySellEntry entry)
                 join(identifiers(entry.getPortfolioTransaction()));
 
-        // Reserve exact matches before allowing any value-only match.
-        Set<String> incoming = new HashSet<>();
-        for (var item : items)
-            if (item.getSubject() instanceof BuySellEntry entry)
-                incoming.addAll(keys(entry));
+        // An alias group must have exactly one owner before we can enrich a booking.
         bookedIds.forEach((booking, ids) -> {
-            executions.addAll(ids);
-            if (!Collections.disjoint(ids, incoming))
+            if (!ids.isEmpty())
             {
-                consumed.add(booking);
-                var all = aliases.get(ids.iterator().next());
-                if (!ids.containsAll(all))
-                    learned.put(booking, all);
+                var group = aliases.get(ids.iterator().next());
+                if (owners.putIfAbsent(group, booking) != null)
+                    ambiguous.add(group);
             }
         });
+        for (var item : items)
+            if (item.getSubject() instanceof BuySellEntry entry)
+            {
+                var owner = owners.get(keys(entry));
+                if (owner != null)
+                    consumed.add(owner);
+            }
     }
 
     private void join(Set<String> ids)
@@ -98,16 +101,42 @@ final class CanaryDuplicates extends DetectDuplicatesAction
     {
         var trade = entry.getPortfolioTransaction();
         var ids = keys(entry);
-        boolean known = !Collections.disjoint(ids, executions);
-        executions.addAll(ids);
-        if (known)
-            return duplicate();
         if (!ids.isEmpty())
+        {
+            if (ambiguous.contains(ids) || ids.size() > columns(ids).size())
+                return conflict();
+            var owner = owners.get(ids);
+            if (owner != null)
+            {
+                if (!target(trade, owner, account) || !sameFill(trade, owner))
+                    return conflict();
+                if (!bookedIds.get(owner).containsAll(ids))
+                    learned.put(owner, ids);
+                return duplicate();
+            }
+            // A different ID in the same column distinguishes two executions. Disjoint
+            // columns on an otherwise identical fill cannot prove either identity.
+            for (var booking : bookedIds.entrySet())
+                if (target(trade, booking.getKey(), account) && sameFill(trade, booking.getKey())
+                                && incomparable(ids, booking.getValue()))
+                    return conflict();
+            for (var previous : pending.entrySet())
+            {
+                var other = previous.getValue().getPortfolioTransaction();
+                boolean same = trade.getType() == other.getType() && sameFill(trade, other);
+                if (ids.equals(previous.getKey()))
+                    return same ? duplicate() : conflict();
+                if (same && incomparable(ids, previous.getKey()))
+                    return conflict();
+            }
+            pending.put(ids, entry);
             entry.setSource(source(trade, ids, false));
+        }
 
         for (var booked : portfolio.getTransactions())
         {
-            if (!consumed.contains(booked) && (ids.isEmpty() || bookedIds.get(booked).isEmpty()) && sameFill(trade, booked))
+            if (target(trade, booked, account) && !consumed.contains(booked)
+                            && (ids.isEmpty() || bookedIds.get(booked).isEmpty()) && sameFill(trade, booked))
             {
                 consumed.add(booked);
                 if (bookedIds.get(booked).isEmpty() && eligiblePlanBooking(booked, account)
@@ -214,15 +243,45 @@ final class CanaryDuplicates extends DetectDuplicatesAction
         var matcher = ID.matcher(Objects.toString(trade.getNote(), ""));
         Set<String> ids = new HashSet<>();
         while (matcher.find())
-            ids.add(UUID.nameUUIDFromBytes(matcher.group().getBytes(StandardCharsets.UTF_8)).toString());
+        {
+            String column = matcher.group().startsWith("Trade-ID") ? "trade:" : "transaction:";
+            ids.add(column + UUID.nameUUIDFromBytes(matcher.group().getBytes(StandardCharsets.UTF_8)));
+        }
         return ids;
+    }
+
+    private static Status conflict()
+    {
+        return new Status(Status.Code.ERROR, "Ambiguous Flex execution identity");
+    }
+
+    private static Set<String> columns(Set<String> ids)
+    {
+        Set<String> columns = new HashSet<>();
+        for (String id : ids)
+            columns.add(id.substring(0, id.indexOf(':') + 1));
+        return columns;
+    }
+
+    private static boolean incomparable(Set<String> left, Set<String> right)
+    {
+        return !right.isEmpty() && Collections.disjoint(columns(left), columns(right));
+    }
+
+    private boolean target(PortfolioTransaction trade, PortfolioTransaction booked, Account account)
+    {
+        if (delivery)
+        {
+            Type expected = trade.getType() == Type.BUY ? Type.DELIVERY_INBOUND : Type.DELIVERY_OUTBOUND;
+            return booked.getType() == expected && booked.getCrossEntry() == null;
+        }
+        return booked.getType() == trade.getType() && booked.getCrossEntry() instanceof BuySellEntry buy
+                        && buy.getAccount() == account;
     }
 
     private static boolean sameFill(PortfolioTransaction trade, PortfolioTransaction booked)
     {
-        Type delivery = trade.getType() == Type.BUY ? Type.DELIVERY_INBOUND : Type.DELIVERY_OUTBOUND;
-        return (trade.getType() == booked.getType() || delivery == booked.getType())
-                        && trade.getDateTime().equals(booked.getDateTime())
+        return trade.getDateTime().equals(booked.getDateTime())
                         && trade.getCurrencyCode().equals(booked.getCurrencyCode())
                         && trade.getAmount() == booked.getAmount() && trade.getShares() == booked.getShares()
                         && Objects.equals(trade.getSecurity(), booked.getSecurity());

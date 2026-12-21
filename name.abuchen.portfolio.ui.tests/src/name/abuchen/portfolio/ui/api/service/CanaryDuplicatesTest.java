@@ -1,0 +1,235 @@
+package name.abuchen.portfolio.ui.api.service;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
+
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDateTime;
+import java.util.EnumSet;
+import java.util.List;
+import java.util.UUID;
+
+import org.eclipse.core.runtime.NullProgressMonitor;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import name.abuchen.portfolio.datatransfer.Extractor;
+import name.abuchen.portfolio.datatransfer.ImportAction.Status.Code;
+import name.abuchen.portfolio.datatransfer.actions.InsertAction;
+import name.abuchen.portfolio.model.Account;
+import name.abuchen.portfolio.model.BuySellEntry;
+import name.abuchen.portfolio.model.Client;
+import name.abuchen.portfolio.model.ClientFactory;
+import name.abuchen.portfolio.model.Portfolio;
+import name.abuchen.portfolio.model.PortfolioTransaction.Type;
+import name.abuchen.portfolio.model.SaveFlag;
+import name.abuchen.portfolio.model.Security;
+
+@SuppressWarnings("nls")
+public class CanaryDuplicatesTest
+{
+    private static final String TX = "Transaction-ID: 91";
+    private static final String TRADE = "Trade-ID: 41";
+    private static final String BOTH = TRADE + " | " + TX;
+    private Client client;
+
+    @Rule
+    public TemporaryFolder folder = new TemporaryFolder();
+
+    private void reset()
+    {
+        client = new Client();
+        var security = new Security("Example", "USD");
+        security.setTickerSymbol("EX");
+        client.addSecurity(security);
+        for (String name : List.of("A", "B"))
+        {
+            var cash = new Account(name);
+            cash.setCurrencyCode("USD");
+            client.addAccount(cash);
+        }
+        var portfolio = new Portfolio("Example");
+        portfolio.setReferenceAccount(account(0));
+        client.addPortfolio(portfolio);
+    }
+
+    private Portfolio portfolio()
+    {
+        return client.getPortfolios().get(0);
+    }
+
+    private Account account(int index)
+    {
+        return client.getAccounts().get(index);
+    }
+
+    private void reopen() throws Exception
+    {
+        var file = folder.newFile(UUID.randomUUID() + ".portfolio");
+        ClientFactory.saveAs(client, file, null, EnumSet.of(SaveFlag.BINARY, SaveFlag.COMPRESSED));
+        client = ClientFactory.load(file, null, new NullProgressMonitor());
+    }
+
+    private BuySellEntry fill(String note)
+    {
+        var entry = new BuySellEntry();
+        entry.setType(Type.BUY);
+        entry.setSecurity(client.getSecurities().get(0));
+        entry.setDate(LocalDateTime.of(2025, 1, 2, 13, 20));
+        entry.setCurrencyCode("USD");
+        entry.setAmount(10000);
+        entry.setShares(1000000);
+        entry.setNote(note);
+        return entry;
+    }
+
+    private Code receive(String note, int cash, boolean delivery)
+    {
+        var entry = fill(note);
+        var action = new CanaryDuplicates(client, delivery, portfolio(), List.of(new Extractor.BuySellEntryItem(entry)));
+        var code = action.process(entry, account(cash), portfolio()).getCode();
+        if (code == Code.OK)
+        {
+            entry.setNote(null);
+            var insert = new InsertAction(client);
+            insert.setConvertBuySellToDelivery(delivery);
+            insert.process(entry, account(cash), portfolio());
+        }
+        if (code != Code.ERROR)
+            action.applyLearnedKeys();
+        return code;
+    }
+
+    private void balances(int purchases, int a, int b)
+    {
+        assertEquals(purchases, portfolio().getTransactions().size());
+        assertEquals(1000000L * purchases, portfolio().getTransactions().stream().mapToLong(t -> t.getShares()).sum());
+        assertEquals(-10000L * a, account(0).getCurrentAmount(LocalDateTime.MAX));
+        assertEquals(-10000L * b, account(1).getCurrentAmount(LocalDateTime.MAX));
+    }
+
+    private void owns(int index, String key, boolean expected)
+    {
+        String digest = UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8)).toString();
+        var booking = portfolio().getTransactions().get(index);
+        String source = booking.getSource();
+        assertEquals(expected, source != null && source.contains(digest));
+        if (booking.getCrossEntry() instanceof BuySellEntry buy)
+            assertEquals(source, buy.getAccountTransaction().getSource());
+    }
+
+    @Test
+    public void isolatesAccountsAndDeliveries() throws Exception
+    {
+        for (boolean delivery : List.of(false, true))
+        {
+            reset();
+            assertEquals(Code.OK, receive(null, 0, delivery));
+            reopen();
+            String original = portfolio().getTransactions().get(0).getSource();
+            assertEquals(Code.OK, receive(TX, 1, false));
+            reopen();
+            assertEquals(Code.WARNING, receive(TX, 1, false));
+            assertEquals(Code.ERROR, receive(BOTH, 0, delivery));
+            reopen();
+            balances(2, delivery ? 0 : 1, 1);
+            assertEquals(original, portfolio().getTransactions().get(0).getSource());
+            owns(0, TX, false);
+            owns(1, TX, true);
+            owns(1, TRADE, false);
+        }
+    }
+
+    @Test
+    public void incomparableKeysRequireBridgeInEitherOrder() throws Exception
+    {
+        for (String first : List.of(TX, TRADE))
+        {
+            reset();
+            String second = first.equals(TX) ? TRADE : TX;
+            assertEquals(Code.OK, receive(first, 0, false));
+            reopen();
+            assertEquals(Code.ERROR, receive(second, 0, false));
+            reopen();
+            assertEquals(Code.ERROR, receive(second, 0, false));
+            balances(1, 1, 0);
+            owns(0, second, false);
+            assertEquals(Code.WARNING, receive(BOTH, 0, false));
+            reopen();
+            for (String note : List.of(second, first, BOTH))
+                assertEquals(Code.WARNING, receive(note, 0, false));
+            balances(1, 1, 0);
+            owns(0, TX, true);
+            owns(0, TRADE, true);
+        }
+    }
+
+    @Test
+    public void cashPurchaseCannotAbsorbADelivery() throws Exception
+    {
+        reset();
+        assertEquals(Code.OK, receive(null, 0, false));
+        reopen();
+        assertEquals(Code.OK, receive(TX, 0, true));
+        reopen();
+        assertEquals(Code.WARNING, receive(TX, 0, true));
+        balances(2, 1, 0);
+        owns(0, TX, false);
+        owns(1, TX, true);
+        assertEquals(Type.DELIVERY_INBOUND, portfolio().getTransactions().get(1).getType());
+    }
+
+    @Test
+    public void incomparableRowsInOneReportFailBeforeInsertion()
+    {
+        for (String first : List.of(TX, TRADE))
+        {
+            reset();
+            var a = fill(first);
+            var b = fill(first.equals(TX) ? TRADE : TX);
+            var action = new CanaryDuplicates(client, false, portfolio(),
+                            List.of(new Extractor.BuySellEntryItem(a), new Extractor.BuySellEntryItem(b)));
+            assertEquals(Code.OK, action.process(a, account(0), portfolio()).getCode());
+            assertEquals(Code.ERROR, action.process(b, account(0), portfolio()).getCode());
+            assertFalse(action.applyLearnedKeys());
+            balances(0, 0, 0);
+        }
+    }
+
+    @Test
+    public void bridgeCannotClaimTwoExistingPurchases() throws Exception
+    {
+        reset();
+        for (String note : List.of(TX, TRADE))
+            new InsertAction(client).process(fill(note), account(0), portfolio());
+        reopen();
+        var entry = fill(BOTH);
+        var action = new CanaryDuplicates(client, false, portfolio(), List.of(new Extractor.BuySellEntryItem(entry)));
+        assertEquals(Code.ERROR, action.process(entry, account(0), portfolio()).getCode());
+        assertFalse(action.applyLearnedKeys());
+        reopen();
+        balances(2, 2, 0);
+        owns(0, TRADE, false);
+        owns(1, TX, false);
+        assertTrue(portfolio().getTransactions().stream().allMatch(t -> t.getSource() == null));
+    }
+
+    @Test
+    public void distinctIdsInSameColumnPreserveIdenticalPurchases() throws Exception
+    {
+        reset();
+        String other = "Transaction-ID: 92";
+        assertEquals(Code.OK, receive(TX, 0, false));
+        assertEquals(Code.OK, receive(other, 0, false));
+        reopen();
+        assertEquals(Code.WARNING, receive(other, 0, false));
+        assertEquals(Code.WARNING, receive(TX, 0, false));
+        balances(2, 2, 0);
+        owns(0, TX, true);
+        owns(0, other, false);
+        owns(1, TX, false);
+        owns(1, other, true);
+    }
+}
