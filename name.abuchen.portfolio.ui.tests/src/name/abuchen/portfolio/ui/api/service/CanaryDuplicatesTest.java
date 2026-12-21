@@ -29,6 +29,8 @@ import name.abuchen.portfolio.model.Portfolio;
 import name.abuchen.portfolio.model.PortfolioTransaction.Type;
 import name.abuchen.portfolio.model.SaveFlag;
 import name.abuchen.portfolio.model.Security;
+import name.abuchen.portfolio.model.Transaction.Unit;
+import name.abuchen.portfolio.money.Money;
 import name.abuchen.portfolio.money.Values;
 
 @SuppressWarnings("nls")
@@ -208,6 +210,11 @@ public class CanaryDuplicatesTest
 
     private FlexImportService.ImportResult importXml(String trades) throws Exception
     {
+        return importXml(trades, portfolio(), account(0));
+    }
+
+    private FlexImportService.ImportResult importXml(String trades, Portfolio target, Account cash) throws Exception
+    {
         var file = folder.newFile(UUID.randomUUID() + ".xml");
         Files.writeString(file.toPath(), """
                         <FlexQueryResponse queryName="Test" type="AF"><FlexStatements count="1">
@@ -220,7 +227,7 @@ public class CanaryDuplicatesTest
         try (var input = Files.newInputStream(file.toPath()))
         {
             return new FlexImportService().importCanaryReport(client, file, input,
-                            Map.of("USD", account(0).getUUID()), Map.of(), portfolio().getUUID(), null, false, false, false);
+                            Map.of("USD", cash.getUUID()), Map.of(), target.getUUID(), null, false, false, false);
         }
     }
 
@@ -237,6 +244,133 @@ public class CanaryDuplicatesTest
                             multiplier="1" netCash="-100" ibCommission="0" ibCommissionCurrency="USD" taxes="0"
                             levelOfDetail="EXECUTION" transactionID="%s" />
                         """;
+
+    @Test
+    public void exactGeneratedBuyReplacesPlanChargesBeforeLearningId() throws Exception
+    {
+        reset();
+        generatedBuy(6);
+        var booking = portfolio().getTransactions().get(0);
+        booking.addUnit(new Unit(Unit.Type.TAX, Money.of("USD", 125)));
+        reopen();
+        String charged = DATE_ONLY.formatted(6, "91").replace("ibCommission=\"0\"", "ibCommission=\"-1\"")
+                        .replace("taxes=\"0\"", "taxes=\"-0.25\"");
+        importXml(charged, 1);
+        reopen();
+        importXml(charged, 0);
+        balances(1, 1, 0);
+        owns(0, TX, true);
+        assertCharges();
+
+        String other = DATE_ONLY.formatted(6, "92");
+        importXml(other + charged, 1);
+        reopen();
+        importXml(charged + other, 0);
+        balances(2, 2, 0);
+        owns(0, TX, true);
+        owns(1, "Transaction-ID: 92", true);
+        assertCharges();
+        assertEquals(0, portfolio().getTransactions().get(1).getUnitSum(Unit.Type.FEE).getAmount());
+    }
+
+    @Test
+    public void correctedChargesUpdateOnlyGeneratedPurchases() throws Exception
+    {
+        reset();
+        generatedBuy(6);
+        String original = DATE_ONLY.formatted(6, "91");
+        String corrected = original.replace("ibCommission=\"0\"", "ibCommission=\"-1\"")
+                        .replace("taxes=\"0\"", "taxes=\"-0.25\"");
+        importXml(original, 0);
+        reopen();
+        assertFalse(importXml(original + corrected).getErrors().isEmpty());
+        importXml(corrected, 1);
+        reopen();
+        importXml(corrected, 0);
+        balances(1, 1, 0);
+        assertCharges();
+
+        reset();
+        importXml(original, 1);
+        reopen();
+        importXml(corrected, 0);
+        balances(1, 1, 0);
+        assertEquals(Money.of("USD", 10000), portfolio().getTransactions().get(0).getGrossValue());
+    }
+
+    private void assertCharges()
+    {
+        var booking = portfolio().getTransactions().get(0);
+        assertEquals(Money.of("USD", 100), booking.getUnitSum(Unit.Type.FEE));
+        assertEquals(Money.of("USD", 25), booking.getUnitSum(Unit.Type.TAX));
+        assertEquals(Money.of("USD", 9875), booking.getGrossValue());
+    }
+
+    @Test
+    public void historicalBuyAfterFundingAccountChange() throws Exception
+    {
+        historicalRoute(true);
+    }
+
+    @Test
+    public void historicalBuyAfterPortfolioChange() throws Exception
+    {
+        historicalRoute(false);
+    }
+
+    private void historicalRoute(boolean changeAccount) throws Exception
+    {
+        reset();
+        generatedBuy(6);
+        var future = new Portfolio("Future");
+        future.setReferenceAccount(account(0));
+        client.addPortfolio(future);
+        var plan = client.getPlans().get(0);
+        if (changeAccount)
+            plan.setAccount(account(1));
+        else
+            plan.setPortfolio(future);
+        reopen();
+        String xml = DATE_ONLY.formatted(6, "91").replace("buySell=", "tradeTime=\"132000\" buySell=");
+        importXml(xml, 1);
+        reopen();
+        importXml(xml, 0);
+        balances(1, 1, 0);
+        owns(0, TX, true);
+        var booking = portfolio().getTransactions().get(0);
+        assertEquals(LocalDateTime.of(2025, 1, 6, 13, 20), booking.getDateTime());
+        String other = xml.replace("transactionID=\"91\"", "transactionID=\"92\"");
+        importXml(xml + other, 1);
+        reopen();
+        importXml(other + xml, 0);
+        balances(2, 2, 0);
+        owns(0, TX, true);
+        owns(1, "Transaction-ID: 92", true);
+        assertTrue(client.getPortfolios().get(1).getTransactions().isEmpty());
+        assertEquals(account(changeAccount ? 1 : 0), client.getPlans().get(0).getAccount());
+        assertEquals(client.getPortfolios().get(changeAccount ? 0 : 1), client.getPlans().get(0).getPortfolio());
+    }
+
+    @Test
+    public void rejectsConflictingHistoricalOwnersBeforeMutation() throws Exception
+    {
+        reset();
+        generatedBuy(6);
+        var future = new Portfolio("Future");
+        future.setReferenceAccount(account(0));
+        client.addPortfolio(future);
+        var plan = client.getPlans().get(0);
+        plan.setAccount(account(1));
+        plan.setPortfolio(future);
+        reopen();
+        String xml = DATE_ONLY.formatted(6, "91").replace("buySell=", "tradeTime=\"132000\" buySell=");
+        assertFalse(importXml(xml, portfolio(), account(1)).getErrors().isEmpty());
+        assertFalse(importXml(xml, client.getPortfolios().get(1), account(0)).getErrors().isEmpty());
+        reopen();
+        balances(1, 1, 0);
+        owns(0, TX, false);
+        assertTrue(client.getPortfolios().get(1).getTransactions().isEmpty());
+    }
 
     @Test
     public void historicalBuyStillMatchesAfterPlanChangesSecurity() throws Exception

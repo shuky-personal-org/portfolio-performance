@@ -1,5 +1,6 @@
 package name.abuchen.portfolio.ui.api.service;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
 import java.util.HashMap;
@@ -21,6 +22,8 @@ import name.abuchen.portfolio.model.Client;
 import name.abuchen.portfolio.model.Portfolio;
 import name.abuchen.portfolio.model.PortfolioTransaction;
 import name.abuchen.portfolio.model.PortfolioTransaction.Type;
+import name.abuchen.portfolio.model.Transaction.Unit;
+import name.abuchen.portfolio.money.Money;
 
 /** The interactive duplicate warning matches every same-day fill. An unattended
  * import must instead consume existing executions one for one. */
@@ -38,6 +41,7 @@ final class CanaryDuplicates extends DetectDuplicatesAction
     private final Set<Set<String>> ambiguous = new HashSet<>();
     private final Map<BuySellEntry, Set<PortfolioTransaction>> candidatesByEntry = new HashMap<>();
     private final Set<PortfolioTransaction> generated = new HashSet<>();
+    private final Set<PortfolioTransaction> planHistory = new HashSet<>();
     private final Set<BuySellEntry> exactMatches = new HashSet<>();
     private final Portfolio portfolio;
     private final Map<BuySellEntry, PortfolioTransaction> planMatches = new HashMap<>();
@@ -58,6 +62,17 @@ final class CanaryDuplicates extends DetectDuplicatesAction
             bookedIds.put(booked, keys);
             join(keys);
         }
+        // A plan's settings describe future purchases. Keep historical owners visible
+        // even when a broadcast mistakenly targets the new destination.
+        for (var plan : client.getPlans())
+            for (var transaction : plan.getTransactions())
+                if (transaction instanceof PortfolioTransaction booking && planHistory.add(booking)
+                                && !bookedIds.containsKey(booking))
+                {
+                    var ids = identifiers(booking);
+                    bookedIds.put(booking, ids);
+                    join(ids);
+                }
         for (var item : items)
             if (item.getSubject() instanceof BuySellEntry entry)
                 join(identifiers(entry.getPortfolioTransaction()));
@@ -118,8 +133,18 @@ final class CanaryDuplicates extends DetectDuplicatesAction
             var owner = owners.get(ids);
             if (owner != null)
             {
-                if (!target(trade, owner, account) || !sameFill(trade, owner))
+                if (!target(trade, owner, account) || !sameFill(trade, owner)
+                                || (planHistory.contains(owner) && !ownedByTarget(owner, account)))
                     return conflict();
+                var earlier = pending.putIfAbsent(ids, entry);
+                if (earlier != null)
+                    return sameUnits(trade, earlier.getPortfolioTransaction()) ? duplicate() : conflict();
+                if (planHistory.contains(owner) && !sameUnits(trade, owner))
+                {
+                    entry.setSource(source(trade, ids, true));
+                    planMatches.put(entry, owner);
+                    return Status.OK_STATUS;
+                }
                 if (!bookedIds.get(owner).containsAll(ids))
                     learned.put(owner, ids);
                 return duplicate();
@@ -135,7 +160,7 @@ final class CanaryDuplicates extends DetectDuplicatesAction
                 var other = previous.getValue().getPortfolioTransaction();
                 boolean same = trade.getType() == other.getType() && sameFill(trade, other);
                 if (ids.equals(previous.getKey()))
-                    return same ? duplicate() : conflict();
+                    return same && sameUnits(trade, other) ? duplicate() : conflict();
                 if (same && incomparable(ids, previous.getKey()))
                     return conflict();
             }
@@ -145,7 +170,9 @@ final class CanaryDuplicates extends DetectDuplicatesAction
 
         // If a plan can also own this execution, choosing an ordinary exact match
         // locally could hide either a unique full assignment or a tie.
-        var candidates = planCandidates(trade, account);
+        var candidates = new HashSet<PortfolioTransaction>();
+        if (!collectPlanCandidates(trade, account, candidates))
+            return conflict();
         for (var booked : portfolio.getTransactions())
         {
             if (target(trade, booked, account) && !consumed.contains(booked)
@@ -168,29 +195,38 @@ final class CanaryDuplicates extends DetectDuplicatesAction
         return Status.OK_STATUS;
     }
 
-    private Set<PortfolioTransaction> planCandidates(PortfolioTransaction trade, Account account)
+    private boolean collectPlanCandidates(PortfolioTransaction trade, Account account, Set<PortfolioTransaction> candidates)
     {
         if (trade.getType() != Type.BUY)
-            return Set.of();
+            return true;
 
-        var candidates = new HashSet<PortfolioTransaction>();
-        for (var plan : client.getPlans())
+        for (var booked : planHistory)
         {
-            // Plans can change security. The tolerance check compares the actual historical holding.
-            if (plan.getPortfolio() != portfolio || plan.getAccount() != (delivery ? null : account))
+            if (reconciled(booked) || !bookedIds.get(booked).isEmpty() || consumed.contains(booked)
+                            || (booked.getType() != Type.BUY && booked.getType() != Type.DELIVERY_INBOUND)
+                            || findInvestmentPlanTransaction(trade, List.of(booked)) == null)
                 continue;
-            for (var candidate : plan.getTransactions())
-            {
-                if (candidate instanceof PortfolioTransaction booked && eligiblePlanBooking(booked, account)
-                                && bookedIds.containsKey(booked) && bookedIds.get(booked).isEmpty()
-                                && !consumed.contains(booked) && findInvestmentPlanTransaction(trade, List.of(booked)) != null)
-                {
-                    generated.add(booked);
-                    candidates.add(booked);
-                }
-            }
+            if (!target(trade, booked, account) || !ownedByTarget(booked, account))
+                return false;
+            generated.add(booked);
+            candidates.add(booked);
         }
-        return candidates;
+        return true;
+    }
+
+    private boolean ownedByTarget(PortfolioTransaction booked, Account account)
+    {
+        if (!portfolio.getTransactions().contains(booked) || client.getPortfolios().stream()
+                        .anyMatch(p -> p != portfolio && p.getTransactions().contains(booked)))
+            return false;
+        if (delivery)
+            return booked.getCrossEntry() == null;
+        if (!(booked.getCrossEntry() instanceof BuySellEntry buy) || buy.getPortfolio() != portfolio
+                        || buy.getAccount() != account || buy.getPortfolioTransaction() != booked)
+            return false;
+        var debit = buy.getAccountTransaction();
+        return account.getTransactions().contains(debit) && client.getAccounts().stream()
+                        .noneMatch(a -> a != account && a.getTransactions().contains(debit));
     }
 
     boolean resolvePlans()
@@ -199,7 +235,8 @@ final class CanaryDuplicates extends DetectDuplicatesAction
         if (matches == null)
             return false;
         matches.forEach((entry, booked) -> {
-            if (sameFill(entry.getPortfolioTransaction(), booked))
+            var trade = entry.getPortfolioTransaction();
+            if (sameFill(trade, booked) && (!generated.contains(booked) || sameUnits(trade, booked)))
             {
                 // Keep existing notes, charges and any previously known keys intact.
                 exactMatches.add(entry);
@@ -215,14 +252,26 @@ final class CanaryDuplicates extends DetectDuplicatesAction
         return true;
     }
 
-    private boolean eligiblePlanBooking(PortfolioTransaction booked, Account account)
+    private record FinancialUnit(Unit.Type type, Money amount, Money forex, BigDecimal rate)
     {
-        if (reconciled(booked))
-            return false;
-        if (delivery)
-            return booked.getType() == Type.DELIVERY_INBOUND && booked.getCrossEntry() == null;
-        return booked.getType() == Type.BUY && booked.getCrossEntry() instanceof BuySellEntry buy
-                        && buy.getAccount() == account;
+    }
+
+    private static Map<FinancialUnit, Integer> units(PortfolioTransaction trade)
+    {
+        // Flex emits zero fee/tax placeholders that generated purchases may omit.
+        Map<FinancialUnit, Integer> result = new HashMap<>();
+        trade.getUnits().filter(unit -> unit.getAmount().getAmount() != 0 || unit.getForex() != null).forEach(unit -> {
+            var rate = unit.getExchangeRate();
+            var key = new FinancialUnit(unit.getType(), unit.getAmount(), unit.getForex(),
+                            rate == null ? null : rate.stripTrailingZeros());
+            result.merge(key, 1, Integer::sum);
+        });
+        return result;
+    }
+
+    private static boolean sameUnits(PortfolioTransaction trade, PortfolioTransaction booked)
+    {
+        return units(trade).equals(units(booked));
     }
 
     boolean applyLearnedKeys()
