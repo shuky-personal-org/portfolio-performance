@@ -186,6 +186,15 @@ public class IBFlexStatementExtractor implements Extractor
      */
     public IBFlexStatementExtractor(Client client)
     {
+        this(client, null);
+    }
+
+    private final InputStream pinnedReport;
+
+    /** A single automated target must not receive the combined rows of multiple accounts. */
+    public IBFlexStatementExtractor(Client client, InputStream pinnedReport)
+    {
+        this.pinnedReport = pinnedReport;
         this.client = client;
         allSecurities.addAll(client.getSecurities());
 
@@ -302,6 +311,8 @@ public class IBFlexStatementExtractor implements Extractor
 
             // Process each FlexStatement separately (one per account)
             NodeList statements = doc.getElementsByTagName("FlexStatement");
+            if (pinnedReport != null && statements.getLength() != 1)
+                throw new SAXException("Expected one Flex statement");
             for (int i = 0; i < statements.getLength(); i++)
             {
                 Node node = statements.item(i);
@@ -1729,7 +1740,7 @@ public class IBFlexStatementExtractor implements Extractor
     @Override
     public List<Item> extract(SecurityCache securityCache, Extractor.InputFile inputFile, List<Exception> errors)
     {
-        try (FileInputStream in = new FileInputStream(inputFile.getFile()))
+        try (InputStream in = pinnedReport != null ? pinnedReport : new FileInputStream(inputFile.getFile()))
         {
             List<Item> items = new ArrayList<>();
             for (var result : importActivityStatement(in))

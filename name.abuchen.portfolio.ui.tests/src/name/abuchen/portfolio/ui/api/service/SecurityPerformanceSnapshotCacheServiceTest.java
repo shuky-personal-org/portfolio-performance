@@ -164,10 +164,16 @@ public class SecurityPerformanceSnapshotCacheServiceTest
         var stock = byName(client, "stock");
         var other = byName(client, "other");
 
+        // Reprice an existing quote. Adding the first quote of the day can move the
+        // daily window and require a full rebuild (testDailyNewQuoteMovesTheLastTradingDay).
+        var today = LocalDate.now();
+        service.setClock(clockAt(today));
+        stock.addPrice(new SecurityPrice(today, Values.Quote.factorize(115)));
         var before = service.getSnapshots(portfolioId, client, List.of(stock, other));
         var marketValueBefore = before.allTime().getRecord(stock).orElseThrow().getMarketValue();
 
-        stock.addPrice(new SecurityPrice(LocalDate.now(), Values.Quote.factorize(130)));
+        assertThat(marketValueBefore, is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(8 * 115))));
+        stock.addPrice(new SecurityPrice(today, Values.Quote.factorize(130)));
         service.handlePriceUpdate(portfolioId, List.of(stock.getUUID()));
 
         var refreshed = service.getSnapshots(portfolioId, client, List.of(stock, other));

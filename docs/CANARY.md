@@ -5,30 +5,57 @@
 ## Branches
 
 - **`main`** — the stable fork. Its images are `:latest` and `:<sha>`. Merges to `main` notify investment-ops as `pp-api` / `pp-ui`.
-- **`upstream-sync`** = `main` + upstream fixes (from `portfolio-performance/portfolio`, `master`).
+- **`upstream-sync`** — independent canary with reviewed upstream fixes (from `portfolio-performance/portfolio`, `master`).
 
 ## Rules
 
-1. `main` is merged into `upstream-sync` regularly, so the canary always contains everything stable has.
+1. No automatic sync or sync PRs. Transfer changes between branches only by explicit review.
 2. Upstream commits come into `upstream-sync` as small pull requests. Each PR targets `upstream-sync`, not `main`, and is checked on the canary before it is considered done.
 3. Nothing is merged from `upstream-sync` into `main` as part of this policy. Promotion to `main` is a separate, later decision.
 
-## Automatic sync (`main` → `upstream-sync`)
+## Live Flex notifications (R14)
 
-`.github/workflows/sync-upstream-sync.yml` runs on every push to `main` (and on manual dispatch). It merges `main` into `upstream-sync` with a merge commit.
+Off by default. Only the passive headless `pp-api-canary` should opt in. In a separate ops change keep
+`PP_BACKGROUND_JOBS=off`, `REDIS_ENABLED=true`, the independent writable Canary portfolio volume and
+`FLEX_REPORTS_DIR=/app/out/flex` (shared read-only mount). Set **both** `PP_CANARY_FLEX_IMPORT=true` and
+`FLEX_IMPORT_VIA_REDIS=true`. Remove the opt-in or restore `FLEX_IMPORT_VIA_REDIS=false` to stop it on
+restart. Do not enable the scheduled jobs. Desktop and scenario backends (`PP_SCENARIOS_COMMIT`) do not
+use this exception. Active Stable retains its existing listener policy. The old fallback image stays passive.
+There is no portfolio seeding on startup or deployment; any refresh from Stable is explicitly manual.
 
-- **Clean merge:** pushed to `upstream-sync`. The workflow then starts the canary build itself (`gh workflow run build-and-push-api.yml --ref upstream-sync`), because a push made with `GITHUB_TOKEN` does not trigger other workflows. The build's deploy re-seeds the canary's data copy.
-- **Conflict:** nothing is pushed. The workflow opens or updates a PR from `main` into `upstream-sync` that lists the conflicting files, and the job fails. Resolve locally (`git checkout upstream-sync && git merge origin/main`, fix, push), then close the PR.
-- **Push rejected:** GitHub refuses `GITHUB_TOKEN` pushes that create or change files under `.github/workflows/` (the permission cannot be granted). When a merge touches workflow files, the push fails; the workflow then opens the same PR (`main` → `upstream-sync`) and the job fails. Merge that PR with a merge commit (not squash); a person's push triggers the canary build normally.
-- **First run:** `docs/CANARY.md` was added separately on `main` and `upstream-sync`, so the first sync is expected to conflict on that file (add/add). Resolve it once, keeping the `main` version; later syncs are clean.
-- **Already up to date:** no-op. No push, no build.
-- Stable is never touched by the sync.
+`tws_api`'s `FlexExportScheduler` calls `FlexLogic.generate_flex_report`, then publishes
+`flex_import_ready` on `flex:import_ready`. `RedisPubSub._with_instance` supplies `tws_instance_id`.
+Canary reads only the notified `relative_path` (`<portfolio_id>/flex_report_<portfolio_id>_<query>_<timestamp>.xml`),
+not the producer's `file_path`. One statement only: the event supplies a single mapping, not per-IB-account
+routing. The producer is trusted to bind the query to the correct IB account; there is no independent IB
+account ID in the event. The API must already have the matching portfolio open (including unlocking it if
+encrypted). The instance matcher always runs, including its existing primary/default compatibility rule.
+The `import_config` portfolio UUIDs and both currency-to-account maps must resolve locally. Invalid entries
+or missing currencies abort before insertion. Only the cached file is saved, under its normal atomic save lock.
 
-**Token:** none needed beyond the default `GITHUB_TOKEN` (`permissions: contents: write, actions: write`, plus `pull-requests: write` for the conflict PR; creating that PR also needs the repo setting "Allow GitHub Actions to create pull requests"). `workflow_dispatch` is the documented exception that `GITHUB_TOKEN` may trigger. If `upstream-sync` has branch protection, `github-actions[bot]` must be allowed to push to it. The image-published dispatch to investment-ops keeps using `OPSPROD_DISPATCH_TOKEN`.
+`Canary Flex: SAVED` means the save completed; `METADATA_SAVED` means an overlap supplied additional execution IDs or confirmed a later report timestamp without adding trades;
+`NOTHING_NEW` means no new items or keys were selected. Manual and live imports share the same per-file
+lock while enabled.
+Trade executions reserve matches on either IB trade or transaction ID (opaque source keys independent of notes) before one-to-one
+matching by fill when IDs are absent. Matches must have the intended booking type and, for cash
+trades, the mapped cash account. Otherwise-identical fills with only incomparable IDs (trade vs transaction)
+fail validation until a report links them. A link to multiple existing bookings also fails validation;
+no bookings are merged or rewritten automatically. Generated plan purchases reconcile only in the mapped portfolio and cash account.
+Across a report, maximize the number of one-to-one plan matches first, then prefer same-day executions.
+If multiple assignments still tie, validation fails before any booking is changed.
+Canary records the producer filename timestamp (`YYYYMMDD_HHMMSS`) on reconciled plan bookings.
+Conflicting charges require a strictly newer report; stale, tied or missing timestamps fail validation.
+When note import is off, charge-only revisions leave the original annotations intact. Without IDs, equally sized sets of indistinguishable fills cannot be
+distinguished from repeats. Other bookings use the existing duplicate checks. `TARGET_UNAVAILABLE`,
+`INSTANCE_MISMATCH`, invalid mapping/report and validation outcomes mean skipped. For `IMPORT_OR_SAVE_FAILED`,
+inspect the Canary file and in-memory state before further edits; a failed save may leave unsaved changes.
+Redis Pub/Sub has **no replay**: disconnected, uncached or skipped events are missed. No scan, backfill,
+download, republish or acknowledgement. Open the portfolio in Canary before the next scheduled report;
+review any gap manually rather than re-sending an event to both subscribers.
 
 ## Images and deployment
 
-Pushes to `upstream-sync` and `workflow_dispatch` runs on ref `upstream-sync` (how the sync starts the build) behave identically, because `.github/workflows/build-and-push-api.yml` only checks `github.ref`. Either one does the following:
+Pushes to `upstream-sync` and `workflow_dispatch` runs on ref `upstream-sync` behave identically, because `.github/workflows/build-and-push-api.yml` only checks `github.ref`. Either one does the following:
 
 - push `ghcr.io/shuky-personal-org/portfolio-performance:canary` and `:canary-<sha>`;
 - never touch `:latest` or `:<sha>` for stable;
