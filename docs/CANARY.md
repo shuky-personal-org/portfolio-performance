@@ -27,9 +27,9 @@ All tags use `ghcr.io/shuky-personal-org/portfolio-performance`. Test workflows 
 
 ## Retired sync workflow and promotion guard
 
-`sync-upstream-sync.yml` is deleted on `main` by INT-444. At review time the identical old file still exists on `upstream-sync`: its push trigger matches only `main`, but its `workflow_dispatch` has no ref guard and explicitly fetches and merges `origin/main` into `upstream-sync`. Deleting it on the default branch alone is not a sufficient retirement policy (old refs and manual dispatch/re-runs must not be relied on for safety).
+`sync-upstream-sync.yml` is deleted on both `main` and `upstream-sync`: `main` by INT-444, and `upstream-sync` by b6fcbff22 (INT-446). Its `workflow_dispatch` had no ref guard and explicitly fetched and merged `origin/main` into `upstream-sync`, so deletion on both branches is required; old refs and manual dispatch/re-runs must not be relied on for safety. A promotion PR must not add it back.
 
-The registered workflow (ID `455350830`) was disabled repository-wide for INT-444; keep it disabled. Do not manually dispatch or re-run historical sync jobs. Do not merge an old sync PR. Before any promotion, inspect the **resulting tree** of the promotion PR and ensure `.github/workflows/sync-upstream-sync.yml` remains absent (including when resolving conflicts or replacing files from canary). Review all workflow changes for cross-branch writes or dispatches; do not re-enable the retired workflow. Remove the residual file on `upstream-sync` in a future explicit reviewed canary PR, outside the old-stable fallback window, since a push there legitimately starts a canary build.
+The registered workflow (ID `455350830`) was disabled repository-wide for INT-444; keep it disabled. Do not manually dispatch or re-run historical sync jobs. Do not merge an old sync PR. Before any promotion, inspect the **resulting tree** of the promotion PR and ensure `.github/workflows/sync-upstream-sync.yml` remains absent (including when resolving conflicts or replacing files from canary). Review all workflow changes for cross-branch writes or dispatches; do not re-enable the retired workflow.
 
 ### Verify the retirement on the main push
 
