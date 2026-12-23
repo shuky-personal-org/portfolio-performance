@@ -229,6 +229,8 @@ public class Messages extends NLS
     public static String LabelTradeCalendarTSX;
     public static String LabelTradeCalendarUseDefault;
     public static String LabelTradeCalendarVSE;
+    public static String LabelTradeGroupingCombined;
+    public static String LabelTradeGroupingPerLot;
     public static String LabelTrailTransferFromXtoY;
     public static String LabelTrailWithoutTaxesAndFees;
     public static String LabelTrailXofYShares;
@@ -262,6 +264,7 @@ public class Messages extends NLS
     public static String MsgErrorBaseAndTermCurrencyAreEqualWithInvalidExchangeRate;
     public static String MsgErrorCannotConvertToRequestedCurrency;
     public static String MsgErrorCannotRetrieveExchangeRateForCurrency;
+    public static String MsgErrorCashDividendCorrectionUnmatched;
     public static String MsgErrorDecrypting;
     public static String MsgErrorDownloadECBStatisticalDataWarehouse;
     public static String MsgErrorDownloadEurostatHICP;

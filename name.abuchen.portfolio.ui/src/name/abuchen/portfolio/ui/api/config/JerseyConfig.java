@@ -11,6 +11,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 
 import name.abuchen.portfolio.ui.api.controller.AccountsController;
+import name.abuchen.portfolio.ui.api.controller.CrossCheckController;
 import name.abuchen.portfolio.ui.api.controller.DashboardController;
 import name.abuchen.portfolio.ui.api.controller.EarningController;
 import name.abuchen.portfolio.ui.api.controller.HelloWorldController;
@@ -76,6 +77,9 @@ public class JerseyConfig extends ResourceConfig {
         register(TransactionsController.class);
         register(TaxonomiesController.class);
         register(FlexImportController.class);
+
+        // admin/debug cross-check (EP-11 R11); answers 404 unless PP_CROSSCHECK is on
+        register(CrossCheckController.class);
         
         // Disable Bean Validation to avoid javax.validation dependency in OSGi
         property(ServerProperties.BV_FEATURE_DISABLE, true);

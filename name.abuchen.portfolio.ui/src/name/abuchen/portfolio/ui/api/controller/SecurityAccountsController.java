@@ -224,7 +224,7 @@ public class SecurityAccountsController extends BaseController {
             
             while (!currentDate.isAfter(end)) {
                 PortfolioSnapshot snapshot = PortfolioSnapshot.create(portfolio, converter, currentDate);
-                Money marketValue = snapshot.getValue();
+                Money marketValue = marketValue(snapshot);
                 
                 // Convert to double value
                 double value = marketValue.getAmount() / Values.Amount.divider();
@@ -259,6 +259,23 @@ public class SecurityAccountsController extends BaseController {
         }
     }
     
+    /**
+     * Market value of one securities account on its snapshot's date, by the
+     * same rule as the client total ({@code ClientSnapshot#getMonetaryAssets}
+     * via {@code PortfolioSnapshot#getValue}): a position with shares &lt;= 0
+     * has no market value. INT-424 reverted INT-422 (G-F6), which valued
+     * shorts as a negative amount here only: on the real portfolio the
+     * accounts then summed 428k below the client total. The fork's
+     * short-selling model books a short sale's proceeds as a realized gain
+     * and values the open short at 0 everywhere (PortfolioSnapshot#getValue,
+     * SecurityPosition#calculateValue, ClientSnapshotIterator, the capital
+     * gains end values), so the accounts follow it. Upstream values shorts as
+     * a negative amount on all those paths (see docs/CORNER-CASES.md G-F6).
+     */
+    public static Money marketValue(PortfolioSnapshot snapshot) {
+        return snapshot.getValue();
+    }
+
     /**
      * Create a new security account.
      * TODO: Implement security account creation
@@ -483,7 +500,8 @@ public class SecurityAccountsController extends BaseController {
         // Calculate current value (already in base currency)
         try {
             PortfolioSnapshot snapshot = PortfolioSnapshot.create(portfolio, converter, today);
-            Money value = snapshot.getValue();
+            // the same rule as /values and the client total (INT-424)
+            Money value = marketValue(snapshot);
             // Convert from internal representation (multiplied by 100) to decimal
             dto.setCurrentValue(value.getAmount() / 100.0);
         } catch (Exception e) {

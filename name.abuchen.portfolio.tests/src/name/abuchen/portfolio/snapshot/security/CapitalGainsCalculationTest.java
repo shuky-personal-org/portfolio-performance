@@ -15,6 +15,7 @@ import name.abuchen.portfolio.junit.SecurityBuilder;
 import name.abuchen.portfolio.junit.TestCurrencyConverter;
 import name.abuchen.portfolio.model.Account;
 import name.abuchen.portfolio.model.Client;
+import name.abuchen.portfolio.model.CostMethod;
 import name.abuchen.portfolio.model.Portfolio;
 import name.abuchen.portfolio.model.PortfolioTransferEntry;
 import name.abuchen.portfolio.model.Security;
@@ -54,19 +55,15 @@ public class CapitalGainsCalculationTest
         transfer.insert();
 
         var interval = Interval.of(LocalDate.parse("2020-12-31"), LocalDate.parse("2021-01-31"));
-        SecurityPerformanceSnapshot snapshot = SecurityPerformanceSnapshot.create(client, new TestCurrencyConverter(),
-                        interval);
+        LazySecurityPerformanceSnapshot snapshot = LazySecurityPerformanceSnapshot.create(client,
+                        new TestCurrencyConverter(), interval);
 
-        new SecurityPerformanceSnapshotComparator(snapshot,
-                        LazySecurityPerformanceSnapshot.create(client, new TestCurrencyConverter(), interval))
-                                        .compare();
-
-        SecurityPerformanceRecord record = snapshot.getRecord(security).orElseThrow(IllegalArgumentException::new);
+        LazySecurityPerformanceRecord record = snapshot.getRecord(security).orElseThrow(IllegalArgumentException::new);
 
         Money eur100 = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(100));
-        assertThat(record.getCapitalGainsOnHoldings(), is(eur100));
+        assertThat(record.getCapitalGainsOnHoldings(CostMethod.FIFO), is(eur100));
 
-        CapitalGainsRecord unrealizedCapitalGains = record.getUnrealizedCapitalGains();
+        CapitalGainsRecord unrealizedCapitalGains = record.getUnrealizedCapitalGains(CostMethod.FIFO);
         assertThat(unrealizedCapitalGains.getCapitalGains(), is(eur100));
         assertThat(unrealizedCapitalGains.getCapitalGainsTrail().getValue(), is(eur100));
 
@@ -88,31 +85,31 @@ public class CapitalGainsCalculationTest
                         .addTo(client);
 
         var interval = Interval.of(LocalDate.parse("2009-12-31"), LocalDate.parse("2021-01-31"));
-        SecurityPerformanceSnapshot snapshot = SecurityPerformanceSnapshot.create(client, new TestCurrencyConverter(),
-                        interval);
-        SecurityPerformanceRecord record = snapshot.getRecord(security).orElseThrow(IllegalArgumentException::new);
+        LazySecurityPerformanceSnapshot snapshot = LazySecurityPerformanceSnapshot.create(client,
+                        new TestCurrencyConverter(), interval);
+        LazySecurityPerformanceRecord record = snapshot.getRecord(security).orElseThrow(IllegalArgumentException::new);
 
         // expected Realized Gains for FIFO :
         // 531.5 - 3149.20 * 15/109 = 98,1238532110092
         Money expectedGains = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(98.12));
-        CapitalGainsRecord realizedCapitalGains = record.getRealizedCapitalGains();
+        CapitalGainsRecord realizedCapitalGains = record.getRealizedCapitalGains(CostMethod.FIFO);
         assertThat(realizedCapitalGains.getCapitalGains(), is(expectedGains));
 
         // expected Realized Gains for moving average is identical because it is
         // only one buy
-        CapitalGainsRecord realizedCapitalGainsMovingAvg = record.getRealizedCapitalGainsMovingAvg();
+        CapitalGainsRecord realizedCapitalGainsMovingAvg = record.getRealizedCapitalGains(CostMethod.MOVING_AVERAGE);
         assertThat(realizedCapitalGainsMovingAvg.getCapitalGains(), is(expectedGains));
 
         // expected Unrealized Gains for FIFO :
         // 100 * 178 - [3149.2 * (109-15) / 109 + 1684.92 + 959.3] =
         // 12439,956146789
         Money expectedUnrealizedGains = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(12439.96));
-        CapitalGainsRecord unRealizedCapitalGains = record.getUnrealizedCapitalGains();
+        CapitalGainsRecord unRealizedCapitalGains = record.getUnrealizedCapitalGains(CostMethod.FIFO);
         assertThat(unRealizedCapitalGains.getCapitalGains(), is(expectedUnrealizedGains));
 
         // expected Unrealized Gains for moving average is identical because it
         // is only one buy
-        CapitalGainsRecord unRealizedCapitalGainsMovingAvg = record.getUnrealizedCapitalGainsMovingAvg();
+        CapitalGainsRecord unRealizedCapitalGainsMovingAvg = record.getUnrealizedCapitalGains(CostMethod.MOVING_AVERAGE);
         assertThat(unRealizedCapitalGainsMovingAvg.getCapitalGains(), is(expectedUnrealizedGains));
 
     }
@@ -131,33 +128,33 @@ public class CapitalGainsCalculationTest
                         .addTo(client);
 
         var interval = Interval.of(LocalDate.parse("2009-12-31"), LocalDate.parse("2021-01-31"));
-        SecurityPerformanceSnapshot snapshot = SecurityPerformanceSnapshot.create(client, new TestCurrencyConverter(),
-                        interval);
-        SecurityPerformanceRecord record = snapshot.getRecord(security).orElseThrow(IllegalArgumentException::new);
+        LazySecurityPerformanceSnapshot snapshot = LazySecurityPerformanceSnapshot.create(client,
+                        new TestCurrencyConverter(), interval);
+        LazySecurityPerformanceRecord record = snapshot.getRecord(security).orElseThrow(IllegalArgumentException::new);
 
         // expected Realized Gains for FIFO :
         // 531.5 - 3149.20 * 15/109 = 98,1238532110092
         Money expectedGains = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(98.12));
-        CapitalGainsRecord realizedCapitalGains = record.getRealizedCapitalGains();
+        CapitalGainsRecord realizedCapitalGains = record.getRealizedCapitalGains(CostMethod.FIFO);
         assertThat(realizedCapitalGains.getCapitalGains(), is(expectedGains));
 
         // expected Realized Gains for Moving average
         // 531.5 - (3149.20 + 1684.92) * 15/(109 + 52) = 81,116149068323
         Money expectedGainsMovingAvg = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(81.12));
-        CapitalGainsRecord realizedCapitalGainsMovingAvg = record.getRealizedCapitalGainsMovingAvg();
+        CapitalGainsRecord realizedCapitalGainsMovingAvg = record.getRealizedCapitalGains(CostMethod.MOVING_AVERAGE);
         assertThat(realizedCapitalGainsMovingAvg.getCapitalGains(), is(expectedGainsMovingAvg));
 
         // expected Unrealized Gains for FIFO :
         // 146 * 100 - [3149,20 + 1684,92 - (3149,20 * 15/109)] =
         // 10199,256146789
         Money expectedUnrealizedGains = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(10199.26));
-        CapitalGainsRecord unRealizedCapitalGainsFiFO = record.getUnrealizedCapitalGains();
+        CapitalGainsRecord unRealizedCapitalGainsFiFO = record.getUnrealizedCapitalGains(CostMethod.FIFO);
         assertThat(unRealizedCapitalGainsFiFO.getCapitalGains(), is(expectedUnrealizedGains));
 
         // expected Unrealized Gains for Moving average
         // 146 * 100 - (3149.20 + 1684.92) * 146 / (109 + 52) = 10216,2638509317
         Money expectedUnrealizedGainsMovingAvg = Money.of(CurrencyUnit.EUR, Values.Amount.factorize(10216.26));
-        CapitalGainsRecord unRealizedCapitalGainsMovingAvg = record.getUnrealizedCapitalGainsMovingAvg();
+        CapitalGainsRecord unRealizedCapitalGainsMovingAvg = record.getUnrealizedCapitalGains(CostMethod.MOVING_AVERAGE);
         assertThat(unRealizedCapitalGainsMovingAvg.getCapitalGains(), is(expectedUnrealizedGainsMovingAvg));
     }
 
@@ -199,12 +196,12 @@ public class CapitalGainsCalculationTest
                         ).addTo(client);
 
         var interval = Interval.of(LocalDate.parse("2023-12-31"), LocalDate.parse("2024-12-31"));
-        SecurityPerformanceSnapshot snapshot = SecurityPerformanceSnapshot.create(client, new TestCurrencyConverter(),
-                        interval);
-        SecurityPerformanceRecord record = snapshot.getRecord(security).orElseThrow(IllegalArgumentException::new);
+        LazySecurityPerformanceSnapshot snapshot = LazySecurityPerformanceSnapshot.create(client,
+                        new TestCurrencyConverter(), interval);
+        LazySecurityPerformanceRecord record = snapshot.getRecord(security).orElseThrow(IllegalArgumentException::new);
 
         // FIFO
-        var usingFIFO = record.getRealizedCapitalGains();
+        var usingFIFO = record.getRealizedCapitalGains(CostMethod.FIFO);
 
         // expected realized gains for FIFO
         // [revenue in EUR] - [partial cost of first buy]
@@ -213,7 +210,7 @@ public class CapitalGainsCalculationTest
                         is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(830))));
 
         // moving average
-        var usingMovingAverage = record.getRealizedCapitalGainsMovingAvg();
+        var usingMovingAverage = record.getRealizedCapitalGains(CostMethod.MOVING_AVERAGE);
 
         // expected realized gains
         // [revenue in EUR] - [average costs of first and second buy]
@@ -229,7 +226,7 @@ public class CapitalGainsCalculationTest
                         is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(-3.33))));
 
         // moving average for unrealized gains
-        var realizedUsingMovingAverage = record.getUnrealizedCapitalGainsMovingAvg();
+        var realizedUsingMovingAverage = record.getUnrealizedCapitalGains(CostMethod.MOVING_AVERAGE);
 
         // expected realized gains
         // [current valuation in EUR] - [average costs of first and second buy]
@@ -245,5 +242,76 @@ public class CapitalGainsCalculationTest
         assertThat(realizedUsingMovingAverage.getForexCaptialGains(),
                         is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(-97.54))));
 
+    }
+
+    /**
+     * Same portfolio as {@link #testFifoBuySellTransactions3()} but reported in
+     * the security's currency (USD) rather than the transaction/account currency
+     * (EUR). In that case the FIFO lot basis must be the {@code GROSS_VALUE}
+     * unit's forex amount (the rate recorded on the transaction) rather than the
+     * historic day rate published by the exchange-rate provider, matching the
+     * moving-average sibling and {@code CostCalculation}. See
+     * https://github.com/portfolio-performance/portfolio/issues/5908
+     */
+    @Test
+    public void testFifoBuySellTransactions3ReportedInSecurityCurrency()
+    {
+        var client = new Client();
+        client.setBaseCurrency(CurrencyUnit.EUR);
+
+        var security = new SecurityBuilder(CurrencyUnit.USD) //
+                        .addPrice("2025-01-01", Values.Quote.factorize(80)) //
+                        .addTo(client);
+
+        var account = new AccountBuilder(CurrencyUnit.EUR) //
+                        .addTo(client);
+
+        new PortfolioBuilder(account) //
+                        .inbound_delivery(security, "2024-01-01", Values.Share.factorize(100),
+                                        new Transaction.Unit(Transaction.Unit.Type.GROSS_VALUE,
+                                                        Money.of(CurrencyUnit.EUR, Values.Amount.factorize(4500)),
+                                                        Money.of(CurrencyUnit.USD, Values.Amount.factorize(5000)),
+                                                        BigDecimal.valueOf(0.90)) //
+                        )
+                        .inbound_delivery(security, "2024-02-01", Values.Share.factorize(50),
+                                        new Transaction.Unit(Transaction.Unit.Type.GROSS_VALUE,
+                                                        Money.of(CurrencyUnit.EUR, Values.Amount.factorize(2550)),
+                                                        Money.of(CurrencyUnit.USD, Values.Amount.factorize(3000)),
+                                                        BigDecimal.valueOf(0.85)) //
+                        )
+                        .outbound_delivery(security, "2024-03-01", Values.Share.factorize(50),
+                                        new Transaction.Unit(Transaction.Unit.Type.GROSS_VALUE,
+                                                        Money.of(CurrencyUnit.EUR, Values.Amount.factorize(3080)),
+                                                        Money.of(CurrencyUnit.USD, Values.Amount.factorize(3500)),
+                                                        BigDecimal.valueOf(0.88)) //
+                        ).addTo(client);
+
+        var interval = Interval.of(LocalDate.parse("2023-12-31"), LocalDate.parse("2024-12-31"));
+        LazySecurityPerformanceSnapshot snapshot = LazySecurityPerformanceSnapshot.create(client,
+                        new TestCurrencyConverter(CurrencyUnit.USD), interval);
+        LazySecurityPerformanceRecord record = snapshot.getRecord(security).orElseThrow(IllegalArgumentException::new);
+
+        // realized gains reported in USD
+        // [revenue in USD] - [partial cost of first buy in USD]
+        // the basis must be the GROSS_VALUE unit's forex amount (USD 5000), not
+        // the historic conversion of EUR 4500
+        // 3500 - (50/100) * 5000 = 1000
+        var realizedFifo = record.getRealizedCapitalGains(CostMethod.FIFO);
+        assertThat(realizedFifo.getCapitalGains(), //
+                        is(Money.of(CurrencyUnit.USD, Values.Amount.factorize(1000))));
+
+        // no currency gains when reporting in the security's own currency
+        assertThat(realizedFifo.getForexCaptialGains(), //
+                        is(Money.of(CurrencyUnit.USD, Values.Amount.factorize(0))));
+
+        // unrealized gains reported in USD
+        // [current valuation in USD] - [remaining basis of both buys in USD]
+        // 100 * 80 - ((50/100) * 5000 + 3000) = 8000 - 5500 = 2500
+        var unrealizedFifo = record.getUnrealizedCapitalGains(CostMethod.FIFO);
+        assertThat(unrealizedFifo.getCapitalGains(), //
+                        is(Money.of(CurrencyUnit.USD, Values.Amount.factorize(2500))));
+
+        assertThat(unrealizedFifo.getForexCaptialGains(), //
+                        is(Money.of(CurrencyUnit.USD, Values.Amount.factorize(0))));
     }
 }

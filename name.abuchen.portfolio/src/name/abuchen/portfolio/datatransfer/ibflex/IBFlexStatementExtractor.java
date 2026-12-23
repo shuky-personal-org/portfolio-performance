@@ -10,6 +10,13 @@ import java.math.RoundingMode;
 import java.text.MessageFormat;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeFormatterBuilder;
+import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoField;
+import java.time.temporal.TemporalAccessor;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
@@ -17,6 +24,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -39,10 +47,12 @@ import name.abuchen.portfolio.Messages;
 import name.abuchen.portfolio.datatransfer.Extractor;
 import name.abuchen.portfolio.datatransfer.ExtractorUtils;
 import name.abuchen.portfolio.datatransfer.SecurityCache;
+import name.abuchen.portfolio.model.Account;
 import name.abuchen.portfolio.model.AccountTransaction;
 import name.abuchen.portfolio.model.AccountTransferEntry;
 import name.abuchen.portfolio.model.BuySellEntry;
 import name.abuchen.portfolio.model.Client;
+import name.abuchen.portfolio.model.Portfolio;
 import name.abuchen.portfolio.model.PortfolioTransaction;
 import name.abuchen.portfolio.model.Security;
 import name.abuchen.portfolio.model.Transaction;
@@ -84,6 +94,90 @@ public class IBFlexStatementExtractor implements Extractor
     // Map to store exchange mappings from Interactive Broker to Yahoo
     private Map<String, String> exchanges = new HashMap<>();
 
+    // Supported date formats (from IB Flex Query configuration):
+    // - yyyyMMdd, yyyy-MM-dd, MM/dd/yyyy, MM/dd/yy, dd/MM/yyyy, dd/MM/yy,
+    // dd-MMM-yy
+    //
+    // Supported time formats:
+    // - HHmmss, HH:mm:ss, HHmmss zzz (with timezone), HH:mm:ss zzz (with
+    // timezone)
+    //
+    // Date and time are separated by semicolon. Time and timezone are optional.
+    private static final DateTimeFormatter[] DATE_TIME_FORMATTER = { //
+                    // Compact format: yyyyMMdd with optional time and timezone
+                    createFormatter("yyyyMMdd[;HHmmss][ z]"), //
+                    createFormatter("yyyyMMdd[;HH:mm:ss][ z]"), //
+
+                    // ISO format (comma+space separator for backward compat
+                    // with CorporateAction)
+                    createFormatter("yyyy-MM-dd[, HH:mm:ss][ z]"), //
+                    createFormatter("yyyy-MM-dd[;HHmmss][ z]"), //
+                    createFormatter("yyyy-MM-dd[;HH:mm:ss][ z]"), //
+
+                    // US format MM/dd/yyyy (4-digit year first to avoid
+                    // ambiguity)
+                    createFormatter("MM/dd/yyyy[;HHmmss][ z]"), //
+                    createFormatter("MM/dd/yyyy[;HH:mm:ss][ z]"), //
+
+                    // US format MM/dd/yy (2-digit year)
+                    createFormatter("MM/dd/yy[;HHmmss][ z]"), //
+                    createFormatter("MM/dd/yy[;HH:mm:ss][ z]"), //
+
+                    // European format dd/MM/yyyy (4-digit year first)
+                    createFormatter("dd/MM/yyyy[;HHmmss][ z]"), //
+                    createFormatter("dd/MM/yyyy[;HH:mm:ss][ z]"), //
+
+                    // European format dd/MM/yy (2-digit year)
+                    createFormatter("dd/MM/yy[;HHmmss][ z]"), //
+                    createFormatter("dd/MM/yy[;HH:mm:ss][ z]"), //
+
+                    // Month abbreviation format dd-MMM-yy (e.g., 15-Jan-24)
+                    createFormatter("dd-MMM-yy[;HHmmss][ z]"), //
+                    createFormatter("dd-MMM-yy[;HH:mm:ss][ z]"), //
+    };
+
+    private static DateTimeFormatter createFormatter(String pattern)
+    {
+        return new DateTimeFormatterBuilder() //
+                        .appendPattern(pattern) //
+                        .parseDefaulting(ChronoField.HOUR_OF_DAY, 0) //
+                        .parseDefaulting(ChronoField.MINUTE_OF_HOUR, 0) //
+                        .parseDefaulting(ChronoField.SECOND_OF_MINUTE, 0) //
+                        .toFormatter(Locale.US);
+    }
+
+    /**
+     * Parses a date/time string using all supported formats.
+     * <p/>
+     *
+     * @param dateTime
+     *            the date/time string to parse
+     * @return the parsed LocalDateTime, or null if parsing fails
+     */
+    /* package */ static LocalDateTime parseDateTime(String dateTime)
+    {
+        if (dateTime == null || dateTime.isEmpty())
+            return null;
+
+        for (DateTimeFormatter formatter : DATE_TIME_FORMATTER)
+        {
+            try
+            {
+                TemporalAccessor parsed = formatter.parseBest(dateTime, ZonedDateTime::from, LocalDateTime::from);
+                if (parsed instanceof ZonedDateTime zdt)
+                    return LocalDateTime.ofInstant(zdt.toInstant(), ZoneId.systemDefault());
+                return LocalDateTime.from(parsed);
+            }
+            catch (DateTimeParseException ignore)
+            {
+                // try next formatter
+            }
+        }
+
+        return null;
+    }
+
+
     /**
      * Constructs an IBFlexStatementExtractor with the given client.
      * Initializes the list of securities and exchange mappings.
@@ -92,7 +186,16 @@ public class IBFlexStatementExtractor implements Extractor
      */
     public IBFlexStatementExtractor(Client client)
     {
-        this.client = new Client();
+        this(client, null);
+    }
+
+    private final InputStream pinnedReport;
+
+    /** A single automated target must not receive the combined rows of multiple accounts. */
+    public IBFlexStatementExtractor(Client client, InputStream pinnedReport)
+    {
+        this.pinnedReport = pinnedReport;
+        this.client = client;
         allSecurities.addAll(client.getSecurities());
 
         initializeExchangeMappings();
@@ -119,25 +222,80 @@ public class IBFlexStatementExtractor implements Extractor
      */
     private void initializeExchangeMappings()
     {
-        exchanges.put("EBS", "SW");
-        exchanges.put("LSE", "L"); // London Stock Exchange
-        exchanges.put("SWX", "SW"); // Swiss Exchange (SWX)
-        exchanges.put("TSE", "TO"); // TSX Venture
-        exchanges.put("IBIS", "DE"); // XETRA
-        exchanges.put("TGATE", "DE"); // TradeGate
-        exchanges.put("SWB", "SG"); // Stuttgart Stock Exchange
-        exchanges.put("FWB", "F"); // Frankfurt Stock Exchange
+        // --- US & Major Markets – No Suffix ---
+        // AMEX, ARCA, BATS, NASDAQ, NYSE
+
+        // --- Canada ---
+        exchanges.put("TSE", "TO");      // Toronto Stock Exchange
+        exchanges.put("VENTURE", "V");   // TSX Venture Exchange
+
+        // --- United Kingdom & Ireland ---
+        exchanges.put("LSE", "L");       // London Stock Exchange
+        exchanges.put("LSEIOB1", "IL");  // LSE International Order Book
+        exchanges.put("ISED", "IR");     // Euronext Dublin (Irish Stock Exchange)
+
+        // --- Europe: Euronext Group ---
+        exchanges.put("AEB", "AS");      // Euronext Amsterdam
+        exchanges.put("ENEXT.BE", "BR"); // Euronext Brussels
+        exchanges.put("BVL", "LS");      // Euronext Lisbon
+        exchanges.put("SBF", "PA");      // Euronext Paris
+        exchanges.put("BVME", "MI");     // Borsa Italiana (Milan)
+
+        // --- Europe: DACH (Germany, Austria, Switzerland) ---
+        exchanges.put("IBIS", "DE");     // XETRA (Germany)
+        exchanges.put("TGATE", "DE");    // TradeGate (Germany)
+        exchanges.put("FWB", "F");       // Frankfurt Stock Exchange
+        exchanges.put("SWB", "SG");      // Stuttgart Stock Exchange
+        exchanges.put("EBS", "SW");      // SIX Swiss Exchange
+        exchanges.put("SWX", "SW");      // SIX Swiss Exchange
+        exchanges.put("VSE", "VI");      // Vienna Stock Exchange
+
+        // --- Europe: Nordic & Baltic ---
+        exchanges.put("SFB", "ST");      // Nasdaq Stockholm
+        exchanges.put("OSE", "OL");      // Oslo Stock Exchange
+        exchanges.put("OMXNO", "OL");    // Nasdaq OMX Nordic (Usually maps to Oslo for Eq)
+        exchanges.put("CPH", "CO");      // Nasdaq Copenhagen
+        exchanges.put("HEX", "HE");      // Nasdaq Helsinki
+        exchanges.put("N.RIGA", "RG");   // Nasdaq Riga
+        exchanges.put("N.TALLINN", "TL");// Nasdaq Tallinn
+        exchanges.put("N.VILNIUS", "VS");// Nasdaq Vilnius
+
+        // --- Europe: Other ---
+        exchanges.put("BM", "MC");       // Bolsas y Mercados Españoles (Madrid)
+        exchanges.put("WSE", "WA");      // Warsaw Stock Exchange
+        exchanges.put("PRA", "PR");      // Prague Stock Exchange
+        exchanges.put("BUX", "BD");      // Budapest Stock Exchange
+
+        // --- Asia: Greater China & Connect Programs ---
+        exchanges.put("SEHK", "HK");     // Hong Kong Stock Exchange
+        exchanges.put("SEHKNTL", "SS");  // Shanghai-HK Connect (Maps to Shanghai)
+        exchanges.put("SEHKSTAR", "SS"); // Shanghai STAR Market (Maps to Shanghai)
+        exchanges.put("SEHKSZSE", "SZ"); // Shenzhen-HK Connect (Maps to Shenzhen)
+        exchanges.put("CHINEXT", "SZ");  // ChiNext (Maps to Shenzhen)
+        exchanges.put("TWSE", "TW");     // Taiwan Stock Exchange
+
+        // --- Asia: Other ---
+        exchanges.put("TSEJ", "T");      // Tokyo Stock Exchange
+        exchanges.put("SGX", "SI");      // Singapore Exchange
+        exchanges.put("NSE", "NS");      // National Stock Exchange of India
+
+        // --- Rest of World ---
+        exchanges.put("ASX", "AX");      // Australian Securities Exchange
+        exchanges.put("MEXI", "MX");     // Mexican Stock Exchange
+        exchanges.put("BOVESPA", "SA");  // B3 (Brazil)
+        exchanges.put("JSE", "JO");      // Johannesburg Stock Exchange (South Africa)
     }
 
     /**
      * Imports an Interactive Broker Activity Statement from an XML file.
+     * Returns one result per FlexStatement (i.e., per account) in the file.
      *
      * @param f The input stream of the XML file.
-     * @return The result of the extraction process.
+     * @return The list of extraction results, one per account.
      */
-    /* package */ IBFlexStatementExtractorResult importActivityStatement(InputStream f)
+    /* package */ List<IBFlexStatementExtractorResult> importActivityStatement(InputStream f)
     {
-        IBFlexStatementExtractorResult result = new IBFlexStatementExtractorResult();
+        List<IBFlexStatementExtractorResult> results = new ArrayList<>();
 
         try (InputStream fileInputStream = f)
         {
@@ -151,22 +309,37 @@ public class IBFlexStatementExtractor implements Extractor
 
             doc.getDocumentElement().normalize();
 
-            // Parse the document and populate the result
-            result.parseDocument(doc);
+            // Process each FlexStatement separately (one per account)
+            NodeList statements = doc.getElementsByTagName("FlexStatement");
+            if (pinnedReport != null && statements.getLength() != 1)
+                throw new SAXException("Expected one Flex statement");
+            for (int i = 0; i < statements.getLength(); i++)
+            {
+                Node node = statements.item(i);
+                if (node.getNodeType() == Node.ELEMENT_NODE)
+                {
+                    var result = new IBFlexStatementExtractorResult();
+                    result.parseStatement((Element) node);
+                    results.add(result);
+                }
+            }
         }
         catch (ParserConfigurationException | SAXException | IOException e)
         {
-            // Handle exceptions and add errors to the result
+            // Handle exceptions and add errors to a new result
+            var result = new IBFlexStatementExtractorResult();
             result.addError(e);
+            results.add(result);
         }
 
-        return result;
+        return results;
     }
 
     /**
      * @formatter:off
      * The IBFlexStatementExtractorResult class represents the result of importing
-     * an Interactive Broker Activity Statement from an XML file.
+     * a single FlexStatement (i.e., one account) from an Interactive Broker
+     * Activity Statement XML file.
      *
      * Information on the different asset categories
      * --------------------------------------------
@@ -194,20 +367,53 @@ public class IBFlexStatementExtractor implements Extractor
         private static final String TRANSFER_DIRECTION_IN = "IN";
         private static final String TRANSFER_DIRECTION_OUT = "OUT";
 
-        private Document document;
+        private static final Map<String, String> MINOR_TO_MAJOR_CURRENCY = Map.of(
+            "GBX", "GBP",
+            "ILA", "ILS",
+            "ZAC", "ZAR"
+        );
+        private static final BigDecimal MINOR_UNIT_RATE = new BigDecimal("0.01");
+
+        private Element statement;
         private List<Exception> errors = new ArrayList<>();
         private List<Item> results = new ArrayList<>();
         private String accountCurrency = null;
         private Map<String, BigDecimal> fxRateToBaseByCurrency = new HashMap<>();
+        private Map<String, Account> accounts = new HashMap<>();
+        private Portfolio portfolio = null;
+        private Set<String> canceledTradeTransactionIds = new HashSet<>();
+        // TradeCancel row -> canceled execution of the same statement
+        private Map<Element, Element> matchedTradeCancellations = new HashMap<>();
+
+        // Map to store currency conversion rates by (date, "fromCurrency-toCurrency")
+        private Map<Pair<String, String>, BigDecimal> conversionRates = new HashMap<>();
+
+        /**
+         * Processes ConversionRate elements to build currency conversion rate
+         * mapping. Stores exchange rates from each currency to the account base
+         * currency.
+         */
+        private Consumer<Element> buildConversionRates = element -> {
+            String reportDate = element.getAttribute("reportDate");
+            String toCurrency = element.getAttribute("toCurrency");
+            String fromCurrency = element.getAttribute("fromCurrency");
+            String rateStr = element.getAttribute("rate");
+
+            if (!rateStr.equals("-1"))
+            {
+                BigDecimal rate = asExchangeRate(rateStr);
+                Pair<String, String> key = new Pair<>(reportDate, fromCurrency + "-" + toCurrency);
+                conversionRates.put(key, rate);
+            }
+        };
 
         /**
          * Builds account information based on the provided XML element. Extracts the currency
-         * attribute from the element, converts it to a currency code, and sets the corresponding
-         * currency unit for the IB account if valid. The resulting information is not returned,
-         * as the primary purpose is to update the 'accountCurrency' field.
+         * and acctAlias attributes from the element. The currency is converted to a currency
+         * code and sets the corresponding currency unit for the IB account if valid. The
+         * acctAlias is matched against client account names to find the corresponding account.
          *
          * @param element The XML element containing account information.
-         * @return Always returns null, as the focus is on updating the currency information.
          */
         private Consumer<Element> buildAccountInformation = element -> {
             String currency = asCurrencyCode(element.getAttribute("currency"));
@@ -217,6 +423,29 @@ public class IBFlexStatementExtractor implements Extractor
                 if (currencyUnit != null)
                     accountCurrency = currency;
             }
+
+            String acctAlias = element.getAttribute("acctAlias");
+            String acctID = element.getAttribute("accountId");
+
+            portfolio = client.getPortfolios().stream()
+                            .filter(p -> p.getName() != null
+                                            && (p.getName().equals(acctAlias) || p.getName().equals(acctID)))
+                            .findFirst() //
+                            .orElse(null);
+
+            if (portfolio != null && portfolio.getReferenceAccount() != null)
+            {
+                Account reference = portfolio.getReferenceAccount();
+
+                // Always add the reference account as a candidate.
+                accounts.put(reference.getCurrencyCode(), reference);
+
+                // Work around the fact that we can't have multiple
+                // reference accounts at the moment by checking for accounts
+                // with the same prefix as the reference account.
+                client.getAccounts().stream().filter(a -> a.getName().startsWith(reference.getName()))
+                                .forEach(a -> accounts.putIfAbsent(a.getCurrencyCode(), a));
+            }
         };
 
         /**
@@ -224,20 +453,9 @@ public class IBFlexStatementExtractor implements Extractor
          */
         private Consumer<Element> buildAccountTransaction = element -> {
             AccountTransaction accountTransaction = new AccountTransaction();
+            boolean isDividendCorrection = false;
 
-            // @formatter:off
-            // New Format dateTime has now also Time [YYYYMMDD;HHMMSS], I cut
-            // Date from string [YYYYMMDD]
-            //
-            // Checks for old format [YYYY-MM-DD, HH:MM:SS], too. Quapla 11.1.20
-            // Changed from dateTime to reportDate + Check for old Data-Formats,
-            // Quapla 14.2.20
-            // @formatter:on
-            String dateTime = !element.getAttribute("reportDate").isEmpty() ? element.getAttribute("reportDate")
-                            : element.getAttribute("dateTime");
-
-            dateTime = dateTime.length() == 15 ? dateTime.substring(0, 8) : dateTime;
-            accountTransaction.setDateTime(ExtractorUtils.asDate(dateTime));
+            accountTransaction.setDateTime(extractDate(element));
 
             // Set amount
             Money amount = Money.of(asCurrencyCode(element.getAttribute("currency")),
@@ -258,6 +476,18 @@ public class IBFlexStatementExtractor implements Extractor
                     break;
                 case "Dividends":
                 case "Payment In Lieu Of Dividends":
+                    // A dividend reversal is reported as a negative cash
+                    // transaction. Keep that sign, which asAmount strips, so
+                    // the correction is not presented as income. Portfolio
+                    // Performance cannot apply a correction to the original
+                    // dividend, so the item is flagged as a failure below and
+                    // the user is asked to fix the original by hand.
+                    if (asDecimal(element.getAttribute("amount")).signum() < 0)
+                    {
+                        amount = Money.of(amount.getCurrencyCode(), -amount.getAmount());
+                        isDividendCorrection = true;
+                    }
+
                     // Set the Symbol
                     if (element.getAttribute("symbol").length() > 0)
                         accountTransaction.setSecurity(this.getOrCreateSecurity(element, true));
@@ -291,56 +521,22 @@ public class IBFlexStatementExtractor implements Extractor
                     else
                         accountTransaction.setType(AccountTransaction.Type.FEES_REFUND);
                     break;
+                case "Commission Adjustments":
+                    // Correction of a commission charged on an earlier trade.
+                    // Link it to the security of that trade if it is already
+                    // known. Do not create a new security: the description
+                    // ("Refund (...)") is not a usable security name.
+                    if (element.getAttribute("symbol").length() > 0)
+                        accountTransaction.setSecurity(this.getOrCreateSecurity(element, false));
+
+                    // Positive amount are a commission refund
+                    if (Math.signum(Double.parseDouble(element.getAttribute("amount"))) == -1)
+                        accountTransaction.setType(AccountTransaction.Type.FEES);
+                    else
+                        accountTransaction.setType(AccountTransaction.Type.FEES_REFUND);
+                    break;
                 default:
                     throw new IllegalArgumentException("unsupported type '" + type + "'");
-            }
-
-            // @formatter:off
-            // If the account currency differs from transaction currency
-            // convert currency, if there is a matching security with the account currency
-            // @formatter:on
-            if ((AccountTransaction.Type.DIVIDENDS.equals(accountTransaction.getType())
-                            || AccountTransaction.Type.TAXES.equals(accountTransaction.getType()))
-                            && (this.accountCurrency != null && !this.accountCurrency.equals(amount.getCurrencyCode())))
-            {
-                // matching isin or wkn & base currency
-                boolean foundIsinBase = false;
-
-                // matching isin & transaction currency
-                boolean foundIsinTransaction = false;
-
-                // matching conid (wkn) & transaction currency
-                boolean foundWknTransaction = false;
-
-                for (Security s : allSecurities)
-                {
-                    // Find security with same isin or conid (wkn) and currency
-                    if (element.getAttribute("isin").length() > 0 && element.getAttribute("isin").equals(s.getIsin()))
-                    {
-                        if (amount.getCurrencyCode().equals(s.getCurrencyCode()))
-                            foundIsinTransaction = true;
-                        else if (this.accountCurrency.equals(s.getCurrencyCode()))
-                            foundIsinBase = true;
-                    }
-                    else if (element.getAttribute("conid").length() > 0 && element.getAttribute("conid").equals(s.getWkn()))
-                    {
-                        if (amount.getCurrencyCode().equals(s.getCurrencyCode()))
-                            foundWknTransaction = true;
-                        else if (this.accountCurrency.equals(s.getCurrencyCode()))
-                            foundIsinBase = true;
-                    }
-                }
-
-                // If the transaction currency is not found but the base
-                // currency is found, and there is an exchange rate, convert the
-                // amount.
-                if ((!foundIsinTransaction || !foundWknTransaction) && foundIsinBase && element.getAttribute("fxRateToBase").length() > 0)
-                {
-                    BigDecimal fxRateToBase = asExchangeRate(element.getAttribute("fxRateToBase"));
-
-                    amount = Money.of(accountCurrency, BigDecimal.valueOf(amount.getAmount()).multiply(fxRateToBase)
-                                    .setScale(0, RoundingMode.HALF_UP).longValue());
-                }
             }
 
             // Set the amount in the transaction
@@ -364,7 +560,12 @@ public class IBFlexStatementExtractor implements Extractor
 
             // Transactions without an account-id will not be imported.
             if (!"-".equals(element.getAttribute("accountId")))
-                results.add(new TransactionItem(accountTransaction));
+            {
+                TransactionItem item = addItem(accountTransaction);
+
+                if (isDividendCorrection)
+                    item.setFailureMessage(Messages.MsgErrorCashDividendCorrectionUnmatched);
+            }
         };
 
         /**
@@ -375,6 +576,11 @@ public class IBFlexStatementExtractor implements Extractor
 
             // Check if the asset category is supported
             if (!ASSETKEY_CASH.equals(element.getAttribute("assetCategory")))
+                return;
+
+            // Skip executions that are canceled by a separate TradeCancel row.
+            String transactionID = element.getAttribute("transactionID");
+            if (!transactionID.isEmpty() && canceledTradeTransactionIds.contains(transactionID))
                 return;
 
             // Check if the level of detail is supported
@@ -444,11 +650,11 @@ public class IBFlexStatementExtractor implements Extractor
 
             // set note
             cashTransaction.setNote(extractNote(element));
-            
-            results.add(new AccountTransferItem(cashTransaction, true));
-            
+
+            addItem(cashTransaction);
+
             // check fees
-            
+
             Money fees = Money.of(asCurrencyCode(element.getAttribute("ibCommissionCurrency")), //
                             asAmount(element.getAttribute("ibCommission")));
             if (!fees.isZero())
@@ -461,7 +667,7 @@ public class IBFlexStatementExtractor implements Extractor
                                 cashTransaction.getNote() != null ? cashTransaction.getNote()
                                                 : Messages.LabelTransferAccount));
 
-                results.add(new TransactionItem(feesTransaction));
+                addItem(feesTransaction);
             }
             
             // check taxes
@@ -478,7 +684,7 @@ public class IBFlexStatementExtractor implements Extractor
                                 cashTransaction.getNote() != null ? cashTransaction.getNote()
                                                 : Messages.LabelTransferAccount));
 
-                results.add(new TransactionItem(taxesTransaction));
+                addItem(taxesTransaction);
             }
         };
 
@@ -508,7 +714,7 @@ public class IBFlexStatementExtractor implements Extractor
             accountTransaction.setMonetaryAmount(Money.of(asCurrencyCode(element.getAttribute("currency")), amount));
             accountTransaction.setNote(extractTransferNote(element, isOutbound));
 
-            results.add(new TransactionItem(accountTransaction));
+            addItem(accountTransaction);
         }
 
         private void buildPortfolioTransfer(Element element)
@@ -536,7 +742,7 @@ public class IBFlexStatementExtractor implements Extractor
                             Math.abs(asAmountOrZero(element.getAttribute("positionAmount"))));
             setTransferAmount(element, portfolioTransfer, amount);
 
-            results.add(new TransactionItem(portfolioTransfer));
+            addItem(portfolioTransfer);
         }
 
         /**
@@ -549,12 +755,32 @@ public class IBFlexStatementExtractor implements Extractor
             if (!isSecurityAssetCategory(element.getAttribute("assetCategory")))
                 return;
 
+            // Skip executions that are canceled by a separate TradeCancel row.
+            String transactionID = element.getAttribute("transactionID");
+            if (!transactionID.isEmpty() && canceledTradeTransactionIds.contains(transactionID))
+                return;
+
             // Check if the level of detail is supported
             String lod = element.getAttribute("levelOfDetail");
             if (lod.contains("ASSET_SUMMARY")
                             || lod.contains("SYMBOL_SUMMARY")
                             || lod.contains("ORDER"))
                 return;
+
+            // A TradeCancel row whose execution is in this statement is
+            // dropped together with that execution. The cancellation does not
+            // necessarily refund the commission and taxes of the execution, so
+            // book what remains. Other TradeCancel rows are reported below as
+            // unsupported cancellation.
+            Element canceledExecution = matchedTradeCancellations.get(element);
+            if (canceledExecution != null)
+            {
+                addUnreversedCharge(canceledExecution, element, "ibCommission", "ibCommissionCurrency",
+                                AccountTransaction.Type.FEES, AccountTransaction.Type.FEES_REFUND);
+                addUnreversedCharge(canceledExecution, element, "taxes", "currency",
+                                AccountTransaction.Type.TAXES, AccountTransaction.Type.TAX_REFUND);
+                return;
+            }
 
             // Set transaction type
             String tType = element.getAttribute("buySell");
@@ -580,6 +806,9 @@ public class IBFlexStatementExtractor implements Extractor
             
             portfolioTransaction.setDate(extractDate(element));
 
+            // Set security before amount so that setAmount can detect currency mismatches in all cases
+            portfolioTransaction.setSecurity(this.getOrCreateSecurity(element, true));
+
             // @formatter:off
             // Set amount and check if the element contains the "netCash"
             // attribute. If the element contains only the "cost" attribute, the
@@ -587,17 +816,23 @@ public class IBFlexStatementExtractor implements Extractor
             // @formatter:on
             if (element.hasAttribute("netCash"))
             {
-                Money amount = Money.of(asCurrencyCode(element.getAttribute("currency")), asAmount(element.getAttribute("netCash")));
+                Money amount = Money.of(asCurrencyCode(element.getAttribute("currency")),
+                                asAmount(element.getAttribute("netCash")));
 
                 setAmount(element, portfolioTransaction.getPortfolioTransaction(), amount);
-                setAmount(element, portfolioTransaction.getAccountTransaction(), amount, false);
+                // the account transaction must not carry the gross value unit
+                // for currency conversion
+                portfolioTransaction.getAccountTransaction().setMonetaryAmount(amount);
             }
             else
             {
-                Money amount = Money.of(asCurrencyCode(element.getAttribute("currency")), asAmount(element.getAttribute("cost")));
+                Money amount = Money.of(asCurrencyCode(element.getAttribute("currency")),
+                                asAmount(element.getAttribute("cost")));
 
                 setAmount(element, portfolioTransaction.getPortfolioTransaction(), amount);
-                setAmount(element, portfolioTransaction.getAccountTransaction(), amount, false);
+                // the account transaction must not carry the gross value unit
+                // for currency conversion
+                portfolioTransaction.getAccountTransaction().setMonetaryAmount(amount);
             }
 
             // Set share quantity
@@ -607,15 +842,13 @@ public class IBFlexStatementExtractor implements Extractor
 
             // Set fees
             Money fees = Money.of(asCurrencyCode(element.getAttribute("ibCommissionCurrency")), asAmount(element.getAttribute("ibCommission")));
-            Unit feeUnit = createUnit(element, Unit.Type.FEE, fees);
+            Unit feeUnit = new Unit(Unit.Type.FEE, fees);
             portfolioTransaction.getPortfolioTransaction().addUnit(feeUnit);
 
             // Set taxes
             Money taxes = Money.of(asCurrencyCode(element.getAttribute("currency")), asAmount(element.getAttribute("taxes")));
-            Unit taxUnit = createUnit(element, Unit.Type.TAX, taxes);
+            Unit taxUnit = new Unit(Unit.Type.TAX, taxes);
             portfolioTransaction.getPortfolioTransaction().addUnit(taxUnit);
-
-            portfolioTransaction.setSecurity(this.getOrCreateSecurity(element, true));
 
             // Set note
             if (portfolioTransaction.getNote() == null || !portfolioTransaction.getNote().equals(Messages.MsgErrorOrderCancellationUnsupported))
@@ -625,7 +858,7 @@ public class IBFlexStatementExtractor implements Extractor
 
             ExtractorUtils.fixGrossValueBuySell().accept(portfolioTransaction);
 
-            BuySellEntryItem item = new BuySellEntryItem(portfolioTransaction);
+            BuySellEntryItem item = addItem(portfolioTransaction);
 
             if (portfolioTransaction.getPortfolioTransaction().getCurrencyCode() != null && portfolioTransaction.getPortfolioTransaction().getAmount() == 0)
             {
@@ -635,8 +868,6 @@ public class IBFlexStatementExtractor implements Extractor
             {
                 item.setFailureMessage(Messages.MsgErrorOrderCancellationUnsupported);
             }
-            
-            results.add(item);
         };
 
         /**
@@ -665,8 +896,7 @@ public class IBFlexStatementExtractor implements Extractor
 
                 portfolioTransaction.setMonetaryAmount(proceeds);
 
-                results.add(new BuySellEntryItem(portfolioTransaction));
-
+                addItem(portfolioTransaction);
             }
             else
             {
@@ -689,7 +919,7 @@ public class IBFlexStatementExtractor implements Extractor
 
                 portfolioTransaction.setMonetaryAmount(proceeds);
 
-                results.add(new TransactionItem(portfolioTransaction));
+                addItem(portfolioTransaction);
             }
         };
 
@@ -699,8 +929,11 @@ public class IBFlexStatementExtractor implements Extractor
         private Consumer<Element> buildSalesTaxTransaction = element -> {
             AccountTransaction accountTransaction = new AccountTransaction();
 
-            // Set transaction type
-            accountTransaction.setType(AccountTransaction.Type.TAXES);
+            // Set transaction type - positive amounts are tax refund
+            if (Math.signum(Double.parseDouble(element.getAttribute("salesTax"))) == -1)
+                accountTransaction.setType(AccountTransaction.Type.TAXES);
+            else
+                accountTransaction.setType(AccountTransaction.Type.TAX_REFUND);                
 
             // Set date
             accountTransaction.setDateTime(ExtractorUtils.asDate(element.getAttribute("date")));
@@ -726,67 +959,19 @@ public class IBFlexStatementExtractor implements Extractor
 
             // Transactions without an account-id will not be imported.
             if (!"-".equals(element.getAttribute("accountId")))
-                results.add(new TransactionItem(accountTransaction));
+                addItem(accountTransaction);
         };
 
         /**
-         * Creates a Unit based on the specified element, unit type, and monetary amount.
+         * Sets the specified monetary amount on the given transaction, with an
+         * option to include in the portfolio transaction.
          *
-         * @param element The element containing FX rate information.
-         * @param unitType The type of the Unit to be created.
-         * @param amount The original monetary amount.
-         * @return The created Unit.
-         */
-        private Unit createUnit(Element element, Unit.Type unitType, Money amount)
-        {
-            Unit unit;
-
-            // Check if the IB account currency is null or matches the amount
-            // currency
-            if (accountCurrency == null || accountCurrency.equals(amount.getCurrencyCode()))
-            {
-                unit = new Unit(unitType, amount);
-            }
-            else
-            {
-                // Calculate the FX rate to the base currency
-                BigDecimal fxRateToBase = element.getAttribute("fxRateToBase").isEmpty() ? BigDecimal.ONE
-                                : asExchangeRate(element.getAttribute("fxRateToBase"));
-
-                // Calculate the inverse rate
-                BigDecimal inverseRate = BigDecimal.ONE.divide(fxRateToBase, 10, RoundingMode.HALF_DOWN);
-
-                // Convert the amount to the IB account currency using the
-                // inverse rate
-                Money fxAmount = Money.of(accountCurrency, BigDecimal.valueOf(amount.getAmount())
-                                .divide(inverseRate, Values.MC).setScale(0, RoundingMode.HALF_UP).longValue());
-
-                // Create a Unit with FX amount, original amount, and FX rate
-                unit = new Unit(unitType, fxAmount, amount, fxRateToBase);
-            }
-
-            return unit;
-        }
-
-        /**
-         * Sets the specified monetary amount on the given transaction, with an option to include in the portfolio transaction.
-         *
-         * @param element The XML element containing transaction details.
-         * @param transaction The transaction object to update with the amount.
-         * @param amount The monetary amount to set on the transaction.
-         */
-        private void setAmount(Element element, Transaction transaction, Money amount)
-        {
-            setAmount(element, transaction, amount, true);
-        }
-
-        /**
-         * Sets the specified monetary amount on the given transaction, with an option to include in the portfolio transaction.
-         *
-         * @param element      The XML element containing transaction details.
-         * @param transaction  The transaction object to update with the amount.
-         * @param amount       The monetary amount to set on the transaction.
-         * @param addUnit      A flag indicating whether to add a Unit to the transaction.
+         * @param element
+         *            The XML element containing transaction details.
+         * @param transaction
+         *            The transaction object to update with the amount.
+         * @param amount
+         *            The monetary amount to set on the transaction.
          */
         private void rememberFxRate(Element element)
         {
@@ -855,49 +1040,29 @@ public class IBFlexStatementExtractor implements Extractor
             transaction.addUnit(new Unit(Unit.Type.GROSS_VALUE, amount, grossValue, exchangeRate));
         }
 
-        private void setAmount(Element element, Transaction transaction, Money amount, boolean addUnit)
+        private void setAmount(Element element, Transaction transaction, Money amount)
         {
-            if (accountCurrency != null && !accountCurrency.equals(amount.getCurrencyCode()))
+            transaction.setMonetaryAmount(amount);
+
+            if (transaction.getSecurity() != null
+                            && !transaction.getSecurity().getCurrencyCode().equals(amount.getCurrencyCode()))
             {
-                BigDecimal fxRateToBase = element.getAttribute("fxRateToBase").isEmpty() ? BigDecimal.ONE
-                                : asExchangeRate(element.getAttribute("fxRateToBase"));
+                // Transaction currency differs from security currency - create
+                // GROSS_VALUE unit
+                BigDecimal exchangeRate = getExchangeRate(element, amount.getCurrencyCode(),
+                                transaction.getSecurity().getCurrencyCode());
 
-                Money fxAmount = Money.of(accountCurrency, BigDecimal.valueOf(amount.getAmount())
-                                .multiply(fxRateToBase).setScale(0, RoundingMode.HALF_UP).longValue());
-
-                transaction.setMonetaryAmount(fxAmount);
-
-                if (addUnit)
+                // Some old testcases contain neither accountCurrency nor fx
+                // rates.
+                // Don't add a GROSS_VALUE in that case.
+                if (exchangeRate != null)
                 {
-                    Unit grossValue = new Unit(Unit.Type.GROSS_VALUE, fxAmount, amount, fxRateToBase);
-                    transaction.addUnit(grossValue);
-                }
-            }
-            else
-            {
-                transaction.setMonetaryAmount(amount);
-
-                if (addUnit && transaction.getSecurity() != null && !transaction.getSecurity().getCurrencyCode().equals(amount.getCurrencyCode()))
-                {
-                    // @formatter:off
-                    // If the transaction currency is different from the security currency (as stored in PP)
-                    // we need to supply the gross value in the security currency.
-                    //
-                    // We assume that the security currency is the same that IB
-                    // thinks of as base currency for this transaction (fxRateToBase).
-                    // @formatter:on
-                    BigDecimal fxRateToBase = element.getAttribute("fxRateToBase").isEmpty() ? BigDecimal.ONE
-                                    : asExchangeRate(element.getAttribute("fxRateToBase"));
-
-                    BigDecimal inverseRate = BigDecimal.ONE.divide(fxRateToBase, 10, RoundingMode.HALF_DOWN);
-
+                    exchangeRate = ExchangeRate.inverse(exchangeRate);
                     Money fxAmount = Money.of(transaction.getSecurity().getCurrencyCode(),
-                                    BigDecimal.valueOf(amount.getAmount()).divide(inverseRate, Values.MC)
+                                    BigDecimal.valueOf(amount.getAmount()).divide(exchangeRate, Values.MC)
                                                     .setScale(0, RoundingMode.HALF_UP).longValue());
 
-                    transaction.setMonetaryAmount(amount);
-
-                    Unit grossValue = new Unit(Unit.Type.GROSS_VALUE, amount, fxAmount, inverseRate);
+                    Unit grossValue = new Unit(Unit.Type.GROSS_VALUE, amount, fxAmount, exchangeRate);
                     transaction.addUnit(grossValue);
                 }
             }
@@ -909,36 +1074,43 @@ public class IBFlexStatementExtractor implements Extractor
          * If possible, set "tradeDate" with "tradeTime" as the correct trading
          * date of the transaction.
          * <p/>
-         * If "tradeTime" is not present, then check if "tradeDate" and
-         * "dateTime" are the same date, then set "dateTime" as the trading day.
-         * 
+         * If "tradeDate" is not present, use "dateTime" if possible.
+         *
          * @return the extracted date or null if not available
          */
         private LocalDateTime extractDate(Element element)
         {
-            if (!element.hasAttribute("tradeDate"))
-                return null;
+            String dateTime = "";
 
-            if (element.hasAttribute("tradeTime"))
+            // Prefer tradeDate over dateTime for <Trade> tags.
+            if (element.hasAttribute("tradeDate"))
             {
-                return ExtractorUtils.asDate(element.getAttribute("tradeDate"), element.getAttribute("tradeTime"));
-            }
-            else if (element.hasAttribute("dateTime"))
-            {
-                if (element.getAttribute("tradeDate").equals(element.getAttribute("dateTime").substring(0, 8)))
+                dateTime = element.getAttribute("tradeDate");
+
+                if (element.hasAttribute("tradeTime"))
                 {
-                    return ExtractorUtils.asDate(element.getAttribute("tradeDate"),
-                                    element.getAttribute("dateTime").substring(9, 15));
+                    dateTime += ";" + element.getAttribute("tradeTime");
                 }
-                else
+                else if (element.hasAttribute("dateTime")
+                                && dateTime.equals(element.getAttribute("dateTime").substring(0, 8)))
                 {
-                    return ExtractorUtils.asDate(element.getAttribute("tradeDate"));
+                    dateTime = element.getAttribute("dateTime");
                 }
             }
-            else
+
+            // Prefer reportDate over dateTime for <CashTransaction> tags.
+            if (dateTime.isEmpty() && element.hasAttribute("reportDate"))
             {
-                return ExtractorUtils.asDate(element.getAttribute("tradeDate"));
+                dateTime = element.getAttribute("reportDate");
             }
+
+            // All other tags.
+            if (dateTime.isEmpty() && element.hasAttribute("dateTime"))
+            {
+                dateTime = element.getAttribute("dateTime");
+            }
+
+            return parseDateTime(dateTime);
         }
 
         private LocalDateTime extractTransferDate(Element element)
@@ -1043,8 +1215,165 @@ public class IBFlexStatementExtractor implements Extractor
         }
 
         /**
+         * Gets the exchange rate to go from fromCurrency to toCurrency.
+         *
+         * @param element
+         *            The XML element containing transaction details
+         * @param fromCurrency
+         *            The currency to convert from
+         * @param toCurrency
+         *            The currency to convert to
+         * @return The exchange rate, or null if it cannot be determined
+         */
+        private BigDecimal getExchangeRate(Element element, String fromCurrency, String toCurrency)
+        {
+            if (fromCurrency.equals(toCurrency))
+                return BigDecimal.ONE;
+
+            LocalDateTime dateTime = extractDate(element);
+            if (dateTime == null)
+                return null;
+
+            String dateStr = dateTime.format(DateTimeFormatter.ofPattern("yyyyMMdd"));
+
+            // Attempt a direct lookup in the rates table.
+            Pair<String, String> key = new Pair<>(dateStr, fromCurrency + "-" + toCurrency);
+            BigDecimal rate = conversionRates.get(key);
+            if (rate != null)
+                return rate;
+
+            key = new Pair<>(dateStr, toCurrency + "-" + fromCurrency);
+            rate = conversionRates.get(key);
+            if (rate != null)
+                return ExchangeRate.inverse(rate);
+
+            // Fall back to using accountCurrency as an intermediate.
+            if (accountCurrency != null)
+            {
+                if (toCurrency.equals(accountCurrency) && element.hasAttribute("fxRateToBase"))
+                {
+                    // Avoid cross rate if possible by using fxRateToBase from
+                    // the
+                    // transaction element itself.
+                    return asExchangeRate(element.getAttribute("fxRateToBase"));
+                }
+
+                // Before trying accountCurrency conversion, check if toCurrency is a minor unit
+                // (e.g., GBX is minor unit of GBP). If so, convert to the major unit first.
+                String toMajorUnit = findMajorUnitCurrency(toCurrency);
+                if (toMajorUnit != null)
+                {
+                    // Convert fromCurrency -> toMajorUnit via accountCurrency
+                    // Then apply minor unit conversion
+                    Pair<String, String> fromKey = new Pair<>(dateStr, fromCurrency + "-" + accountCurrency);
+                    Pair<String, String> toKey = new Pair<>(dateStr, toMajorUnit + "-" + accountCurrency);
+
+                    BigDecimal fromRate = conversionRates.get(fromKey);
+                    // If fromRate is not in conversionRates, try using fxRateToBase from the element
+                    // (fxRateToBase is the rate from transaction currency to base currency)
+                    // Only use fxRateToBase when fromCurrency != accountCurrency, otherwise
+                    // fxRateToBase is meaningless (rate from base to base should be 1.0)
+                    if (fromRate == null && element.hasAttribute("fxRateToBase")
+                                    && !fromCurrency.equals(accountCurrency))
+                    {
+                        fromRate = asExchangeRate(element.getAttribute("fxRateToBase"));
+                    }
+                    // If toMajorUnit equals accountCurrency, no conversion is needed (rate is 1.0)
+                    BigDecimal majorUnitRate = toMajorUnit.equals(accountCurrency)
+                                    ? BigDecimal.ONE
+                                    : conversionRates.get(toKey);
+
+                    if (fromRate != null && majorUnitRate != null)
+                    {
+                        // Calculate fromCurrency -> toMajorUnit
+                        BigDecimal toMajorUnitRate = fromRate.divide(majorUnitRate, 10, RoundingMode.HALF_DOWN);
+                        // Apply minor unit conversion: toMajorUnitRate / minorUnitRate
+                        // (e.g., USD->GBP / GBX->GBP = USD->GBX)
+                        BigDecimal minorUnitRate = getWellKnownFixedExchangeRate(toCurrency, toMajorUnit);
+                        if (minorUnitRate != null)
+                        {
+                            return toMajorUnitRate.divide(minorUnitRate, 10, RoundingMode.HALF_DOWN);
+                        }
+                    }
+                }
+
+                // Check if fromCurrency is a minor unit (e.g., GBX -> USD)
+                String fromMajorUnit = findMajorUnitCurrency(fromCurrency);
+                if (fromMajorUnit != null)
+                {
+                    // First convert fromCurrency (minor) -> fromMajorUnit (major)
+                    // Then convert fromMajorUnit -> toCurrency via accountCurrency
+                    BigDecimal minorToMajorRate = getWellKnownFixedExchangeRate(fromCurrency, fromMajorUnit);
+                    if (minorToMajorRate != null)
+                    {
+                        Pair<String, String> fromKey = new Pair<>(dateStr, fromMajorUnit + "-" + accountCurrency);
+                        Pair<String, String> toKey = new Pair<>(dateStr, toCurrency + "-" + accountCurrency);
+
+                        // If fromMajorUnit equals accountCurrency, no conversion is needed (rate is 1.0)
+                        BigDecimal fromMajorRate = fromMajorUnit.equals(accountCurrency)
+                                        ? BigDecimal.ONE
+                                        : conversionRates.get(fromKey);
+                        BigDecimal toRate = conversionRates.get(toKey);
+
+                        if (fromMajorRate != null && toRate != null)
+                        {
+                            // Calculate fromMajorUnit -> toCurrency
+                            BigDecimal majorToTargetRate = fromMajorRate.divide(toRate, 10, RoundingMode.HALF_DOWN);
+                            // Combine: fromCurrency -> fromMajorUnit -> toCurrency
+                            // (e.g., GBX->GBP * GBP->USD = GBX->USD)
+                            return minorToMajorRate.multiply(majorToTargetRate);
+                        }
+                    }
+                }
+
+                // Attempt to calculate cross rate via accountCurrency. No use
+                // in trying a different intermediate currency, it seems like
+                // toCurrency is only ever the account's base.
+                Pair<String, String> fromKey = new Pair<>(dateStr, fromCurrency + "-" + accountCurrency);
+                Pair<String, String> toKey = new Pair<>(dateStr, toCurrency + "-" + accountCurrency);
+
+                BigDecimal fromRate = conversionRates.get(fromKey);
+                // If fromRate is not in conversionRates, try using fxRateToBase from the element
+                // (fxRateToBase is the rate from transaction currency to base currency)
+                if (fromRate == null && element.hasAttribute("fxRateToBase"))
+                {
+                    fromRate = asExchangeRate(element.getAttribute("fxRateToBase"));
+                }
+                BigDecimal toRate = conversionRates.get(toKey);
+
+                if (fromRate != null && toRate != null)
+                    return fromRate.divide(toRate, 10, RoundingMode.HALF_DOWN);
+            }
+
+            // Check if there's a fixed exchange rate (e.g. GBP/GBX)
+            BigDecimal fixedRate = getWellKnownFixedExchangeRate(fromCurrency, toCurrency);
+            if (fixedRate != null)
+                return fixedRate;
+
+            return null;
+        }
+
+        private String findMajorUnitCurrency(String minorUnitCurrency)
+        {
+            return MINOR_TO_MAJOR_CURRENCY.get(minorUnitCurrency);
+        }
+
+        private BigDecimal getWellKnownFixedExchangeRate(String fromCurrency, String toCurrency)
+        {
+            var majorUnit = MINOR_TO_MAJOR_CURRENCY.get(fromCurrency);
+            if (majorUnit != null && majorUnit.equals(toCurrency))
+                return MINOR_UNIT_RATE;
+
+            majorUnit = MINOR_TO_MAJOR_CURRENCY.get(toCurrency);
+            if (majorUnit != null && majorUnit.equals(fromCurrency))
+                return BigDecimal.ONE.divide(MINOR_UNIT_RATE, 10, RoundingMode.HALF_UP);
+
+            return null;
+        }
+
+        /**
          * @formatter:off
-         * Imports model objects from the document based on the specified type using the provided handling function.
+         * Imports model objects from the statement based on the specified type using the provided handling function.
          *
          * Supported types:
          * - AccountInformation
@@ -1059,7 +1388,7 @@ public class IBFlexStatementExtractor implements Extractor
          */
         private void importModelObjects(String type, Consumer<Element> handleNodeFunction)
         {
-            NodeList nList = document.getElementsByTagName(type);
+            NodeList nList = statement.getElementsByTagName(type);
             for (int temp = 0; temp < nList.getLength(); temp++)
             {
                 Node nNode = nList.item(temp);
@@ -1079,19 +1408,108 @@ public class IBFlexStatementExtractor implements Extractor
         }
 
         /**
-         * Parses the given XML document and processes various model objects.
-         *
-         * @param doc The XML document to parse.
+         * Pairs TradeCancel rows with the execution they cancel. Only
+         * executions of the same statement are paired: if the execution came
+         * with an earlier statement, it may already be imported, and the
+         * cancellation must stay visible as unsupported so that the user can
+         * correct the existing transaction.
          */
-        public void parseDocument(Document doc)
+        private void collectCanceledTradeTransactionIds()
         {
-            this.document = doc;
+            canceledTradeTransactionIds.clear();
+            matchedTradeCancellations.clear();
 
-            if (document == null)
+            Map<String, Element> executions = new HashMap<>();
+            List<Element> cancellations = new ArrayList<>();
+
+            NodeList nList = statement.getElementsByTagName("Trade");
+            for (int index = 0; index < nList.getLength(); index++)
+            {
+                Node node = nList.item(index);
+                if (node.getNodeType() != Node.ELEMENT_NODE)
+                    continue;
+
+                Element element = (Element) node;
+                if ("TradeCancel".equals(element.getAttribute("transactionType")))
+                {
+                    cancellations.add(element);
+                }
+                else
+                {
+                    String transactionID = element.getAttribute("transactionID");
+                    if (!transactionID.isEmpty())
+                        executions.put(transactionID, element);
+                }
+            }
+
+            for (Element cancellation : cancellations)
+            {
+                String origTransactionID = cancellation.getAttribute("origTransactionID");
+                if (origTransactionID.isEmpty() || "0".equals(origTransactionID) || "N/A".equals(origTransactionID))
+                    continue;
+
+                Element execution = executions.get(origTransactionID);
+                if (execution == null)
+                    continue;
+
+                canceledTradeTransactionIds.add(origTransactionID);
+                matchedTradeCancellations.put(cancellation, execution);
+            }
+        }
+
+        /**
+         * Books the part of a charge (commission or taxes) of a canceled
+         * execution that its cancellation does not reverse. IBFlex reports
+         * charges as negative and refunds as positive amounts.
+         */
+        private void addUnreversedCharge(Element execution, Element cancellation, String amountAttribute,
+                        String currencyAttribute, AccountTransaction.Type chargeType,
+                        AccountTransaction.Type refundType)
+        {
+            long remainder = asSignedAmount(execution.getAttribute(amountAttribute))
+                            + asSignedAmount(cancellation.getAttribute(amountAttribute));
+            if (remainder == 0)
                 return;
+
+            AccountTransaction transaction = new AccountTransaction();
+            transaction.setType(remainder < 0 ? chargeType : refundType);
+            transaction.setDateTime(extractDate(execution));
+            transaction.setSecurity(this.getOrCreateSecurity(execution, true));
+            transaction.setMonetaryAmount(Money.of(asCurrencyCode(execution.getAttribute(currencyAttribute)),
+                            Math.abs(remainder)));
+            transaction.setNote(extractNote(execution));
+
+            addItem(transaction);
+        }
+
+        private long asSignedAmount(String value)
+        {
+            if (value.isEmpty())
+                return 0;
+            return new BigDecimal(value).multiply(Values.Amount.getBigDecimalFactor())
+                            .setScale(0, RoundingMode.HALF_UP).longValue();
+        }
+
+        /**
+         * Parses a single FlexStatement element and processes its model objects.
+         *
+         * @param statementElement The FlexStatement XML element to parse.
+         */
+        public void parseStatement(Element statementElement)
+        {
+            this.statement = statementElement;
+
+            if (statement == null)
+                return;
+
+            // Process conversion rates first
+            importModelObjects("ConversionRate", buildConversionRates);
 
             // Import AccountInformation
             importModelObjects("AccountInformation", buildAccountInformation);
+
+            // Collect canceled trades before importing trade executions.
+            collectCanceledTradeTransactionIds();
 
             // Process all Trades
             importModelObjects("Trade", buildPortfolioTransaction);
@@ -1111,7 +1529,55 @@ public class IBFlexStatementExtractor implements Extractor
             // Process all SalesTaxes
             importModelObjects("SalesTax", buildSalesTaxTransaction);
 
-            // TODO: Process all FxTransactions and ConversionRates
+            // TODO: Process all FxTransactions
+        }
+
+        /**
+         * Adds an AccountTransaction result and sets an account if possible.
+         */
+        private TransactionItem addItem(AccountTransaction transaction)
+        { 
+            TransactionItem item = new TransactionItem(transaction);
+            item.setAccountPrimary(accounts.get(transaction.getCurrencyCode()));
+            results.add(item);
+            return item;
+        }
+
+        /**
+         * Adds a PortfolioTransaction result and sets a portfolio if possible.
+         */
+        private TransactionItem addItem(PortfolioTransaction transaction)
+        {
+            TransactionItem item = new TransactionItem(transaction);
+            item.setPortfolioPrimary(portfolio);
+            results.add(item);
+            return item;
+        }
+
+        /**
+         * Adds a BuySellEntry result and sets both account and portfolio if
+         * possible.
+         */
+        private BuySellEntryItem addItem(BuySellEntry entry)
+        {
+            BuySellEntryItem item = new BuySellEntryItem(entry);
+            item.setAccountPrimary(accounts.get(entry.getAccountTransaction().getCurrencyCode()));
+            item.setPortfolioPrimary(portfolio);
+            results.add(item);
+            return item;
+        }
+
+        /**
+         * Adds an AccountTransferEntry result and sets both primary and
+         * secondary account if possible.
+         */
+        private AccountTransferItem addItem(AccountTransferEntry entry)
+        {
+            AccountTransferItem item = new AccountTransferItem(entry, true);
+            item.setAccountPrimary(accounts.get(entry.getSourceTransaction().getCurrencyCode()));
+            item.setAccountSecondary(accounts.get(entry.getTargetTransaction().getCurrencyCode()));
+            results.add(item);
+            return item;
         }
 
         public void addError(Exception e)
@@ -1231,8 +1697,7 @@ public class IBFlexStatementExtractor implements Extractor
             allSecurities.add(security);
 
             // Add to result
-            SecurityItem item = new SecurityItem(security);
-            results.add(item);
+            results.add(new SecurityItem(security));
 
             return security;
         }
@@ -1244,7 +1709,7 @@ public class IBFlexStatementExtractor implements Extractor
         private void calculateShares(Transaction transaction, Element element)
         {
             long numShares = 0;
-            double amount = Double.parseDouble(element.getAttribute("amount"));
+            BigDecimal amount = asDecimal(element.getAttribute("amount"));
 
             // Regular expression pattern to match the Dividend per Share and
             // calculate the number of shares
@@ -1253,8 +1718,9 @@ public class IBFlexStatementExtractor implements Extractor
 
             if (mDividendShare.find())
             {
-                double dividendPerShares = Double.parseDouble(mDividendShare.group("dividendPerShares"));
-                numShares = Math.round(amount / dividendPerShares) * Values.Share.factor();
+                BigDecimal dividendPerShares = asDecimal(mDividendShare.group("dividendPerShares"));
+                numShares = amount.divide(dividendPerShares, Values.MC).setScale(0, RoundingMode.HALF_UP).longValue()
+                                * Values.Share.factor();
             }
 
             transaction.setShares(numShares);
@@ -1274,11 +1740,15 @@ public class IBFlexStatementExtractor implements Extractor
     @Override
     public List<Item> extract(SecurityCache securityCache, Extractor.InputFile inputFile, List<Exception> errors)
     {
-        try (FileInputStream in = new FileInputStream(inputFile.getFile()))
+        try (InputStream in = pinnedReport != null ? pinnedReport : new FileInputStream(inputFile.getFile()))
         {
-            IBFlexStatementExtractorResult result = importActivityStatement(in);
-            errors.addAll(result.getErrors());
-            return result.getResults();
+            List<Item> items = new ArrayList<>();
+            for (var result : importActivityStatement(in))
+            {
+                errors.addAll(result.getErrors());
+                items.addAll(result.getResults());
+            }
+            return items;
         }
         catch (IOException e)
         {
@@ -1318,8 +1788,14 @@ public class IBFlexStatementExtractor implements Extractor
                         .toList();
 
         // Filter transactions by dividend transactions
+        //
+        // Failed items are left out: matchTransactionPair keeps one dividend
+        // per date and security and then deletes the tax item, so a flagged
+        // dividend correction sharing both with its replacement would take the
+        // tax and carry it out of the import.
         List<Item> dividendTransactionList = items.stream() //
                         .filter(TransactionItem.class::isInstance) //
+                        .filter(i -> !i.isFailure()) //
                         .filter(i -> i.getSubject() instanceof AccountTransaction) //
                         .filter(i -> AccountTransaction.Type.DIVIDENDS //
                                         .equals((((AccountTransaction) i.getSubject()).getType()))) //
@@ -1424,6 +1900,11 @@ public class IBFlexStatementExtractor implements Extractor
     }
 
     protected BigDecimal asExchangeRate(String value)
+    {
+        return ExtractorUtils.convertToNumberBigDecimal(value, Values.Share, "en", "US");
+    }
+
+    protected BigDecimal asDecimal(String value)
     {
         return ExtractorUtils.convertToNumberBigDecimal(value, Values.Share, "en", "US");
     }

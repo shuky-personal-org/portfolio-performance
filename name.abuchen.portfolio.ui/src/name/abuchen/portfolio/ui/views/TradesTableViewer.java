@@ -63,6 +63,16 @@ public class TradesTableViewer
         this.view = view;
     }
 
+    /**
+     * The moving average return, or null (empty cell) when the trade has none:
+     * a short trade's moving average cost is undefined.
+     */
+    private static Double returnMovingAverage(Trade trade)
+    {
+        double value = trade.getReturnMovingAverage();
+        return Double.isFinite(value) ? value : null;
+    }
+
     public Control createViewControl(Composite parent, ViewMode viewMode)
     {
         Composite container = new Composite(parent, SWT.NONE);
@@ -223,7 +233,10 @@ public class TradesTableViewer
             public String getText(Object e)
             {
                 Trade t = (Trade) e;
-                return Values.Money.format(t.getEntryValueMovingAverage(), view.getClient().getBaseCurrency());
+
+                // a short trade has no moving average cost
+                Money entryValue = t.getEntryValueMovingAverage();
+                return entryValue != null ? Values.Money.format(entryValue, view.getClient().getBaseCurrency()) : null;
             }
         });
         column.setSorter(ColumnViewerSorter.create(e -> ((Trade) e).getEntryValueMovingAverage()));
@@ -255,6 +268,8 @@ public class TradesTableViewer
 
         Function<Trade, Money> averagePurchasePriceMovingAverage = t -> {
             Money entryValue = t.getEntryValueMovingAverage();
+            if (entryValue == null)
+                return null;
             return Money.of(entryValue.getCurrencyCode(),
                             Math.round(entryValue.getAmount() / (double) t.getShares() * Values.Share.factor()));
         };
@@ -271,8 +286,8 @@ public class TradesTableViewer
             @Override
             public String getText(Object e)
             {
-                return Values.Money.format(averagePurchasePriceMovingAverage.apply((Trade) e),
-                                view.getClient().getBaseCurrency());
+                Money price = averagePurchasePriceMovingAverage.apply((Trade) e);
+                return price != null ? Values.Money.format(price, view.getClient().getBaseCurrency()) : null;
             }
         });
         column.setSorter(ColumnViewerSorter.create(e -> averagePurchasePriceMovingAverage.apply((Trade) e)));
@@ -395,8 +410,8 @@ public class TradesTableViewer
         column.setGroupLabel(Messages.ColumnReturn);
         column.setMenuLabel(Messages.ColumnReturn + " (" + CostMethod.MOVING_AVERAGE.getLabel() + ")"); //$NON-NLS-1$ //$NON-NLS-2$
         column.setLabelProvider(
-                        new NumberColorLabelProvider<>(Values.Percent2, t -> ((Trade) t).getReturnMovingAverage()));
-        column.setSorter(ColumnViewerSorter.create(e -> ((Trade) e).getReturnMovingAverage()));
+                        new NumberColorLabelProvider<>(Values.Percent2, t -> returnMovingAverage((Trade) t)));
+        column.setSorter(ColumnViewerSorter.create(e -> returnMovingAverage((Trade) e)));
         column.setVisible(false);
         support.addColumn(column);
 

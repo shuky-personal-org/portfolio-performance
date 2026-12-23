@@ -4,14 +4,17 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
 import java.util.List;
 import java.util.Optional;
 
 import name.abuchen.portfolio.math.IRR;
 import name.abuchen.portfolio.model.Adaptable;
 import name.abuchen.portfolio.model.Client;
+import name.abuchen.portfolio.model.CostMethod;
 import name.abuchen.portfolio.model.Named;
 import name.abuchen.portfolio.model.Portfolio;
 import name.abuchen.portfolio.model.PortfolioTransaction;
@@ -23,18 +26,38 @@ import name.abuchen.portfolio.money.Money;
 import name.abuchen.portfolio.money.MoneyCollectors;
 import name.abuchen.portfolio.money.Values;
 import name.abuchen.portfolio.snapshot.filter.ClientTransactionFilter;
-import name.abuchen.portfolio.snapshot.security.LazySecurityPerformanceRecord.LazyValue;
 import name.abuchen.portfolio.snapshot.security.LazySecurityPerformanceSnapshot;
+import name.abuchen.portfolio.snapshot.security.SnapshotCache;
 import name.abuchen.portfolio.util.Dates;
 import name.abuchen.portfolio.util.Interval;
+import name.abuchen.portfolio.util.LazyValue;
 
 public class Trade implements Adaptable
 {
+    private static final class CollateralLot
+    {
+        private long shares;
+        private double amount;
+
+        private CollateralLot(long shares, double amount)
+        {
+            this.shares = shares;
+            this.amount = amount;
+        }
+    }
+
     private final Security security;
     private final Portfolio portfolio;
     private LocalDateTime start;
     private LocalDateTime end;
     private final long shares;
+
+    /**
+     * Real closing transaction, or null for open trades. Set by the collector
+     * because transaction type alone is ambiguous for short trades, and
+     * {@link ClientTransactionFilter} requires the original object.
+     */
+    private PortfolioTransaction realClosingTransaction;
 
     private List<TransactionPair<PortfolioTransaction>> transactions = new ArrayList<>();
 
@@ -60,24 +83,24 @@ public class Trade implements Adaptable
         return transactions.get(0).getTransaction().getType().isPurchase();
     }
 
-    /* package */ void calculate(Client client, CurrencyConverter converter)
+    /* package */ void calculate(Client client, CurrencyConverter converter, SnapshotCache snapshotCache)
     {
         boolean isLong = this.isLong();
 
         // for purchases, getMonetaryAmount() returns the value including taxes
-        // and fees paid
+        // and fees paid. Passing the converter applies the exchange rate
+        // recorded on the transaction (if applicable) instead of the historical
+        // rate of that day
         this.entryValue = transactions.stream() //
                         .filter(t -> t.getTransaction().getType().isPurchase() == isLong)
-                        .map(t -> t.getTransaction().getMonetaryAmount()
-                                        .with(converter.at(t.getTransaction().getDateTime())))
+                        .map(t -> t.getTransaction().getMonetaryAmount(converter))
                         .collect(MoneyCollectors.sum(converter.getTermCurrency()));
 
         // for purchases, getGrossValue() returns the value without taxes and
         // fees paid
         this.entryValueWithoutTaxesAndFees = transactions.stream() //
                         .filter(t -> t.getTransaction().getType().isPurchase() == isLong)
-                        .map(t -> t.getTransaction().getGrossValue()
-                                        .with(converter.at(t.getTransaction().getDateTime())))
+                        .map(t -> t.getTransaction().getGrossValue(converter))
                         .collect(MoneyCollectors.sum(converter.getTermCurrency()));
 
         if (end != null)
@@ -86,16 +109,14 @@ public class Trade implements Adaptable
             // (after) taxes and fees deducted
             this.exitValue = transactions.stream() //
                             .filter(t -> t.getTransaction().getType().isLiquidation() == isLong)
-                            .map(t -> t.getTransaction().getMonetaryAmount()
-                                            .with(converter.at(t.getTransaction().getDateTime())))
+                            .map(t -> t.getTransaction().getMonetaryAmount(converter))
                             .collect(MoneyCollectors.sum(converter.getTermCurrency()));
 
             // for sales, getGrossValue() returns the sales proceeds without
             // (before) taxes and fees deducted
             this.exitValueWithoutTaxesAndFees = transactions.stream() //
                             .filter(t -> t.getTransaction().getType().isLiquidation() == isLong)
-                            .map(t -> t.getTransaction().getGrossValue()
-                                            .with(converter.at(t.getTransaction().getDateTime())))
+                            .map(t -> t.getTransaction().getGrossValue(converter))
                             .collect(MoneyCollectors.sum(converter.getTermCurrency()));
 
             this.holdingPeriod = Math.round(transactions.stream() //
@@ -134,9 +155,9 @@ public class Trade implements Adaptable
         calculateIRR(converter);
 
         this.entryValueMovingAverage = new LazyValue<>(
-                        () -> getMovingAverageCost(client, converter, TaxesAndFees.INCLUDED));
+                        () -> getMovingAverageCost(client, converter, snapshotCache, TaxesAndFees.INCLUDED));
         this.entryValueMovingAverageWithoutTaxesAndFees = new LazyValue<>(
-                        () -> getMovingAverageCost(client, converter, TaxesAndFees.NOT_INCLUDED));
+                        () -> getMovingAverageCost(client, converter, snapshotCache, TaxesAndFees.NOT_INCLUDED));
     }
 
     private void calculateIRR(CurrencyConverter converter)
@@ -145,23 +166,33 @@ public class Trade implements Adaptable
         List<Double> values = new ArrayList<>();
 
         // need mutable variable within lambda below, using array workaround
-        double[] collateral = {0};
+        double[] totalCollateral = { 0 };
+        double[] remainingCollateral = { 0 };
+        Deque<CollateralLot> collateralLots = new ArrayDeque<>();
+
         transactions.stream().forEach(t -> {
             dates.add(t.getTransaction().getDateTime().toLocalDate());
 
-            double amount = t.getTransaction().getMonetaryAmount().with(converter.at(t.getTransaction().getDateTime()))
-                            .getAmount() / Values.Amount.divider();
+            double amount = t.getTransaction().getMonetaryAmount(converter).getAmount() / Values.Amount.divider();
 
             if (t.getTransaction().getType().isPurchase() == isLong())
             {
-                collateral[0] += amount;
+                if (!isLong())
+                {
+                    collateralLots.addLast(new CollateralLot(t.getTransaction().getShares(), amount));
+                    totalCollateral[0] += amount;
+                    remainingCollateral[0] += amount;
+                }
                 amount = -amount;
             }
             else if (!isLong())
             {
+                double collateralReleased = releaseCollateral(collateralLots, t.getTransaction().getShares());
+                remainingCollateral[0] = Math.max(0, remainingCollateral[0] - collateralReleased);
+
                 // for short trade, for the closing transaction, we look
                 // how much collateral we should return
-                amount = collateral[0] - amount;
+                amount = collateralReleased - amount;
             }
 
             values.add(amount);
@@ -172,7 +203,7 @@ public class Trade implements Adaptable
             dates.add(LocalDate.now());
             double amount = exitValue.getAmount() / Values.Amount.divider();
             if (!isLong())
-                amount = collateral[0] - amount;
+                amount = remainingCollateral[0] - amount;
             values.add(amount);
         }
 
@@ -184,10 +215,45 @@ public class Trade implements Adaptable
             else
                 endDate = end.toLocalDate();
             dates.add(endDate);
-            values.add(collateral[0]);
+            values.add(totalCollateral[0]);
         }
 
         this.irr = IRR.calculate(dates, values);
+    }
+
+    private static double releaseCollateral(Deque<CollateralLot> lots, long sharesToCover)
+    {
+        double released = 0;
+        long remainingShares = sharesToCover;
+
+        while (remainingShares > 0 && !lots.isEmpty())
+        {
+            CollateralLot lot = lots.peekFirst();
+            if (lot == null)
+                break;
+
+            if (remainingShares >= lot.shares)
+            {
+                released += lot.amount;
+                remainingShares -= lot.shares;
+                lots.removeFirst();
+            }
+            else if (lot.shares > 0)
+            {
+                double fraction = (double) remainingShares / (double) lot.shares;
+                double partialAmount = lot.amount * fraction;
+                released += partialAmount;
+                lot.amount -= partialAmount;
+                lot.shares -= remainingShares;
+                remainingShares = 0;
+            }
+            else
+            {
+                lots.removeFirst();
+            }
+        }
+
+        return released;
     }
 
     public Security getSecurity()
@@ -208,6 +274,21 @@ public class Trade implements Adaptable
     /* package */ void setEnd(LocalDateTime end)
     {
         this.end = end;
+    }
+
+    /** Sets the original transaction that closed this trade. */
+    /* package */ void setRealClosingTransaction(PortfolioTransaction transaction)
+    {
+        this.realClosingTransaction = transaction;
+    }
+
+    /**
+     * Returns the original closing transaction, unlike
+     * {@link #getClosingTransaction()}, which may return a split copy.
+     */
+    public Optional<PortfolioTransaction> getRealClosingTransaction()
+    {
+        return Optional.ofNullable(realClosingTransaction);
     }
 
     public LocalDateTime getStart()
@@ -250,14 +331,41 @@ public class Trade implements Adaptable
         return entryValue;
     }
 
+    /**
+     * The moving average acquisition cost of the shares, or null when the
+     * trade has none: a short position was never acquired. Every moving
+     * average value of the trade is null together with this one.
+     */
     public Money getEntryValueMovingAverage()
     {
         return entryValueMovingAverage.get();
     }
 
+    public Money getEntryValueWithoutTaxesAndFees()
+    {
+        return entryValueWithoutTaxesAndFees;
+    }
+
+    /** @see #getEntryValueMovingAverage() for when this is null */
+    public Money getEntryValueMovingAverageWithoutTaxesAndFees()
+    {
+        return entryValueMovingAverageWithoutTaxesAndFees.get();
+    }
+
     public Money getExitValue()
     {
         return exitValue;
+    }
+
+    /**
+     * The exit value without the taxes and fees of the closing transactions.
+     * For an open trade this is identical to {@link #getExitValue()}: the exit
+     * is a valuation at the current market price, and no charges have been
+     * incurred.
+     */
+    public Money getExitValueWithoutTaxesAndFees()
+    {
+        return exitValueWithoutTaxesAndFees;
     }
 
     public Money getProfitLoss()
@@ -268,9 +376,11 @@ public class Trade implements Adaptable
             return entryValue.subtract(exitValue);
     }
 
+    /** @see #getEntryValueMovingAverage() for when this is null */
     public Money getProfitLossMovingAverage()
     {
-        return exitValue.subtract(entryValueMovingAverage.get());
+        var entry = entryValueMovingAverage.get();
+        return entry != null ? exitValue.subtract(entry) : null;
     }
 
     public Money getProfitLossWithoutTaxesAndFees()
@@ -281,9 +391,11 @@ public class Trade implements Adaptable
             return entryValueWithoutTaxesAndFees.subtract(exitValueWithoutTaxesAndFees);
     }
 
+    /** @see #getEntryValueMovingAverage() for when this is null */
     public Money getProfitLossMovingAverageWithoutTaxesAndFees()
     {
-        return exitValueWithoutTaxesAndFees.subtract(entryValueMovingAverageWithoutTaxesAndFees.get());
+        var entry = entryValueMovingAverageWithoutTaxesAndFees.get();
+        return entry != null ? exitValueWithoutTaxesAndFees.subtract(entry) : null;
     }
 
     public long getHoldingPeriod()
@@ -304,9 +416,16 @@ public class Trade implements Adaptable
             return 1 - (exitValue.getAmount() / (double) entryValue.getAmount());
     }
 
+    /**
+     * @return NaN when the moving average acquisition cost is undefined
+     * @see #getEntryValueMovingAverage()
+     */
     public double getReturnMovingAverage()
     {
-        return (exitValue.getAmount() / (double) entryValueMovingAverage.get().getAmount()) - 1;
+        var entry = entryValueMovingAverage.get();
+        if (entry == null)
+            return Double.NaN;
+        return (exitValue.getAmount() / (double) entry.getAmount()) - 1;
     }
 
     /**
@@ -352,27 +471,36 @@ public class Trade implements Adaptable
                         shares, start, entryValue, end, exitValue);
     }
 
-    private Money getMovingAverageCost(Client client, CurrencyConverter converter, TaxesAndFees taxesAndFees)
+    private Money getMovingAverageCost(Client client, CurrencyConverter converter, SnapshotCache snapshotCache,
+                    TaxesAndFees taxesAndFees)
     {
-        var closingTransaction = transactions.stream() //
-                        .filter(t -> t.getTransaction().getType().isLiquidation()) //
-                        .findFirst().map(t -> t.getTransaction());
+        // a position that was never acquired has no acquisition cost: for a
+        // short trade the answer is "undefined", not a number the caller has
+        // to know is meaningless
 
-        Client filteredClient = client;
-        if (closingTransaction.isPresent())
-        {
+        if (!isLong())
+            return null;
+
+        var interval = Interval.of(LocalDate.MIN, realClosingTransaction != null
+                        ? realClosingTransaction.getDateTime().toLocalDate()
+                        : LocalDate.now());
+
+        // open trades share one unfiltered snapshot across all securities
+
+        var snapshot = snapshotCache.lookup(client, realClosingTransaction, converter, interval, () -> {
+
             // if a closing transaction is present, we need to calculate the
-            // moving average costs based on all transactions before the
-            // closing transaction
+            // moving average costs based on all transactions before the closing
+            // transaction
 
-            filteredClient = new ClientTransactionFilter(security, closingTransaction.get()).filter(client);
-        }
+            Client filteredClient = realClosingTransaction != null
+                            ? new ClientTransactionFilter(security, realClosingTransaction).filter(client)
+                            : client;
 
-        var snapshot = LazySecurityPerformanceSnapshot.create(filteredClient, converter,
-                        Interval.of(LocalDate.MIN,
-                                        closingTransaction.isPresent()
-                                                        ? closingTransaction.get().getDateTime().toLocalDate()
-                                                        : LocalDate.now()));
+            // the closing transaction may be dated after today
+            return LazySecurityPerformanceSnapshot.createUncapped(filteredClient, converter, interval);
+        });
+
         var r = snapshot.getRecord(security);
         if (r.isEmpty())
             return null;
@@ -381,10 +509,11 @@ public class Trade implements Adaptable
         // the moving average purchase value based on the number of shares
         // sold
 
-        var totalCosts = taxesAndFees == TaxesAndFees.INCLUDED //
-                        ? r.get().getMovingAverageCost().get()
-                        : r.get().getMovingAverageCostWithoutTaxesAndFees().get();
-        var totalShares = r.get().getSharesHeld().get();
+        Money totalCosts = r.get().getCost(CostMethod.MOVING_AVERAGE, taxesAndFees);
+        var totalShares = r.get().getSharesHeld();
+
+        if (totalShares <= 0)
+            return Money.of(totalCosts.getCurrencyCode(), 0);
 
         var cost = BigDecimal.valueOf(shares / (double) totalShares) //
                         .multiply(BigDecimal.valueOf(totalCosts.getAmount())) //

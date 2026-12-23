@@ -6,12 +6,15 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.Month;
 import java.util.List;
 
 import org.junit.Test;
+import org.mockito.MockedStatic;
+import org.mockito.Mockito;
 
 import name.abuchen.portfolio.junit.AccountBuilder;
 import name.abuchen.portfolio.junit.PortfolioBuilder;
@@ -387,6 +390,40 @@ public class ClientPerformanceSnapshotTest
         assertThat(snapshot.getCategoryByType(CategoryType.CURRENCY_GAINS).getValuation(), is(currencyGains.toMoney()));
     }
 
+    /**
+     * A transfer between two accounts of the client is not a cash flow into
+     * or out of the client. If the transfer exchanges currencies at a rate
+     * different from the daily rate, the difference is a currency gain and
+     * must be part of the IRR (like for the TTWROR) instead of a cash flow.
+     */
+    @Test
+    public void testIRRWithTransferBetweenAccountsInOtherCurrency()
+    {
+        Client client = new Client();
+
+        Account eur = new AccountBuilder() //
+                        .deposit_("2015-01-01", Values.Amount.factorize(1000)) //
+                        .addTo(client);
+        Account usd = new AccountBuilder("USD").addTo(client);
+
+        // exchange 1,000 EUR into 1,300 USD (daily rate is 1.2043)
+        AccountTransferEntry entry = new AccountTransferEntry(eur, usd);
+        entry.setDate(LocalDateTime.parse("2015-01-02T00:00"));
+        entry.getSourceTransaction().setMonetaryAmount(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(1000)));
+        entry.getTargetTransaction().setMonetaryAmount(Money.of("USD", Values.Amount.factorize(1300)));
+        entry.insert();
+
+        CurrencyConverter converter = new TestCurrencyConverter();
+        ClientPerformanceSnapshot snapshot = new ClientPerformanceSnapshot(client, converter, //
+                        LocalDate.parse("2015-01-01"), LocalDate.parse("2015-01-16"));
+
+        double initial = snapshot.getValue(CategoryType.INITIAL_VALUE).getAmount();
+        double fin = snapshot.getValue(CategoryType.FINAL_VALUE).getAmount();
+
+        assertThat(snapshot.getValue(CategoryType.TRANSFERS), is(Money.of(CurrencyUnit.EUR, 0)));
+        assertEquals(Math.pow(fin / initial, 365d / 15) - 1, snapshot.getPerformanceIRR(), 0.0001);
+    }
+
     @Test
     public void testDividendTransactionWithTaxes()
     {
@@ -520,14 +557,23 @@ public class ClientPerformanceSnapshotTest
 
         // assertions - unrealized gains
 
-        assertThat(snapshot.getValue(CategoryType.CAPITAL_GAINS), is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(
+        // Fork (d1b3d19ef "Fix Capital gains isolated from forex gains"):
+        // the forex part of the unrealized gains is moved out of
+        // CAPITAL_GAINS into FOREX_CAPITAL_GAINS. Upstream's expected
+        // CAPITAL_GAINS total is therefore CAPITAL_GAINS + FOREX_CAPITAL_GAINS.
+
+        assertThat(unrealizedCapitalGainsInclForex(snapshot), is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(
                         // price at end * exchange rate at end
                         (120.0 * 5 / 1.1588)
                                         // price at start * exchange rate at
                                         // start period
                                         - (100.0 * 5 / 1.1915)))));
 
-        assertThat(snapshot.getCategoryByType(CategoryType.CAPITAL_GAINS).getPositions().get(0).getForexGain(),
+        assertThat(snapshot.getValue(CategoryType.FOREX_CAPITAL_GAINS).isZero(), is(false));
+
+        // upstream asserts the forex gain of the CAPITAL_GAINS position; in
+        // the fork it is the value of the FOREX_CAPITAL_GAINS position
+        assertThat(snapshot.getCategoryByType(CategoryType.FOREX_CAPITAL_GAINS).getPositions().get(0).getValue(),
                         is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(
                                         // price at start w/
                                         // exchange rate at end
@@ -538,6 +584,9 @@ public class ClientPerformanceSnapshotTest
                                                         - (100.0 * 5 / 1.1915)))));
 
         // assertions - realized gains
+
+        // unchanged by d1b3d19ef: REALIZED_CAPITAL_GAINS still includes the
+        // forex part, which its positions report as forex gain
 
         assertThat(snapshot.getValue(CategoryType.REALIZED_CAPITAL_GAINS),
                         is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(
@@ -604,14 +653,24 @@ public class ClientPerformanceSnapshotTest
 
         // assertions - unrealized gains
 
-        assertThat(snapshot.getValue(CategoryType.CAPITAL_GAINS), is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(
+        // Fork (d1b3d19ef "Fix Capital gains isolated from forex gains"):
+        // the forex part of the unrealized gains is moved out of
+        // CAPITAL_GAINS into FOREX_CAPITAL_GAINS. Upstream's expected
+        // CAPITAL_GAINS total is therefore CAPITAL_GAINS + FOREX_CAPITAL_GAINS.
+
+        assertThat(unrealizedCapitalGainsInclForex(snapshot), is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(
                         // price at end * exchange rate at end
                         (120.0 * (5 + 10) / 1.1588)
                                         // purchase price
                                         - (90.0 * 5) //
                                         - (80.0 * 10)))));
 
+        assertThat(snapshot.getValue(CategoryType.FOREX_CAPITAL_GAINS).isZero(), is(false));
+
         // assertions - realized gains
+
+        // unchanged by d1b3d19ef: REALIZED_CAPITAL_GAINS still includes the
+        // forex part, which its positions report as forex gain
 
         assertThat(snapshot.getValue(CategoryType.REALIZED_CAPITAL_GAINS),
                         is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(
@@ -623,12 +682,43 @@ public class ClientPerformanceSnapshotTest
                                                         // start of period
                                                         - (90.0 * 5)))));
 
+        // exchange rate purchase
+        var ratePurchase = client.getPortfolios().stream().flatMap(p -> p.getTransactions().stream())
+                        .filter(p -> p.getDateTime().equals(LocalDateTime.parse("2015-01-02T00:00"))).findFirst().get()
+                        .getUnit(Transaction.Unit.Type.GROSS_VALUE).get().getExchangeRate();
+
+        var rateSale = client.getPortfolios().stream().flatMap(p -> p.getTransactions().stream())
+                        .filter(p -> p.getDateTime().equals(LocalDateTime.parse("2015-01-09T00:00"))).findFirst().get()
+                        .getUnit(Transaction.Unit.Type.GROSS_VALUE).get().getExchangeRate();
+
+        // relieved USD cost basis in minor units, matching
+        // CapitalGainsCalculation#startForex (Math.round == HALF_UP)
+        var relievedForexBasis = Math.round(90.0 * 5 / ratePurchase.doubleValue() * 100);
+
+        // that basis valued at the sale's exchange rate, rounded like the
+        // production code (CapitalGainsCalculation#relievedForexInTerm), which
+        // uses RoundingMode.HALF_DOWN rather than Math.round's HALF_UP
+        var relievedForexBasisInTerm = BigDecimal.valueOf(relievedForexBasis)
+                        .multiply(BigDecimal.valueOf(rateSale.doubleValue()))
+                        .setScale(0, RoundingMode.HALF_DOWN).longValue();
+
         assertThat(snapshot.getCategoryByType(CategoryType.REALIZED_CAPITAL_GAINS).getPositions().get(0).getForexGain(),
                         is(Money.of(CurrencyUnit.EUR,
-                                        // value at start -> to USD with rate at
-                                        // start -> back to EUR with rate at end
-                                        // -> minus start value
-                                        Values.Amount.factorize((90.0 * 5 * 1.2043 / 1.1813) - (90.0 * 5)))));
+                                        // currency gains now use the exchange
+                                        // rate recorded on the transaction
+                                        // (matching the moving-average method):
+                                        // the relieved USD cost basis valued at
+                                        // the sale's exchange rate, less the
+                                        // relieved EUR cost basis. Because the
+                                        // USD basis is carried in minor units
+                                        // it differs from the historic
+                                        // round-trip (EUR 8.76) by one cent of
+                                        // rounding.
+                                        relievedForexBasisInTerm - Values.Amount.factorize(90.0 * 5))));
+
+        // with the explicit monetary amount
+        assertThat(snapshot.getCategoryByType(CategoryType.REALIZED_CAPITAL_GAINS).getPositions().get(0).getForexGain(),
+                        is(Money.of(CurrencyUnit.EUR, 877L)));
 
         assertThat(snapshot.getAbsoluteDelta(),
                         is(snapshot.getValue(CategoryType.FINAL_VALUE)
@@ -705,11 +795,24 @@ public class ClientPerformanceSnapshotTest
                         .getPosition().getShares(), is(Values.Share.factorize(-1)));
     }
 
+    /**
+     * Fork (d1b3d19ef): unrealized capital gains as upstream defines them,
+     * i.e. including the forex part that the fork reports separately.
+     */
+    private static Money unrealizedCapitalGainsInclForex(ClientPerformanceSnapshot snapshot)
+    {
+        return snapshot.getValue(CategoryType.CAPITAL_GAINS)
+                        .add(snapshot.getValue(CategoryType.FOREX_CAPITAL_GAINS));
+    }
+
     public static void assertThatCalculationWorksOut(ClientPerformanceSnapshot snapshot, CurrencyConverter converter)
     {
         MutableMoney valueAtEndOfPeriod = MutableMoney.of(converter.getTermCurrency());
         valueAtEndOfPeriod.add(snapshot.getValue(CategoryType.INITIAL_VALUE));
         valueAtEndOfPeriod.add(snapshot.getValue(CategoryType.CAPITAL_GAINS));
+        // fork (d1b3d19ef): the forex part of the unrealized gains is a
+        // category of its own
+        valueAtEndOfPeriod.add(snapshot.getValue(CategoryType.FOREX_CAPITAL_GAINS));
         valueAtEndOfPeriod.add(snapshot.getValue(CategoryType.REALIZED_CAPITAL_GAINS));
         valueAtEndOfPeriod.add(snapshot.getValue(CategoryType.EARNINGS));
         valueAtEndOfPeriod.subtract(snapshot.getValue(CategoryType.FEES));
@@ -718,5 +821,47 @@ public class ClientPerformanceSnapshotTest
         valueAtEndOfPeriod.add(snapshot.getValue(CategoryType.TRANSFERS));
 
         assertThat(valueAtEndOfPeriod.toMoney(), is(snapshot.getValue(CategoryType.FINAL_VALUE)));
+    }
+
+    // #463
+    @Test
+    public void testReportingPeriodExtendingIntoTheFuture()
+    {
+        var today = LocalDate.parse("2024-05-10");
+
+        try (MockedStatic<LocalDate> mockedStatic = Mockito.mockStatic(LocalDate.class, invocation -> {
+            if (invocation.getMethod().getName().equals("now"))
+                return today;
+            else
+                return invocation.callRealMethod();
+        }))
+        {
+            var client = new Client();
+
+            var security = new SecurityBuilder() //
+                            .addPrice("2024-03-11", Values.Quote.factorize(100)) //
+                            .addPrice("2024-05-10", Values.Quote.factorize(110)) //
+                            .addTo(client);
+
+            var account = new AccountBuilder() //
+                            .deposit_("2024-03-11", Values.Amount.factorize(1000)) //
+                            .addTo(client);
+
+            new PortfolioBuilder(account) //
+                            .buy(security, "2024-03-11", Values.Share.factorize(10), Values.Amount.factorize(1000)) //
+                            .addTo(client);
+
+            var converter = new TestCurrencyConverter();
+            var startOfYear = LocalDate.parse("2023-12-31");
+
+            var currentYear = new ClientPerformanceSnapshot(client, converter, startOfYear,
+                            LocalDate.parse("2024-12-31"));
+            var untilToday = new ClientPerformanceSnapshot(client, converter, startOfYear, today);
+
+            assertThat(currentYear.getEndClientSnapshot().getTime(), is(today));
+            assertThat(currentYear.getValue(CategoryType.FINAL_VALUE),
+                            is(Money.of(CurrencyUnit.EUR, Values.Amount.factorize(1100))));
+            assertEquals(untilToday.getPerformanceIRR(), currentYear.getPerformanceIRR(), 0.000001);
+        }
     }
 }

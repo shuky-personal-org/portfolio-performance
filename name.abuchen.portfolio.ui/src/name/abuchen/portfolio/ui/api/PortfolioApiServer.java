@@ -61,6 +61,8 @@ public class PortfolioApiServer
         PortfolioLog.info("  POST /api/v1/portfolios/{portfolioId}/securities/{securityUuid}/prices - Add security price");
         PortfolioLog.info("  PUT /api/v1/portfolios/{portfolioId}/securities/{securityUuid}/prices/{date} - Update security price");
         PortfolioLog.info("  DELETE /api/v1/portfolios/{portfolioId}/securities/{securityUuid}/prices/{date} - Delete security price");
+        if (name.abuchen.portfolio.ui.api.controller.CrossCheckController.isEnabled())
+            PortfolioLog.info("  GET /api/v1/portfolios/{portfolioId}/crosscheck - Cross-check fork paths vs upstream engine (PP_CROSSCHECK on)");
         PortfolioLog.info("");
         PortfolioLog.info("🌐 Server running at: http://localhost:" + port);
     }

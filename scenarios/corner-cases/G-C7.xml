@@ -1,0 +1,105 @@
+<client id="1">
+  <version>66</version>
+  <baseCurrency>EUR</baseCurrency>
+  <securities>
+    <security id="2">
+      <uuid>34159c42-f184-5bd3-af22-440eaf39fdbb</uuid>
+      <name>S</name>
+      <currencyCode>EUR</currencyCode>
+      <feed>MANUAL</feed>
+      <prices>
+        <price t="2024-12-30" v="10000000000"/>
+        <price t="2024-12-31" v="10000000000"/>
+        <price t="2025-01-02" v="11000000000"/>
+      </prices>
+      <attributes>
+        <map/>
+      </attributes>
+      <events/>
+      <isRetired>false</isRetired>
+    </security>
+  </securities>
+  <watchlists/>
+  <accounts>
+    <account id="3">
+      <uuid>42f41c47-4388-51a9-95ff-dbb25b3e9f2d</uuid>
+      <name>A</name>
+      <currencyCode>EUR</currencyCode>
+      <isRetired>false</isRetired>
+      <transactions>
+        <account-transaction id="4">
+          <uuid>22a75606-314f-5bed-9534-c82c22590ce4</uuid>
+          <date>2024-12-30T00:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>100000</amount>
+          <shares>0</shares>
+          <type>DEPOSIT</type>
+        </account-transaction>
+        <account-transaction id="5">
+          <uuid>809ee99e-d728-58db-8873-6cddfc1b7d62</uuid>
+          <date>2024-12-31T00:00</date>
+          <currencyCode>EUR</currencyCode>
+          <amount>100000</amount>
+          <security reference="2"/>
+          <shares>0</shares>
+          <type>BUY</type>
+          <crossEntry class="buysell" id="6">
+            <portfolio id="7">
+              <uuid>85622ef8-c7d6-5999-9c85-d0f071c3b38f</uuid>
+              <name>P</name>
+              <isRetired>false</isRetired>
+              <referenceAccount reference="3"/>
+              <transactions>
+                <portfolio-transaction id="8">
+                  <uuid>9e25076b-8698-5924-b0ce-023a67634109</uuid>
+                  <date>2024-12-31T00:00</date>
+                  <currencyCode>EUR</currencyCode>
+                  <amount>100000</amount>
+                  <security reference="2"/>
+                  <shares>1000000000</shares>
+                  <type>BUY</type>
+                  <crossEntry class="buysell" reference="6"/>
+                </portfolio-transaction>
+              </transactions>
+              <attributes>
+                <map/>
+              </attributes>
+            </portfolio>
+            <portfolioTransaction reference="8"/>
+            <account reference="3"/>
+            <accountTransaction reference="5"/>
+          </crossEntry>
+        </account-transaction>
+      </transactions>
+      <attributes>
+        <map/>
+      </attributes>
+    </account>
+  </accounts>
+  <portfolios>
+    <portfolio reference="7"/>
+  </portfolios>
+  <plans/>
+  <taxonomies/>
+  <dashboards>
+    <dashboard name="Corner cases">
+      <id>corner-cases-dashboard</id>
+      <configuration/>
+      <columns>
+        <column>
+          <weight>1</weight>
+          <widgets>
+            <widget type="ASSET_CHART">
+              <label>Accumulated realized/unrealized capital gains</label>
+              <configuration>
+            <entry><string>DATA_SERIES</string><string>Client-realized_capital_gains_accumulated,Client-unrealized_capital_gains_accumulated</string></entry>
+            <entry><string>REPORTING_PERIOD</string><string>F2024-12-31_2025-01-02</string></entry>
+              </configuration>
+            </widget>
+          </widgets>
+        </column>
+      </columns>
+    </dashboard>
+  </dashboards>
+  <properties/>
+</client>

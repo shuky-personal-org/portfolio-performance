@@ -21,7 +21,9 @@ import javax.ws.rs.core.MediaType;
 import javax.ws.rs.core.Response;
 
 import name.abuchen.portfolio.model.Client;
+import name.abuchen.portfolio.model.CostMethod;
 import name.abuchen.portfolio.model.Security;
+import name.abuchen.portfolio.model.TaxesAndFees;
 import name.abuchen.portfolio.money.CurrencyConverter;
 import name.abuchen.portfolio.money.CurrencyConverterImpl;
 import name.abuchen.portfolio.money.ExchangeRateProviderFactory;
@@ -29,7 +31,7 @@ import name.abuchen.portfolio.money.Money;
 import name.abuchen.portfolio.money.Quote;
 import name.abuchen.portfolio.money.Values;
 import name.abuchen.portfolio.snapshot.security.CapitalGainsRecord;
-import name.abuchen.portfolio.snapshot.security.SecurityPerformanceRecord;
+import name.abuchen.portfolio.snapshot.security.LazySecurityPerformanceRecord;
 import name.abuchen.portfolio.ui.api.dto.SecurityDto;
 import name.abuchen.portfolio.ui.api.dto.SecurityMutationDto;
 import name.abuchen.portfolio.ui.api.dto.SecurityPriceUpdatesDto;
@@ -560,6 +562,34 @@ public class SecurityController extends BaseController {
     }
     
     /**
+     * CC-10: FIFO cost per share held, without fees and taxes, in the security
+     * currency; 0 when no long shares are held.
+     */
+    static Double avgPricePerShare(LazySecurityPerformanceRecord record) {
+        Quote avgPrice = record.getCostPerSharesHeld(CostMethod.FIFO, TaxesAndFees.NOT_INCLUDED);
+        return avgPrice == null ? null : avgPrice.getAmount() / (double) Values.Quote.factor();
+    }
+
+    /**
+     * Sets the market value of a holding in the security and in the base
+     * currency. The cached record is calculated with enforceBaseCurrency=false,
+     * i.e. its market value is in the security currency; the base-currency
+     * value is that value converted at the valuation date (the end of the
+     * snapshot interval), as upstream does for the client's base currency.
+     */
+    static void setHoldingValues(SecurityDto dto, Money marketValue, CurrencyConverter baseConverter,
+                    CurrencyConverter securityCurrencyConverter, LocalDate valuationDate)
+    {
+        if (marketValue == null)
+            return;
+
+        Money inSecurityCurrency = securityCurrencyConverter.convert(valuationDate, marketValue);
+        Money inBase = baseConverter.convert(valuationDate, marketValue);
+        dto.setTotalHoldingValueBaseCurrency(inBase.getAmount() / Values.Money.divider());
+        dto.setTotalHoldingValueSecurityCurrency(inSecurityCurrency.getAmount() / Values.Money.divider());
+    }
+
+    /**
      * Helper method to calculate and populate holdings data for a security.
      * Uses pre-created performance snapshots for efficiency.
      * Calculates:
@@ -586,75 +616,71 @@ public class SecurityController extends BaseController {
             LocalDate today = LocalDate.now();
             
             // Get all-time performance record
-            Optional<SecurityPerformanceRecord> recordOpt = snapshots.allTime().getRecord(security);
+            Optional<LazySecurityPerformanceRecord> recordOpt = snapshots.allTime().getRecord(security);
             
             if (recordOpt.isPresent()) {
-                SecurityPerformanceRecord record = recordOpt.get();
+                LazySecurityPerformanceRecord record = recordOpt.get();
                 
                 // Set shares held (convert from internal representation)
                 long sharesHeld = record.getSharesHeld();
                 dto.setSharesHeld(sharesHeld / (double) Values.Share.factor());
                 
-                // Set average price per share (FIFO cost per share)
-                Quote avgPrice = record.getFifoCostPerSharesHeld();
-                if (avgPrice != null && sharesHeld > 0) {
-                    // Convert from internal representation (Value.Quote) to actual price
-                    dto.setAvgPricePerShare(avgPrice.getAmount() / (double) Values.Quote.factor());
-                }
+                // Set average price per share (FIFO cost per share, without
+                // fees and taxes)
+                // CC-10: a closed (or short) position has no long shares;
+                // upstream's getCostPerSharesHeld returns 0 then, so the
+                // field is served as 0 (it used to be left out).
+                dto.setAvgPricePerShare(avgPricePerShare(record));
                 
-                // Set total holding value
-                // Market value from record is in base currency
-                Money marketValueInBase = record.getMarketValue();
-                if (marketValueInBase != null) {
-                    dto.setTotalHoldingValueBaseCurrency(marketValueInBase.getAmount() / Values.Money.factor());
-                    
-                    // Convert back to security currency
-                    Money marketValueInSecurityCurrency = securityCurrencyConverter.convert(today, marketValueInBase);
-                    dto.setTotalHoldingValueSecurityCurrency(marketValueInSecurityCurrency.getAmount() / Values.Money.factor());
-                }
+                // Set total holding value. The cached record is calculated
+                // with enforceBaseCurrency=false, i.e. in the security
+                // currency; the base-currency value is that value converted
+                // at the valuation date (today, the end of the snapshot
+                // interval), as upstream does for the client's base currency.
+                setHoldingValues(dto, record.getMarketValue(), baseConverter, securityCurrencyConverter, today);
                 
                 // Set total earnings (dividends)
                 Money sumOfDividends = record.getSumOfDividends();
                 if (sumOfDividends != null) {
                     // Convert to base currency
                     Money dividendsInBase = baseConverter.convert(today, sumOfDividends);
-                    dto.setTotalEarnings(dividendsInBase.getAmount() / Values.Money.factor());
+                    dto.setTotalEarnings(dividendsInBase.getAmount() / Values.Money.divider());
                 }
                 
                 // Set all-time unrealized gains
-                Money capitalGainsSecurityCurrency = record.getCapitalGainsOnHoldings();
+                Money capitalGainsSecurityCurrency = record.getUnrealizedGainsOnHoldingsFifo();
                 Money capitalGainsBaseCurrency = baseConverter.convert(today, capitalGainsSecurityCurrency);
                 dto.setUnrealizedGainsAllTimeSecurityCurrency(
-                                capitalGainsSecurityCurrency.getAmount() / Values.Money.factor());
-                dto.setUnrealizedGainsAllTime(capitalGainsBaseCurrency.getAmount() / Values.Money.factor());
+                                capitalGainsSecurityCurrency.getAmount() / Values.Money.divider());
+                dto.setUnrealizedGainsAllTime(capitalGainsBaseCurrency.getAmount() / Values.Money.divider());
                 
             } else {
                 logger.warn("No All-Time performance record found for security: {}", security.getName());
             }
             
             // Get YTD performance record
-            Optional<SecurityPerformanceRecord> ytdRecordOpt = snapshots.yearToDate().getRecord(security);
+            Optional<LazySecurityPerformanceRecord> ytdRecordOpt = snapshots.yearToDate().getRecord(security);
             if (ytdRecordOpt.isPresent()) {
-                SecurityPerformanceRecord ytdRecord = ytdRecordOpt.get();
+                LazySecurityPerformanceRecord ytdRecord = ytdRecordOpt.get();
                 // Set YTD unrealized gains
-                Money capitalGainsSecurityCurrency = ytdRecord.getCapitalGainsOnHoldings();
+                Money capitalGainsSecurityCurrency = ytdRecord.getUnrealizedGainsOnHoldingsFifo();
                 Money capitalGainsBaseCurrency = baseConverter.convert(today, capitalGainsSecurityCurrency);
                 dto.setUnrealizedGainsYTDSecurityCurrency(
-                                capitalGainsSecurityCurrency.getAmount() / Values.Money.factor());
-                dto.setUnrealizedGainsYTD(capitalGainsBaseCurrency.getAmount() / Values.Money.factor());
+                                capitalGainsSecurityCurrency.getAmount() / Values.Money.divider());
+                dto.setUnrealizedGainsYTD(capitalGainsBaseCurrency.getAmount() / Values.Money.divider());
             } else {
                 logger.warn("No YTD performance record found for security: {}", security.getName());
             }
             
             // Get daily performance record
-            Optional<SecurityPerformanceRecord> dailyRecordOpt = snapshots.daily().getRecord(security);
+            Optional<LazySecurityPerformanceRecord> dailyRecordOpt = snapshots.dailyRecord(security);
             if (dailyRecordOpt.isPresent()) {
-                SecurityPerformanceRecord dailyRecord = dailyRecordOpt.get();
-                Money capitalGainsSecurityCurrency = dailyRecord.getCapitalGainsOnHoldings();
+                LazySecurityPerformanceRecord dailyRecord = dailyRecordOpt.get();
+                Money capitalGainsSecurityCurrency = dailyRecord.getUnrealizedGainsOnHoldingsFifo();
                 Money capitalGainsBaseCurrency = baseConverter.convert(today, capitalGainsSecurityCurrency);
                 dto.setUnrealizedGainsDailySecurityCurrency(
-                                capitalGainsSecurityCurrency.getAmount() / Values.Money.factor());
-                dto.setUnrealizedGainsDaily(capitalGainsBaseCurrency.getAmount() / Values.Money.factor());
+                                capitalGainsSecurityCurrency.getAmount() / Values.Money.divider());
+                dto.setUnrealizedGainsDaily(capitalGainsBaseCurrency.getAmount() / Values.Money.divider());
 
                 double dailyReturn = dailyRecord.getTrueTimeWeightedRateOfReturn();
                 if (Double.isFinite(dailyReturn)) {

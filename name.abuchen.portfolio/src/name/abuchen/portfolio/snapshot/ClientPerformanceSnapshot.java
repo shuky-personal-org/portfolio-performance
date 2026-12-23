@@ -29,10 +29,10 @@ import name.abuchen.portfolio.money.Money;
 import name.abuchen.portfolio.money.MoneyCollectors;
 import name.abuchen.portfolio.money.MutableMoney;
 import name.abuchen.portfolio.money.Values;
+import name.abuchen.portfolio.model.CostMethod;
 import name.abuchen.portfolio.snapshot.security.CapitalGainsRecord;
-import name.abuchen.portfolio.snapshot.security.SecurityPerformanceIndicator;
-import name.abuchen.portfolio.snapshot.security.SecurityPerformanceRecord;
-import name.abuchen.portfolio.snapshot.security.SecurityPerformanceSnapshot;
+import name.abuchen.portfolio.snapshot.security.LazySecurityPerformanceRecord;
+import name.abuchen.portfolio.snapshot.security.LazySecurityPerformanceSnapshot;
 import name.abuchen.portfolio.snapshot.trail.Trail;
 import name.abuchen.portfolio.snapshot.trail.TrailProvider;
 import name.abuchen.portfolio.snapshot.trail.TrailRecord;
@@ -191,9 +191,11 @@ public class ClientPerformanceSnapshot
         this.useFifo = useFifo;
         this.client = client;
         this.converter = converter;
-        this.period = period;
-        this.snapshotStart = ClientSnapshot.create(client, converter, period.getStart());
-        this.snapshotEnd = ClientSnapshot.create(client, converter, period.getEnd());
+
+        // a future end date would stretch the IRR period (#463)
+        this.period = period.capEnd(LocalDate.now());
+        this.snapshotStart = ClientSnapshot.create(client, converter, this.period.getStart());
+        this.snapshotEnd = ClientSnapshot.create(client, converter, this.period.getEnd());
 
         calculate();
     }
@@ -371,10 +373,11 @@ public class ClientPerformanceSnapshot
      */
     private void addCapitalGainsFifo()
     {
-        SecurityPerformanceSnapshot securityPerformance = SecurityPerformanceSnapshot.create(client, converter, period,
-                        snapshotStart, snapshotEnd, SecurityPerformanceIndicator.CapitalGains.class);
+        LazySecurityPerformanceSnapshot securityPerformance = LazySecurityPerformanceSnapshot.create(client, converter,
+                        period, snapshotStart, snapshotEnd);
 
-        addCapitalGains(securityPerformance, record -> record.getUnrealizedCapitalGains(), record -> record.getRealizedCapitalGains());
+        addCapitalGains(securityPerformance, record -> record.getUnrealizedCapitalGains(CostMethod.FIFO),
+                        record -> record.getRealizedCapitalGains(CostMethod.FIFO));
     }
 
     /**
@@ -385,14 +388,16 @@ public class ClientPerformanceSnapshot
      */
     private void addCapitalGainsMovingAverage()
     {
-        SecurityPerformanceSnapshot securityPerformance = SecurityPerformanceSnapshot.create(client, converter, period,
-                        snapshotStart, snapshotEnd, SecurityPerformanceIndicator.CapitalGains.class);
+        LazySecurityPerformanceSnapshot securityPerformance = LazySecurityPerformanceSnapshot.create(client, converter,
+                        period, snapshotStart, snapshotEnd);
 
-        addCapitalGains(securityPerformance, record -> record.getUnrealizedCapitalGainsMovingAvg(), record -> record.getRealizedCapitalGainsMovingAvg());
+        addCapitalGains(securityPerformance, record -> record.getUnrealizedCapitalGains(CostMethod.MOVING_AVERAGE),
+                        record -> record.getRealizedCapitalGains(CostMethod.MOVING_AVERAGE));
     }
 
-    private void addCapitalGains(SecurityPerformanceSnapshot securityPerformance,
-                    Function<SecurityPerformanceRecord, CapitalGainsRecord> unrealizedMapper, Function<SecurityPerformanceRecord, CapitalGainsRecord> realizedMapper)
+    private void addCapitalGains(LazySecurityPerformanceSnapshot securityPerformance,
+                    Function<LazySecurityPerformanceRecord, CapitalGainsRecord> unrealizedMapper,
+                    Function<LazySecurityPerformanceRecord, CapitalGainsRecord> realizedMapper)
     {
         Category realizedCapitalGains = categories.get(CategoryType.REALIZED_CAPITAL_GAINS);
         realizedCapitalGains.positions = securityPerformance.getRecords().stream()

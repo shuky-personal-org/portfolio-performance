@@ -20,6 +20,14 @@ public final class BackgroundJobs
     {
     }
 
+    /** ServerLauncher only. Never changes the scheduled jobs or desktop policy. */
+    public static boolean canaryFlexEnabled(Function<String, String> env)
+    {
+        return !isEnabled(env) && env.apply("PP_SCENARIOS_COMMIT") == null
+                        && "true".equalsIgnoreCase(env.apply("PP_CANARY_FLEX_IMPORT"))
+                        && "true".equalsIgnoreCase(env.apply("FLEX_IMPORT_VIA_REDIS"));
+    }
+
     public static boolean isEnabled()
     {
         return isEnabled(System::getenv);

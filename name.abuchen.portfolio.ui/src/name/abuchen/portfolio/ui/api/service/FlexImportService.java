@@ -2,8 +2,10 @@ package name.abuchen.portfolio.ui.api.service;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.text.MessageFormat;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -137,6 +139,23 @@ public class FlexImportService
                     String secondaryPortfolioUUID, boolean convertBuySellToDelivery,
                     boolean removeDividends, boolean importNotes)
     {
+        return importReport(client, file, currencyAccountMap, currencySecondaryAccountMap, portfolioUUID,
+                        secondaryPortfolioUUID, convertBuySellToDelivery, removeDividends, importNotes, null);
+    }
+
+    public ImportResult importCanaryReport(Client client, File file, InputStream pinnedReport, Map<String, String> currencyAccountMap,
+                    Map<String, String> currencySecondaryAccountMap, String portfolioUUID, String secondaryPortfolioUUID,
+                    boolean convertBuySellToDelivery, boolean removeDividends, boolean importNotes)
+    {
+        return importReport(client, file, currencyAccountMap, currencySecondaryAccountMap, portfolioUUID,
+                        secondaryPortfolioUUID, convertBuySellToDelivery, removeDividends, importNotes, pinnedReport);
+    }
+
+    private ImportResult importReport(Client client, File file, Map<String, String> currencyAccountMap,
+                    Map<String, String> currencySecondaryAccountMap, String portfolioUUID, String secondaryPortfolioUUID,
+                    boolean convertBuySellToDelivery, boolean removeDividends, boolean importNotes, InputStream pinnedReport)
+    {
+        boolean canary = pinnedReport != null;
         // Build account mappings
         Map<String, Account> primaryAccounts = new HashMap<>();
         Map<String, Account> secondaryAccounts = new HashMap<>();
@@ -200,11 +219,8 @@ public class FlexImportService
         }
 
         // Extract items from file
-        IBFlexStatementExtractor extractor = new IBFlexStatementExtractor(client);
         List<Exception> extractionErrors = new ArrayList<>();
-        List<Extractor.InputFile> inputFiles = List.of(new Extractor.InputFile(file));
-
-        List<Extractor.Item> extractedItems = extractor.extract(inputFiles, extractionErrors);
+        List<Extractor.Item> extractedItems = extractItems(client, file, extractionErrors, pinnedReport);
 
         // Convert to ExtractedEntry list
         List<ExtractedEntry> entries = extractedItems.stream()
@@ -220,7 +236,18 @@ public class FlexImportService
 
         // Check entries for errors
         List<String> allErrors = new ArrayList<>();
-        checkEntries(entries, context, client, extractionErrors, allErrors);
+        var duplicates = canary ? new CanaryDuplicates(client, convertBuySellToDelivery, primaryPortfolio,
+                        extractedItems, file.getName(), importNotes) : null;
+        // Match constrained rows first; keep the original insertion order and security dependencies.
+        var validationOrder = canary ? entries.stream()
+                        .sorted(Comparator.comparing((ExtractedEntry e) -> CanaryDuplicates.anonymous(e.getItem())))
+                        .toList() : entries;
+        checkEntries(validationOrder, context, canary ? duplicates : new DetectDuplicatesAction(client),
+                        extractionErrors, allErrors);
+        if (canary && allErrors.isEmpty() && !duplicates.resolvePlans())
+            allErrors.add("Ambiguous Flex investment plan executions");
+        if (canary && !allErrors.isEmpty())
+            return new ImportResult(false, allErrors, 0);
 
         // Collect errors from entries that have ERROR status (these won't be imported)
         List<String> skippedErrors = new ArrayList<>(allErrors);
@@ -252,20 +279,24 @@ public class FlexImportService
                 if (entry.getSecurityOverride() != null)
                     entry.getItem().setSecurity(entry.getSecurityOverride());
 
-                entry.getItem().apply(action, context);
-                itemsImported++;
+                if (duplicates == null || !duplicates.reconcile(entry.getItem()))
+                    entry.getItem().apply(action, context);
+                if (duplicates == null || !duplicates.metadataOnly(entry.getItem()))
+                    itemsImported++;
             }
         }
 
-        if (itemsImported > 0)
+        boolean metadataChanged = canary && duplicates.applyLearnedKeys();
+        if (itemsImported > 0 || metadataChanged)
         {
             client.markDirty();
             // Run consistency checks
-            new ConsistencyChecksJob(client, false).schedule();
+            if (!canary)
+                new ConsistencyChecksJob(client, false).schedule();
         }
 
         // Return success if any items were imported, with errors for skipped entries
-        return new ImportResult(itemsImported > 0, skippedErrors, itemsImported);
+        return new ImportResult(itemsImported > 0 || metadataChanged, skippedErrors, itemsImported);
     }
 
     /**
@@ -328,11 +359,8 @@ public class FlexImportService
         }
 
         // Extract items from file
-        IBFlexStatementExtractor extractor = new IBFlexStatementExtractor(client);
         List<Exception> extractionErrors = new ArrayList<>();
-        List<Extractor.InputFile> inputFiles = List.of(new Extractor.InputFile(file));
-
-        List<Extractor.Item> extractedItems = extractor.extract(inputFiles, extractionErrors);
+        List<Extractor.Item> extractedItems = extractItems(client, file, extractionErrors, null);
 
         // Convert to ExtractedEntry list
         List<ExtractedEntry> entries = extractedItems.stream()
@@ -348,7 +376,7 @@ public class FlexImportService
 
         // Check entries for errors
         List<String> allErrors = new ArrayList<>();
-        checkEntries(entries, context, client, extractionErrors, allErrors);
+        checkEntries(entries, context, new DetectDuplicatesAction(client), extractionErrors, allErrors);
 
         // Convert to DTOs
         List<ExtractedEntryDto> entryDtos = entries.stream()
@@ -378,6 +406,35 @@ public class FlexImportService
         response.setEntriesOk(entriesOk);
 
         return response;
+    }
+
+    /**
+     * Runs the IB Flex extractor and clears any account/portfolio the extractor
+     * pre-assigned to the items.
+     * <p>
+     * Since upstream "IBFlex: allow importing multiple accounts at once", the
+     * extractor pre-assigns a portfolio (and its reference account plus
+     * accounts with the same name prefix) when a client portfolio is named
+     * after the IB {@code accountId} or {@code acctAlias}. Item-level
+     * assignments take precedence over the {@link Context} in
+     * {@link Item#apply}, so they would silently override the accounts and
+     * portfolios the API caller passed in. The API keeps its contract: the
+     * caller's mapping is the only source of targets.
+     */
+    private List<Extractor.Item> extractItems(Client client, File file, List<Exception> extractionErrors, InputStream pinnedReport)
+    {
+        var extractor = new IBFlexStatementExtractor(client, pinnedReport);
+        var items = extractor.extract(List.of(new Extractor.InputFile(file)), extractionErrors);
+
+        for (var item : items)
+        {
+            item.setAccountPrimary(null);
+            item.setAccountSecondary(null);
+            item.setPortfolioPrimary(null);
+            item.setPortfolioSecondary(null);
+        }
+
+        return items;
     }
 
     /**
@@ -496,14 +553,14 @@ public class FlexImportService
     /**
      * Check entries for validation errors and warnings.
      */
-    private void checkEntries(List<ExtractedEntry> entries, ImportContext context, Client client,
+    private void checkEntries(List<ExtractedEntry> entries, ImportContext context, ImportAction duplicates,
                     List<Exception> extractionErrors, List<String> allErrors)
     {
         List<ImportAction> actions = new ArrayList<>();
         actions.add(new CheckTransactionDateAction());
         actions.add(new CheckValidTypesAction());
         actions.add(new CheckSecurityRelatedValuesAction());
-        actions.add(new DetectDuplicatesAction(client));
+        actions.add(duplicates);
         actions.add(new CheckCurrenciesAction());
         actions.add(new CheckForexGrossValueAction());
 
