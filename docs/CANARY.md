@@ -79,8 +79,9 @@ There is no portfolio seeding on startup or deployment; any refresh from Stable 
 `tws_api`'s `FlexExportScheduler` calls `FlexLogic.generate_flex_report`, then publishes
 `flex_import_ready` on `flex:import_ready`. `RedisPubSub._with_instance` supplies `tws_instance_id`.
 Canary reads only the notified `relative_path` (`<portfolio_id>/flex_report_<portfolio_id>_<query>_<timestamp>.xml`),
-not the producer's `file_path`. One statement only: the event supplies a single mapping, not per-IB-account
-routing. The producer is trusted to bind the query to the correct IB account; there is no independent IB
+not the producer's `file_path`. One IB account only: the event supplies a single mapping, not per-IB-account
+routing. A report may hold several statements only when they are one account plus its one-letter sub-accounts
+(e.g. `U1234567` and the crypto sub-account `U1234567-Z`); statements of different accounts are rejected. The producer is trusted to bind the query to the correct IB account; there is no independent IB
 account ID in the event. The API must already have the matching portfolio open (including unlocking it if
 encrypted). The instance matcher always runs, including its existing primary/default compatibility rule.
 The `import_config` portfolio UUIDs and both currency-to-account maps must resolve locally. Invalid entries
