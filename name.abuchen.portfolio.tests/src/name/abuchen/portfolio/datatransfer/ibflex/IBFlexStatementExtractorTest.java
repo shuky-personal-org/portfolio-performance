@@ -4229,4 +4229,53 @@ public class IBFlexStatementExtractorTest
                         hasAmount("USD", 4791.36), hasGrossValue("USD", 4800.00), //
                         hasTaxes("USD", 0.00), hasFees("USD", 8.64))));
     }
+
+    @Test
+    public void testIBFlexStatementFile36ReusesBitcoinByTicker() throws IOException
+    {
+        // An existing Bitcoin security with the Yahoo ticker but without the
+        // IB conid is reused, not duplicated.
+        var client = new Client();
+        var bitcoin = new Security("Bitcoin", "USD");
+        bitcoin.setTickerSymbol("BTC-USD");
+        client.addSecurity(bitcoin);
+
+        assertReusesBitcoin(client, bitcoin);
+    }
+
+    @Test
+    public void testIBFlexStatementFile36ReusesBitcoinByConid() throws IOException
+    {
+        // An existing Bitcoin security with the IB conid in the WKN is reused,
+        // whatever its ticker.
+        var client = new Client();
+        var bitcoin = new Security("BTC", "USD");
+        bitcoin.setTickerSymbol("BTC-EUR");
+        bitcoin.setWkn("829325320");
+        client.addSecurity(bitcoin);
+
+        assertReusesBitcoin(client, bitcoin);
+    }
+
+    private void assertReusesBitcoin(Client client, Security bitcoin) throws IOException
+    {
+        var extractor = new IBFlexStatementExtractor(client);
+
+        var activityStatement = getClass().getResourceAsStream("testIBFlexStatementFile36.xml");
+        var tempFile = createTempFile(activityStatement);
+
+        var errors = new ArrayList<Exception>();
+
+        var results = extractor.extract(Collections.singletonList(tempFile), errors);
+
+        assertThat(errors, empty());
+        assertThat(countSecurities(results), is(0L));
+        assertThat(countBuySell(results), is(2L));
+        assertThat(countAccountTransactions(results), is(0L));
+        assertThat(countAccountTransfers(results), is(0L));
+        assertThat(results.size(), is(2));
+        new AssertImportActions().check(results, "USD");
+
+        assertThat(results.stream().allMatch(i -> i.getSecurity() == bitcoin), is(true));
+    }
 }
