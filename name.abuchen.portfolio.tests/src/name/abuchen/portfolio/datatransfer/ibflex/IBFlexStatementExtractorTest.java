@@ -72,6 +72,7 @@ import name.abuchen.portfolio.model.Client;
 import name.abuchen.portfolio.model.Portfolio;
 import name.abuchen.portfolio.model.PortfolioTransaction;
 import name.abuchen.portfolio.model.Security;
+import name.abuchen.portfolio.model.SecurityProperty;
 import name.abuchen.portfolio.model.Transaction.Unit;
 import name.abuchen.portfolio.money.CurrencyUnit;
 import name.abuchen.portfolio.money.Money;
@@ -4216,6 +4217,8 @@ public class IBFlexStatementExtractorTest
         assertThat(security.getIsin(), is(""));
         assertThat(security.getCurrencyCode(), is("USD"));
         assertThat(security.getFeed(), is(CoinGeckoQuoteFeed.ID));
+        assertThat(security.getPropertyValue(SecurityProperty.Type.FEED, CoinGeckoQuoteFeed.COINGECKO_COIN_ID)
+                        .orElse(null), is("bitcoin"));
 
         // check buy sell transactions
         assertThat(results, hasItem(purchase( //

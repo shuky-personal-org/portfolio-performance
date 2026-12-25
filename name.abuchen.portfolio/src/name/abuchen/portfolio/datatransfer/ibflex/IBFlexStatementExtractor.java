@@ -55,6 +55,7 @@ import name.abuchen.portfolio.model.Client;
 import name.abuchen.portfolio.model.Portfolio;
 import name.abuchen.portfolio.model.PortfolioTransaction;
 import name.abuchen.portfolio.model.Security;
+import name.abuchen.portfolio.model.SecurityProperty;
 import name.abuchen.portfolio.model.Transaction;
 import name.abuchen.portfolio.model.Transaction.Unit;
 import name.abuchen.portfolio.money.CurrencyUnit;
@@ -384,6 +385,17 @@ public class IBFlexStatementExtractor implements Extractor
         private static final String ASSETKEY_FUTURE_OPTION = "FOP";
         private static final String ASSETKEY_WARRANTS = "WAR";
         private static final String ASSETKEY_CRYPTO = "CRYPTO";
+
+        // @formatter:off
+        // CoinGecko coin IDs of the coins IB trades. Without the ID, the feed
+        // takes the first coin with the ticker symbol, which may be another
+        // token with the same symbol.
+        // @formatter:on
+        private static final Map<String, String> COINGECKO_COIN_IDS = Map.of( //
+                        "BTC", "bitcoin", //
+                        "ETH", "ethereum", //
+                        "LTC", "litecoin", //
+                        "BCH", "bitcoin-cash");
         private static final String TRANSFER_DIRECTION_IN = "IN";
         private static final String TRANSFER_DIRECTION_OUT = "OUT";
 
@@ -1735,6 +1747,11 @@ public class IBFlexStatementExtractor implements Extractor
 
             // We use the WKN to store the IB CONID as a unique identifier
             security.setWkn(conid);
+
+            if (isCrypto)
+                computedTickerSymbol.map(COINGECKO_COIN_IDS::get)
+                                .ifPresent(id -> security.setPropertyValue(SecurityProperty.Type.FEED,
+                                                CoinGeckoQuoteFeed.COINGECKO_COIN_ID, id));
             security.setCurrencyCode(currency);
             security.setNote(description);
 
