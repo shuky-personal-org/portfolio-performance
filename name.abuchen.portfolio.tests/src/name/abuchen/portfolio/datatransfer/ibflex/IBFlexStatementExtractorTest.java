@@ -4257,6 +4257,51 @@ public class IBFlexStatementExtractorTest
         assertReusesBitcoin(client, bitcoin);
     }
 
+    @Test
+    public void testIBFlexStatementFile36ReusesBitcoinByCoinSymbol() throws IOException
+    {
+        // An existing Bitcoin security kept under the bare coin symbol with
+        // the CoinGecko feed (no ISIN, no conid) is reused.
+        var client = new Client();
+        var bitcoin = new Security("Bitcoin", "USD");
+        bitcoin.setTickerSymbol("BTC");
+        bitcoin.setFeed("COINGECKO");
+        client.addSecurity(bitcoin);
+
+        assertReusesBitcoin(client, bitcoin);
+    }
+
+    @Test
+    public void testIBFlexStatementFile36DoesNotReuseBitcoinEtf() throws IOException
+    {
+        // The Grayscale Bitcoin Mini Trust ETF also has the ticker BTC, but an
+        // ISIN: it must not receive the coin trades.
+        var client = new Client();
+        var etf = new Security("Grayscale Bitcoin Mini Trust ETF", "USD");
+        etf.setTickerSymbol("BTC");
+        etf.setIsin("US38963A1007");
+        client.addSecurity(etf);
+
+        var extractor = new IBFlexStatementExtractor(client);
+
+        var activityStatement = getClass().getResourceAsStream("testIBFlexStatementFile36.xml");
+        var tempFile = createTempFile(activityStatement);
+
+        var errors = new ArrayList<Exception>();
+
+        var results = extractor.extract(Collections.singletonList(tempFile), errors);
+
+        assertThat(errors, empty());
+        assertThat(countSecurities(results), is(1L));
+        assertThat(countBuySell(results), is(2L));
+        assertThat(countAccountTransactions(results), is(0L));
+        assertThat(countAccountTransfers(results), is(0L));
+        assertThat(results.size(), is(3));
+        new AssertImportActions().check(results, "USD");
+
+        assertThat(results.stream().noneMatch(i -> i.getSecurity() == etf), is(true));
+    }
+
     private void assertReusesBitcoin(Client client, Security bitcoin) throws IOException
     {
         var extractor = new IBFlexStatementExtractor(client);

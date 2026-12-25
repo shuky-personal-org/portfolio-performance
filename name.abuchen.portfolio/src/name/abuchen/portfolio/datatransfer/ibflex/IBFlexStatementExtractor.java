@@ -1682,14 +1682,26 @@ public class IBFlexStatementExtractor implements Extractor
                 quoteFeed = YahooFinanceQuoteFeed.ID;
             }
 
+            // @formatter:off
+            // IB uses BTC.USD, Yahoo uses BTC-USD. An existing coin may also
+            // be kept under the bare coin symbol (BTC, e.g. with the CoinGecko
+            // feed) or under the IB symbol.
+            // @formatter:on
+            Set<String> cryptoTickers = new HashSet<>();
             if (ASSETKEY_CRYPTO.equals(element.getAttribute("assetCategory")))
             {
-                // IB uses BTC.USD, Yahoo uses BTC-USD
                 computedTickerSymbol = tickerSymbol.map(t -> t.replace('.', '-'));
                 quoteFeed = YahooFinanceQuoteFeed.ID;
+
+                tickerSymbol.filter(t -> !t.isBlank()).ifPresent(t -> {
+                    cryptoTickers.add(t.toUpperCase(Locale.ROOT));
+                    cryptoTickers.add(t.replace('.', '-').toUpperCase(Locale.ROOT));
+                    cryptoTickers.add(t.replaceFirst("\\..*$", "").toUpperCase(Locale.ROOT));
+                });
             }
 
             Security matchingSecurity = null;
+            Security matchingCrypto = null;
 
             for (Security security : allSecurities)
             {
@@ -1705,7 +1717,19 @@ public class IBFlexStatementExtractor implements Extractor
 
                 if (computedTickerSymbol.isPresent() && computedTickerSymbol.get().equals(security.getTickerSymbol()))
                     return security;
+
+                // A coin has no ISIN. Requiring none (and the same currency)
+                // keeps e.g. the Grayscale Bitcoin Mini Trust ETF (ticker BTC)
+                // from matching.
+                if (matchingCrypto == null && !cryptoTickers.isEmpty() && security.getTickerSymbol() != null
+                                && cryptoTickers.contains(security.getTickerSymbol().toUpperCase(Locale.ROOT))
+                                && (security.getIsin() == null || security.getIsin().isEmpty())
+                                && currency.equals(security.getCurrencyCode()))
+                    matchingCrypto = security;
             }
+
+            if (matchingCrypto != null)
+                return matchingCrypto;
 
             if (matchingSecurity != null && allowCrossCurrencyMatch)
                 return matchingSecurity;
