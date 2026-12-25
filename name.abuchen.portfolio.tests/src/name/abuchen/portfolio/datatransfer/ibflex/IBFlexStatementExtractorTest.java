@@ -4183,4 +4183,50 @@ public class IBFlexStatementExtractorTest
                                         hasAmount("AUD", 1600.00), hasGrossValue("AUD", 1600.00), //
                                         hasTaxes("AUD", 0.00), hasFees("AUD", 0.00)))));
     }
+
+    @Test
+    public void testIBFlexStatementFile36() throws IOException
+    {
+        // Crypto trades (asset category CRYPTO) are booked in a sub-account
+        // of the brokerage account, e.g. U1234567-Z.
+        var extractor = new IBFlexStatementExtractor(new Client());
+
+        var activityStatement = getClass().getResourceAsStream("testIBFlexStatementFile36.xml");
+        var tempFile = createTempFile(activityStatement);
+
+        var errors = new ArrayList<Exception>();
+
+        var results = extractor.extract(Collections.singletonList(tempFile), errors);
+
+        assertThat(errors, empty());
+        assertThat(countSecurities(results), is(1L));
+        assertThat(countBuySell(results), is(2L));
+        assertThat(countAccountTransactions(results), is(0L));
+        assertThat(countAccountTransfers(results), is(0L));
+        assertThat(results.size(), is(3));
+        new AssertImportActions().check(results, "USD");
+
+        // check security
+        var security = results.stream().filter(SecurityItem.class::isInstance).map(Item::getSecurity).findFirst()
+                        .orElseThrow(IllegalArgumentException::new);
+        assertThat(security.getName(), is("Bitcoin"));
+        assertThat(security.getTickerSymbol(), is("BTC-USD"));
+        assertThat(security.getCurrencyCode(), is("USD"));
+        assertThat(security.getFeed(), is(YahooFinanceQuoteFeed.ID));
+
+        // check buy sell transactions
+        assertThat(results, hasItem(purchase( //
+                        hasDate("2026-12-23T03:01:08"), hasShares(0.42225272), //
+                        hasSecurity(hasTicker("BTC-USD"), hasWkn("829325320")), //
+                        hasNote("Trade-ID: 2694068 | Transaction-ID: 40875393"), //
+                        hasAmount("USD", 20036.29), hasGrossValue("USD", 20000.29), //
+                        hasTaxes("USD", 0.00), hasFees("USD", 36.00))));
+
+        assertThat(results, hasItem(sale( //
+                        hasDate("2026-12-23T10:15"), hasShares(0.1), //
+                        hasSecurity(hasTicker("BTC-USD"), hasWkn("829325320")), //
+                        hasNote("Trade-ID: 2694099 | Transaction-ID: 40875401"), //
+                        hasAmount("USD", 4791.36), hasGrossValue("USD", 4800.00), //
+                        hasTaxes("USD", 0.00), hasFees("USD", 8.64))));
+    }
 }

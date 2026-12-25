@@ -311,7 +311,7 @@ public class IBFlexStatementExtractor implements Extractor
 
             // Process each FlexStatement separately (one per account)
             NodeList statements = doc.getElementsByTagName("FlexStatement");
-            if (pinnedReport != null && statements.getLength() != 1)
+            if (pinnedReport != null && !isSingleAccount(statements))
                 throw new SAXException("Expected one Flex statement");
             for (int i = 0; i < statements.getLength(); i++)
             {
@@ -336,6 +336,23 @@ public class IBFlexStatementExtractor implements Extractor
     }
 
     /**
+     * IB keeps crypto in a sub-account of the brokerage account, e.g.
+     * "U1234567-Z" for "U1234567". If the report has a separate statement for
+     * it, both statements still belong to one account.
+     */
+    private static boolean isSingleAccount(NodeList statements)
+    {
+        Set<String> accountIds = new HashSet<>();
+        for (int i = 0; i < statements.getLength(); i++)
+        {
+            if (statements.item(i) instanceof Element statement)
+                accountIds.add(statement.getAttribute("accountId").replaceFirst("-[A-Z]$", ""));
+        }
+
+        return statements.getLength() == 1 || (accountIds.size() == 1 && !accountIds.contains(""));
+    }
+
+    /**
      * @formatter:off
      * The IBFlexStatementExtractorResult class represents the result of importing
      * a single FlexStatement (i.e., one account) from an Interactive Broker
@@ -352,6 +369,7 @@ public class IBFlexStatementExtractor implements Extractor
      * FOP      --> Future Options
      * WAR      --> Warrants
      * CMDTY    --> Metal
+     * CRYPTO   --> Cryptocurrency
      * @formatter:on
      */
     private class IBFlexStatementExtractorResult
@@ -364,6 +382,7 @@ public class IBFlexStatementExtractor implements Extractor
         private static final String ASSETKEY_CERTIFICATE = "IOPT";
         private static final String ASSETKEY_FUTURE_OPTION = "FOP";
         private static final String ASSETKEY_WARRANTS = "WAR";
+        private static final String ASSETKEY_CRYPTO = "CRYPTO";
         private static final String TRANSFER_DIRECTION_IN = "IN";
         private static final String TRANSFER_DIRECTION_OUT = "OUT";
 
@@ -1154,7 +1173,8 @@ public class IBFlexStatementExtractor implements Extractor
                             ASSETKEY_OPTION, //
                             ASSETKEY_CERTIFICATE, //
                             ASSETKEY_FUTURE_OPTION, //
-                            ASSETKEY_WARRANTS).contains(assetCategory);
+                            ASSETKEY_WARRANTS, //
+                            ASSETKEY_CRYPTO).contains(assetCategory);
         }
 
         private long asAmountOrZero(String value)
@@ -1659,6 +1679,13 @@ public class IBFlexStatementExtractor implements Extractor
                 // @formatter:off
                 // For Stock and Fund, use Yahoo as default (AlphaVantage has no meaningful free tier)
                 // @formatter:on
+                quoteFeed = YahooFinanceQuoteFeed.ID;
+            }
+
+            if (ASSETKEY_CRYPTO.equals(element.getAttribute("assetCategory")))
+            {
+                // IB uses BTC.USD, Yahoo uses BTC-USD
+                computedTickerSymbol = tickerSymbol.map(t -> t.replace('.', '-'));
                 quoteFeed = YahooFinanceQuoteFeed.ID;
             }
 

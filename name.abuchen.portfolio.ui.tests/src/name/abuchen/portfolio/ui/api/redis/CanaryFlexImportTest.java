@@ -104,15 +104,24 @@ public class CanaryFlexImportTest
         handler = new CanaryFlexImport(files, reports);
     }
 
+    private static final String STATEMENT = """
+                    <FlexStatement accountId="%1$s" fromDate="20250102" toDate="20250102">
+                    <AccountInformation accountId="%1$s" currency="USD" />
+                    <Trades>%2$s</Trades></FlexStatement>
+                    """;
+
     private Path report(int query, String trades) throws Exception
+    {
+        return statements(query, STATEMENT.formatted("U1", trades));
+    }
+
+    private Path statements(int query, String statements) throws Exception
     {
         String relative = id + "/flex_report_" + id + "_" + query + "_20250103_090000.xml";
         Path xml = Files.writeString(reports.resolve(relative), """
-                        <FlexQueryResponse queryName="Test" type="AF"><FlexStatements count="1">
-                        <FlexStatement accountId="U1" fromDate="20250102" toDate="20250102">
-                        <AccountInformation accountId="U1" currency="USD" />
-                        <Trades>%s</Trades></FlexStatement></FlexStatements></FlexQueryResponse>
-                        """.formatted(trades));
+                        <FlexQueryResponse queryName="Test" type="AF"><FlexStatements>
+                        %s</FlexStatements></FlexQueryResponse>
+                        """.formatted(statements));
         event.addProperty("relative_path", relative);
         event.addProperty("file_path", "/producer/" + relative);
         event.addProperty("file_size", Files.size(xml));
@@ -124,6 +133,32 @@ public class CanaryFlexImportTest
         var client = files.getPortfolio(id);
         assertEquals(expected, client.getPortfolios().get(0).getTransactions().size());
         assertEquals(expected, client.getAccounts().get(0).getTransactions().size());
+    }
+
+    @Test
+    public void importsCryptoFromSubAccountStatement() throws Exception
+    {
+        String crypto = """
+                        <Trade accountId="U1-Z" currency="USD" assetCategory="CRYPTO" symbol="BTC.USD" conid="829325320"
+                            description="Bitcoin" tradeDate="20250102" dateTime="20250102;030108" buySell="BUY"
+                            quantity="0.42225272" multiplier="1" tradePrice="47365.68" netCash="-20036.29"
+                            ibCommission="-36" ibCommissionCurrency="USD" taxes="0" levelOfDetail="EXECUTION"
+                            tradeID="2694068" transactionID="40875393" />
+                        """;
+        statements(2, STATEMENT.formatted("U1", TRADE.formatted("201")) + STATEMENT.formatted("U1-Z", crypto));
+        assertEquals(Outcome.SAVED, handler.receive(event.toString()));
+        count(2);
+        var bitcoin = files.getPortfolio(id).getSecurities().stream()
+                        .filter(s -> "BTC-USD".equals(s.getTickerSymbol())).findFirst().orElseThrow();
+        var purchase = files.getPortfolio(id).getPortfolios().get(0).getTransactions().stream()
+                        .filter(t -> t.getSecurity() == bitcoin).findFirst().orElseThrow();
+        assertEquals(42225272L, purchase.getShares());
+        assertEquals(2003629L, purchase.getAmount());
+
+        // statements of different accounts are still rejected
+        statements(3, STATEMENT.formatted("U1", TRADE.formatted("301")) + STATEMENT.formatted("U2", TRADE.formatted("302")));
+        assertEquals(Outcome.VALIDATION_FAILED, handler.receive(event.toString()));
+        count(2);
     }
 
     @Test

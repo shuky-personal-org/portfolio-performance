@@ -35,7 +35,7 @@ jobs:
           xvfb-run -a mvn -B -f portfolio-app/pom.xml verify -Plocal-dev \
             -pl :portfolio-target-definition,:name.abuchen.portfolio.pdfbox1,:name.abuchen.portfolio.pdfbox3,:name.abuchen.portfolio,:name.abuchen.portfolio.junit,:name.abuchen.portfolio.tests,:name.abuchen.portfolio.bootstrap,:name.abuchen.portfolio.ui,:name.abuchen.portfolio.ui.tests \
             -am \
-            -Dtest='IBFlexStatementExtractorTest,IBFlexStatementExtractorTransferTest,FlexImportServiceTest' \
+            -Dtest='IBFlexStatementExtractorTest,IBFlexStatementExtractorTransferTest,FlexImportServiceTest,CanaryFlexImportTest' \
             -Dsurefire.failIfNoSpecifiedTests=false \
             -DfailIfNoTests=false \
             -Dtycho.p2.transport.min-cache-minutes=1800 \
