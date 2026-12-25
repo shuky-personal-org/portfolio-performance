@@ -62,6 +62,7 @@ import name.abuchen.portfolio.money.ExchangeRate;
 import name.abuchen.portfolio.money.Money;
 import name.abuchen.portfolio.money.Values;
 import name.abuchen.portfolio.online.QuoteFeed;
+import name.abuchen.portfolio.online.impl.CoinGeckoQuoteFeed;
 import name.abuchen.portfolio.online.impl.YahooFinanceQuoteFeed;
 import name.abuchen.portfolio.util.Pair;
 
@@ -1683,21 +1684,16 @@ public class IBFlexStatementExtractor implements Extractor
             }
 
             // @formatter:off
-            // IB uses BTC.USD, Yahoo uses BTC-USD. An existing coin may also
-            // be kept under the bare coin symbol (BTC, e.g. with the CoinGecko
-            // feed) or under the IB symbol.
+            // Crypto is kept like a coin added via the CoinGecko search: the
+            // coin symbol as ticker (IB's BTC.USD becomes BTC) and the
+            // CoinGecko feed, which quotes in the security currency.
             // @formatter:on
-            Set<String> cryptoTickers = new HashSet<>();
-            if (ASSETKEY_CRYPTO.equals(element.getAttribute("assetCategory")))
+            boolean isCrypto = ASSETKEY_CRYPTO.equals(element.getAttribute("assetCategory"));
+            if (isCrypto)
             {
-                computedTickerSymbol = tickerSymbol.map(t -> t.replace('.', '-'));
-                quoteFeed = YahooFinanceQuoteFeed.ID;
-
-                tickerSymbol.filter(t -> !t.isBlank()).ifPresent(t -> {
-                    cryptoTickers.add(t.toUpperCase(Locale.ROOT));
-                    cryptoTickers.add(t.replace('.', '-').toUpperCase(Locale.ROOT));
-                    cryptoTickers.add(t.replaceFirst("\\..*$", "").toUpperCase(Locale.ROOT));
-                });
+                computedTickerSymbol = tickerSymbol.filter(t -> !t.isBlank())
+                                .map(t -> t.replaceFirst("\\..*$", "").toUpperCase(Locale.ROOT));
+                quoteFeed = CoinGeckoQuoteFeed.ID;
             }
 
             Security matchingSecurity = null;
@@ -1715,17 +1711,15 @@ public class IBFlexStatementExtractor implements Extractor
                     else
                         matchingSecurity = security;
 
+                if (isCrypto)
+                {
+                    if (matchingCrypto == null && isSameCoin(security, computedTickerSymbol, currency))
+                        matchingCrypto = security;
+                    continue;
+                }
+
                 if (computedTickerSymbol.isPresent() && computedTickerSymbol.get().equals(security.getTickerSymbol()))
                     return security;
-
-                // A coin has no ISIN. Requiring none (and the same currency)
-                // keeps e.g. the Grayscale Bitcoin Mini Trust ETF (ticker BTC)
-                // from matching.
-                if (matchingCrypto == null && !cryptoTickers.isEmpty() && security.getTickerSymbol() != null
-                                && cryptoTickers.contains(security.getTickerSymbol().toUpperCase(Locale.ROOT))
-                                && (security.getIsin() == null || security.getIsin().isEmpty())
-                                && currency.equals(security.getCurrencyCode()))
-                    matchingCrypto = security;
             }
 
             if (matchingCrypto != null)
@@ -1751,6 +1745,25 @@ public class IBFlexStatementExtractor implements Extractor
             results.add(new SecurityItem(security));
 
             return security;
+        }
+
+        /**
+         * A coin without the IB conid is matched by its coin symbol (BTC; a
+         * Yahoo-style BTC-USD is accepted too). A coin has no ISIN, and the
+         * quotes are in its currency: this keeps e.g. the Grayscale Bitcoin
+         * Mini Trust ETF (ticker BTC) from matching.
+         */
+        private boolean isSameCoin(Security security, Optional<String> coin, String currency)
+        {
+            if (coin.isEmpty() || security.getTickerSymbol() == null)
+                return false;
+            if (security.getIsin() != null && !security.getIsin().isEmpty())
+                return false;
+            if (!currency.equals(security.getCurrencyCode()))
+                return false;
+
+            String ticker = security.getTickerSymbol().trim().toUpperCase(Locale.ROOT);
+            return ticker.equals(coin.get()) || ticker.equals(coin.get() + "-" + currency);
         }
 
         /**

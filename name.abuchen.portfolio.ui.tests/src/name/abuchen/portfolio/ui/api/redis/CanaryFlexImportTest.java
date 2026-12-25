@@ -149,7 +149,7 @@ public class CanaryFlexImportTest
         assertEquals(Outcome.SAVED, handler.receive(event.toString()));
         count(2);
         var bitcoin = files.getPortfolio(id).getSecurities().stream()
-                        .filter(s -> "BTC-USD".equals(s.getTickerSymbol())).findFirst().orElseThrow();
+                        .filter(s -> "BTC".equals(s.getTickerSymbol())).findFirst().orElseThrow();
         var purchase = files.getPortfolio(id).getPortfolios().get(0).getTransactions().stream()
                         .filter(t -> t.getSecurity() == bitcoin).findFirst().orElseThrow();
         assertEquals(42225272L, purchase.getShares());

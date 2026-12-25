@@ -78,6 +78,7 @@ import name.abuchen.portfolio.money.Money;
 import name.abuchen.portfolio.money.Quote;
 import name.abuchen.portfolio.money.Values;
 import name.abuchen.portfolio.online.QuoteFeed;
+import name.abuchen.portfolio.online.impl.CoinGeckoQuoteFeed;
 import name.abuchen.portfolio.online.impl.YahooFinanceQuoteFeed;
 
 @SuppressWarnings("nls")
@@ -4210,21 +4211,23 @@ public class IBFlexStatementExtractorTest
         var security = results.stream().filter(SecurityItem.class::isInstance).map(Item::getSecurity).findFirst()
                         .orElseThrow(IllegalArgumentException::new);
         assertThat(security.getName(), is("Bitcoin"));
-        assertThat(security.getTickerSymbol(), is("BTC-USD"));
+        assertThat(security.getTickerSymbol(), is("BTC"));
+        assertThat(security.getWkn(), is("829325320"));
+        assertThat(security.getIsin(), is(""));
         assertThat(security.getCurrencyCode(), is("USD"));
-        assertThat(security.getFeed(), is(YahooFinanceQuoteFeed.ID));
+        assertThat(security.getFeed(), is(CoinGeckoQuoteFeed.ID));
 
         // check buy sell transactions
         assertThat(results, hasItem(purchase( //
                         hasDate("2026-12-23T03:01:08"), hasShares(0.42225272), //
-                        hasSecurity(hasTicker("BTC-USD"), hasWkn("829325320")), //
+                        hasSecurity(hasTicker("BTC"), hasWkn("829325320")), //
                         hasNote("Trade-ID: 2694068 | Transaction-ID: 40875393"), //
                         hasAmount("USD", 20036.29), hasGrossValue("USD", 20000.29), //
                         hasTaxes("USD", 0.00), hasFees("USD", 36.00))));
 
         assertThat(results, hasItem(sale( //
                         hasDate("2026-12-23T10:15"), hasShares(0.1), //
-                        hasSecurity(hasTicker("BTC-USD"), hasWkn("829325320")), //
+                        hasSecurity(hasTicker("BTC"), hasWkn("829325320")), //
                         hasNote("Trade-ID: 2694099 | Transaction-ID: 40875401"), //
                         hasAmount("USD", 4791.36), hasGrossValue("USD", 4800.00), //
                         hasTaxes("USD", 0.00), hasFees("USD", 8.64))));
@@ -4233,8 +4236,8 @@ public class IBFlexStatementExtractorTest
     @Test
     public void testIBFlexStatementFile36ReusesBitcoinByTicker() throws IOException
     {
-        // An existing Bitcoin security with the Yahoo ticker but without the
-        // IB conid is reused, not duplicated.
+        // An existing Bitcoin security with the Yahoo ticker (BTC-USD) but
+        // without the IB conid is reused, not duplicated.
         var client = new Client();
         var bitcoin = new Security("Bitcoin", "USD");
         bitcoin.setTickerSymbol("BTC-USD");
