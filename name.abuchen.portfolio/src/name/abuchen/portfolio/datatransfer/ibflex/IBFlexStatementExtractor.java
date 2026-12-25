@@ -55,6 +55,7 @@ import name.abuchen.portfolio.model.Client;
 import name.abuchen.portfolio.model.Portfolio;
 import name.abuchen.portfolio.model.PortfolioTransaction;
 import name.abuchen.portfolio.model.Security;
+import name.abuchen.portfolio.model.SecurityProperty;
 import name.abuchen.portfolio.model.Transaction;
 import name.abuchen.portfolio.model.Transaction.Unit;
 import name.abuchen.portfolio.money.CurrencyUnit;
@@ -62,6 +63,7 @@ import name.abuchen.portfolio.money.ExchangeRate;
 import name.abuchen.portfolio.money.Money;
 import name.abuchen.portfolio.money.Values;
 import name.abuchen.portfolio.online.QuoteFeed;
+import name.abuchen.portfolio.online.impl.CoinGeckoQuoteFeed;
 import name.abuchen.portfolio.online.impl.YahooFinanceQuoteFeed;
 import name.abuchen.portfolio.util.Pair;
 
@@ -311,7 +313,7 @@ public class IBFlexStatementExtractor implements Extractor
 
             // Process each FlexStatement separately (one per account)
             NodeList statements = doc.getElementsByTagName("FlexStatement");
-            if (pinnedReport != null && statements.getLength() != 1)
+            if (pinnedReport != null && !isSingleAccount(statements))
                 throw new SAXException("Expected one Flex statement");
             for (int i = 0; i < statements.getLength(); i++)
             {
@@ -336,6 +338,23 @@ public class IBFlexStatementExtractor implements Extractor
     }
 
     /**
+     * IB keeps crypto in a sub-account of the brokerage account, e.g.
+     * "U1234567-Z" for "U1234567". If the report has a separate statement for
+     * it, both statements still belong to one account.
+     */
+    private static boolean isSingleAccount(NodeList statements)
+    {
+        Set<String> accountIds = new HashSet<>();
+        for (int i = 0; i < statements.getLength(); i++)
+        {
+            if (statements.item(i) instanceof Element statement)
+                accountIds.add(statement.getAttribute("accountId").replaceFirst("-[A-Z]$", ""));
+        }
+
+        return statements.getLength() == 1 || (accountIds.size() == 1 && !accountIds.contains(""));
+    }
+
+    /**
      * @formatter:off
      * The IBFlexStatementExtractorResult class represents the result of importing
      * a single FlexStatement (i.e., one account) from an Interactive Broker
@@ -352,6 +371,7 @@ public class IBFlexStatementExtractor implements Extractor
      * FOP      --> Future Options
      * WAR      --> Warrants
      * CMDTY    --> Metal
+     * CRYPTO   --> Cryptocurrency
      * @formatter:on
      */
     private class IBFlexStatementExtractorResult
@@ -364,6 +384,18 @@ public class IBFlexStatementExtractor implements Extractor
         private static final String ASSETKEY_CERTIFICATE = "IOPT";
         private static final String ASSETKEY_FUTURE_OPTION = "FOP";
         private static final String ASSETKEY_WARRANTS = "WAR";
+        private static final String ASSETKEY_CRYPTO = "CRYPTO";
+
+        // @formatter:off
+        // CoinGecko coin IDs of the coins IB trades. Without the ID, the feed
+        // takes the first coin with the ticker symbol, which may be another
+        // token with the same symbol.
+        // @formatter:on
+        private static final Map<String, String> COINGECKO_COIN_IDS = Map.of( //
+                        "BTC", "bitcoin", //
+                        "ETH", "ethereum", //
+                        "LTC", "litecoin", //
+                        "BCH", "bitcoin-cash");
         private static final String TRANSFER_DIRECTION_IN = "IN";
         private static final String TRANSFER_DIRECTION_OUT = "OUT";
 
@@ -1154,7 +1186,8 @@ public class IBFlexStatementExtractor implements Extractor
                             ASSETKEY_OPTION, //
                             ASSETKEY_CERTIFICATE, //
                             ASSETKEY_FUTURE_OPTION, //
-                            ASSETKEY_WARRANTS).contains(assetCategory);
+                            ASSETKEY_WARRANTS, //
+                            ASSETKEY_CRYPTO).contains(assetCategory);
         }
 
         private long asAmountOrZero(String value)
@@ -1662,7 +1695,21 @@ public class IBFlexStatementExtractor implements Extractor
                 quoteFeed = YahooFinanceQuoteFeed.ID;
             }
 
+            // @formatter:off
+            // Crypto is kept like a coin added via the CoinGecko search: the
+            // coin symbol as ticker (IB's BTC.USD becomes BTC) and the
+            // CoinGecko feed, which quotes in the security currency.
+            // @formatter:on
+            boolean isCrypto = ASSETKEY_CRYPTO.equals(element.getAttribute("assetCategory"));
+            if (isCrypto)
+            {
+                computedTickerSymbol = tickerSymbol.filter(t -> !t.isBlank())
+                                .map(t -> t.replaceFirst("\\..*$", "").toUpperCase(Locale.ROOT));
+                quoteFeed = CoinGeckoQuoteFeed.ID;
+            }
+
             Security matchingSecurity = null;
+            Security matchingCrypto = null;
 
             for (Security security : allSecurities)
             {
@@ -1676,9 +1723,19 @@ public class IBFlexStatementExtractor implements Extractor
                     else
                         matchingSecurity = security;
 
+                if (isCrypto)
+                {
+                    if (matchingCrypto == null && isSameCoin(security, computedTickerSymbol, currency))
+                        matchingCrypto = security;
+                    continue;
+                }
+
                 if (computedTickerSymbol.isPresent() && computedTickerSymbol.get().equals(security.getTickerSymbol()))
                     return security;
             }
+
+            if (matchingCrypto != null)
+                return matchingCrypto;
 
             if (matchingSecurity != null && allowCrossCurrencyMatch)
                 return matchingSecurity;
@@ -1690,6 +1747,11 @@ public class IBFlexStatementExtractor implements Extractor
 
             // We use the WKN to store the IB CONID as a unique identifier
             security.setWkn(conid);
+
+            if (isCrypto)
+                computedTickerSymbol.map(COINGECKO_COIN_IDS::get)
+                                .ifPresent(id -> security.setPropertyValue(SecurityProperty.Type.FEED,
+                                                CoinGeckoQuoteFeed.COINGECKO_COIN_ID, id));
             security.setCurrencyCode(currency);
             security.setNote(description);
 
@@ -1700,6 +1762,25 @@ public class IBFlexStatementExtractor implements Extractor
             results.add(new SecurityItem(security));
 
             return security;
+        }
+
+        /**
+         * A coin without the IB conid is matched by its coin symbol (BTC; a
+         * Yahoo-style BTC-USD is accepted too). A coin has no ISIN, and the
+         * quotes are in its currency: this keeps e.g. the Grayscale Bitcoin
+         * Mini Trust ETF (ticker BTC) from matching.
+         */
+        private boolean isSameCoin(Security security, Optional<String> coin, String currency)
+        {
+            if (coin.isEmpty() || security.getTickerSymbol() == null)
+                return false;
+            if (security.getIsin() != null && !security.getIsin().isEmpty())
+                return false;
+            if (!currency.equals(security.getCurrencyCode()))
+                return false;
+
+            String ticker = security.getTickerSymbol().trim().toUpperCase(Locale.ROOT);
+            return ticker.equals(coin.get()) || ticker.equals(coin.get() + "-" + currency);
         }
 
         /**

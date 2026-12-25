@@ -72,12 +72,14 @@ import name.abuchen.portfolio.model.Client;
 import name.abuchen.portfolio.model.Portfolio;
 import name.abuchen.portfolio.model.PortfolioTransaction;
 import name.abuchen.portfolio.model.Security;
+import name.abuchen.portfolio.model.SecurityProperty;
 import name.abuchen.portfolio.model.Transaction.Unit;
 import name.abuchen.portfolio.money.CurrencyUnit;
 import name.abuchen.portfolio.money.Money;
 import name.abuchen.portfolio.money.Quote;
 import name.abuchen.portfolio.money.Values;
 import name.abuchen.portfolio.online.QuoteFeed;
+import name.abuchen.portfolio.online.impl.CoinGeckoQuoteFeed;
 import name.abuchen.portfolio.online.impl.YahooFinanceQuoteFeed;
 
 @SuppressWarnings("nls")
@@ -4182,5 +4184,149 @@ public class IBFlexStatementExtractorTest
                                         hasNote(Messages.MsgErrorOrderCancellationUnsupported), //
                                         hasAmount("AUD", 1600.00), hasGrossValue("AUD", 1600.00), //
                                         hasTaxes("AUD", 0.00), hasFees("AUD", 0.00)))));
+    }
+
+    @Test
+    public void testIBFlexStatementFile36() throws IOException
+    {
+        // Crypto trades (asset category CRYPTO) are booked in a sub-account
+        // of the brokerage account, e.g. U1234567-Z.
+        var extractor = new IBFlexStatementExtractor(new Client());
+
+        var activityStatement = getClass().getResourceAsStream("testIBFlexStatementFile36.xml");
+        var tempFile = createTempFile(activityStatement);
+
+        var errors = new ArrayList<Exception>();
+
+        var results = extractor.extract(Collections.singletonList(tempFile), errors);
+
+        assertThat(errors, empty());
+        assertThat(countSecurities(results), is(1L));
+        assertThat(countBuySell(results), is(2L));
+        assertThat(countAccountTransactions(results), is(0L));
+        assertThat(countAccountTransfers(results), is(0L));
+        assertThat(results.size(), is(3));
+        new AssertImportActions().check(results, "USD");
+
+        // check security
+        var security = results.stream().filter(SecurityItem.class::isInstance).map(Item::getSecurity).findFirst()
+                        .orElseThrow(IllegalArgumentException::new);
+        assertThat(security.getName(), is("Bitcoin"));
+        assertThat(security.getTickerSymbol(), is("BTC"));
+        assertThat(security.getWkn(), is("829325320"));
+        assertThat(security.getIsin(), is(""));
+        assertThat(security.getCurrencyCode(), is("USD"));
+        assertThat(security.getFeed(), is(CoinGeckoQuoteFeed.ID));
+        assertThat(security.getPropertyValue(SecurityProperty.Type.FEED, CoinGeckoQuoteFeed.COINGECKO_COIN_ID)
+                        .orElse(null), is("bitcoin"));
+
+        // check buy sell transactions
+        assertThat(results, hasItem(purchase( //
+                        hasDate("2026-12-23T03:01:08"), hasShares(0.42225272), //
+                        hasSecurity(hasTicker("BTC"), hasWkn("829325320")), //
+                        hasNote("Trade-ID: 2694068 | Transaction-ID: 40875393"), //
+                        hasAmount("USD", 20036.29), hasGrossValue("USD", 20000.29), //
+                        hasTaxes("USD", 0.00), hasFees("USD", 36.00))));
+
+        assertThat(results, hasItem(sale( //
+                        hasDate("2026-12-23T10:15"), hasShares(0.1), //
+                        hasSecurity(hasTicker("BTC"), hasWkn("829325320")), //
+                        hasNote("Trade-ID: 2694099 | Transaction-ID: 40875401"), //
+                        hasAmount("USD", 4791.36), hasGrossValue("USD", 4800.00), //
+                        hasTaxes("USD", 0.00), hasFees("USD", 8.64))));
+    }
+
+    @Test
+    public void testIBFlexStatementFile36ReusesBitcoinByTicker() throws IOException
+    {
+        // An existing Bitcoin security with the Yahoo ticker (BTC-USD) but
+        // without the IB conid is reused, not duplicated.
+        var client = new Client();
+        var bitcoin = new Security("Bitcoin", "USD");
+        bitcoin.setTickerSymbol("BTC-USD");
+        client.addSecurity(bitcoin);
+
+        assertReusesBitcoin(client, bitcoin);
+    }
+
+    @Test
+    public void testIBFlexStatementFile36ReusesBitcoinByConid() throws IOException
+    {
+        // An existing Bitcoin security with the IB conid in the WKN is reused,
+        // whatever its ticker.
+        var client = new Client();
+        var bitcoin = new Security("BTC", "USD");
+        bitcoin.setTickerSymbol("BTC-EUR");
+        bitcoin.setWkn("829325320");
+        client.addSecurity(bitcoin);
+
+        assertReusesBitcoin(client, bitcoin);
+    }
+
+    @Test
+    public void testIBFlexStatementFile36ReusesBitcoinByCoinSymbol() throws IOException
+    {
+        // An existing Bitcoin security kept under the bare coin symbol with
+        // the CoinGecko feed (no ISIN, no conid) is reused.
+        var client = new Client();
+        var bitcoin = new Security("Bitcoin", "USD");
+        bitcoin.setTickerSymbol("BTC");
+        bitcoin.setFeed("COINGECKO");
+        client.addSecurity(bitcoin);
+
+        assertReusesBitcoin(client, bitcoin);
+    }
+
+    @Test
+    public void testIBFlexStatementFile36DoesNotReuseBitcoinEtf() throws IOException
+    {
+        // The Grayscale Bitcoin Mini Trust ETF also has the ticker BTC, but an
+        // ISIN: it must not receive the coin trades.
+        var client = new Client();
+        var etf = new Security("Grayscale Bitcoin Mini Trust ETF", "USD");
+        etf.setTickerSymbol("BTC");
+        etf.setIsin("US38963A1007");
+        client.addSecurity(etf);
+
+        var extractor = new IBFlexStatementExtractor(client);
+
+        var activityStatement = getClass().getResourceAsStream("testIBFlexStatementFile36.xml");
+        var tempFile = createTempFile(activityStatement);
+
+        var errors = new ArrayList<Exception>();
+
+        var results = extractor.extract(Collections.singletonList(tempFile), errors);
+
+        assertThat(errors, empty());
+        assertThat(countSecurities(results), is(1L));
+        assertThat(countBuySell(results), is(2L));
+        assertThat(countAccountTransactions(results), is(0L));
+        assertThat(countAccountTransfers(results), is(0L));
+        assertThat(results.size(), is(3));
+        new AssertImportActions().check(results, "USD");
+
+        assertThat(results.stream().noneMatch(i -> i.getSecurity() == etf), is(true));
+    }
+
+    private void assertReusesBitcoin(Client client, Security bitcoin) throws IOException
+    {
+        var extractor = new IBFlexStatementExtractor(client);
+
+        var activityStatement = getClass().getResourceAsStream("testIBFlexStatementFile36.xml");
+        var tempFile = createTempFile(activityStatement);
+
+        var errors = new ArrayList<Exception>();
+
+        var results = extractor.extract(Collections.singletonList(tempFile), errors);
+
+        assertThat(errors, empty());
+        assertThat(countSecurities(results), is(0L));
+        assertThat(countBuySell(results), is(2L));
+        assertThat(countAccountTransactions(results), is(0L));
+        assertThat(countAccountTransfers(results), is(0L));
+        assertThat(results.size(), is(2));
+        new AssertImportActions().check(results, "USD");
+
+        assertThat(results.stream().allMatch(i -> i.getSecurity() == bitcoin), is(true));
     }
 }
