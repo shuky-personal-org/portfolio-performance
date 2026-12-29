@@ -25,7 +25,6 @@ import org.junit.BeforeClass;
 import org.junit.Test;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 
 import name.abuchen.portfolio.junit.AccountBuilder;
@@ -145,11 +144,15 @@ public class WidgetComputeTest
     }
 
     /** the response without what only tells the two endpoints apart */
-    private static ObjectNode comparable(Object entity)
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> comparable(Object entity)
     {
-        ObjectNode json = new ObjectMapper().registerModule(new JavaTimeModule()).valueToTree(entity);
+        // a Map, not a JsonNode: the bundle does not import Jackson's node package
+        Map<String, Object> json = new ObjectMapper().registerModule(new JavaTimeModule()).convertValue(entity,
+                        Map.class);
         // widgetId is the label of the widget
-        json.remove(List.of("portfolioId", "dashboardId", "columnIndex", "widgetIndex", "widgetId", "timestamp"));
+        json.keySet().removeAll(
+                        List.of("portfolioId", "dashboardId", "columnIndex", "widgetIndex", "widgetId", "timestamp"));
         return json;
     }
 
