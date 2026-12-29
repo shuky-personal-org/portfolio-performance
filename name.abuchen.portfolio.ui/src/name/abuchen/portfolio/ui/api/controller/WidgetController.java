@@ -383,9 +383,9 @@ public class WidgetController extends BaseController {
 
         private static boolean isReportingPeriodCode(String code) {
             try {
-                // toInterval rejects e.g. an end date before the start date
-                ReportingPeriod.from(code).toInterval(LocalDate.now());
-                return true;
+                var interval = ReportingPeriod.from(code).toInterval(LocalDate.now());
+                // Interval accepts an end before the start, so check it here
+                return !interval.getEnd().isBefore(interval.getStart());
             } catch (IOException | RuntimeException e) {
                 return false;
             }
