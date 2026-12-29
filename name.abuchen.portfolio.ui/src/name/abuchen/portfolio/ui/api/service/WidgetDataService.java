@@ -45,11 +45,19 @@ public class WidgetDataService {
      * @param dashboardWidget The Dashboard.Widget object
      * @param client The portfolio Client instance
      * @param reportingPeriodCode Optional reporting period code to override widget configuration
-     * @return Widget data as a Map
+     * @return Widget data as a Map; always carries "widgetType" (the widget's
+     *         WidgetFactory enum name) when a widget is given
      */
     public Map<String, Object> getWidgetData(Dashboard.Widget dashboardWidget, Client client, String reportingPeriodCode) {
         // Marshal all SWT work to the UI thread since this is called from REST handlers
-        return UI.sync(() -> getWidgetDataInternal(dashboardWidget, client, reportingPeriodCode));
+        Map<String, Object> data = UI
+                        .sync(() -> getWidgetDataInternal(dashboardWidget, client, reportingPeriodCode));
+
+        // the client picks its renderer by the type, not by the shape of the data
+        if (dashboardWidget != null)
+            data.put("widgetType", dashboardWidget.getType());
+
+        return data;
     }
     
     /**
@@ -66,6 +74,7 @@ public class WidgetDataService {
             errorData.put("type", dashboardWidget.getType());
             errorData.put("config", dashboardWidget.getConfiguration());
         }
+        errorData.put("error", message);
         errorData.put("message", message);
         errorData.put("timestamp", java.time.LocalDateTime.now().toString());
         return errorData;
