@@ -72,6 +72,7 @@ public class JerseyConfig extends ResourceConfig {
         register(QuoteFeedsController.class);
         register(DashboardController.class);
         register(WidgetController.class);
+        register(WidgetController.ComputeResource.class);
         register(AccountsController.class);
         register(SecurityAccountsController.class);
         register(EarningController.class);
