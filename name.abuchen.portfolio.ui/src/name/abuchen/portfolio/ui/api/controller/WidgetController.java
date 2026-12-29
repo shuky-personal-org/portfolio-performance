@@ -1,5 +1,7 @@
 package name.abuchen.portfolio.ui.api.controller;
 
+import java.io.IOException;
+import java.time.LocalDate;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -19,9 +21,12 @@ import javax.ws.rs.core.Response;
 
 import name.abuchen.portfolio.model.Client;
 import name.abuchen.portfolio.model.Dashboard;
+import name.abuchen.portfolio.snapshot.ReportingPeriod;
 import name.abuchen.portfolio.ui.api.dto.ColumnDto;
+import name.abuchen.portfolio.ui.api.dto.ComputeWidgetRequest;
 import name.abuchen.portfolio.ui.api.dto.DashboardDto;
 import name.abuchen.portfolio.ui.api.dto.WidgetDto;
+import name.abuchen.portfolio.ui.api.factory.WidgetDataFactory;
 import name.abuchen.portfolio.ui.api.util.DashboardConverter;
 import name.abuchen.portfolio.ui.api.util.SystemDashboard;
 
@@ -292,5 +297,98 @@ public class WidgetController extends BaseController {
             "Not implemented", 
             "Widget deletion not yet implemented");
     }
-}
 
+    /**
+     * Computes a widget from its settings alone: the widget is not part of any
+     * dashboard and the portfolio file is not written. A separate resource
+     * because the path has no dashboard.
+     */
+    @Path("/api/v1/portfolios/{portfolioId}/widgets")
+    public static class ComputeResource extends BaseController {
+
+        /**
+         * @param portfolioId The portfolio ID
+         * @param request Widget type, configuration and optional reporting period
+         *            code (used if the configuration has no REPORTING_PERIOD)
+         * @return The same widget data as the index-based endpoint returns
+         */
+        @POST
+        @Path("/compute")
+        @Consumes(MediaType.APPLICATION_JSON)
+        @Produces(MediaType.APPLICATION_JSON)
+        public Response computeWidget(@PathParam("portfolioId") String portfolioId,
+                                      ComputeWidgetRequest request) {
+            try {
+                String type = request != null ? request.getType() : null;
+                if (!isWidgetType(type)) {
+                    return createErrorResponse(Response.Status.BAD_REQUEST,
+                        "unknown widget type",
+                        "Unknown widget type: " + type);
+                }
+
+                Map<String, String> configuration = new HashMap<>();
+                if (request.getConfiguration() != null) {
+                    request.getConfiguration().forEach((key, value) -> {
+                        if (value != null)
+                            configuration.put(key, value);
+                    });
+                }
+
+                // the data classes silently fall back to the default period if
+                // they cannot read a code, so reject bad codes here
+                for (String code : new String[] { request.getReportingPeriodCode(),
+                                configuration.get(Dashboard.Config.REPORTING_PERIOD.name()) }) {
+                    if (code != null && !code.isEmpty() && !isReportingPeriodCode(code)) {
+                        return createErrorResponse(Response.Status.BAD_REQUEST,
+                            "invalid reporting period code",
+                            "Invalid reporting period code: " + code);
+                    }
+                }
+
+                Client client = portfolioFileService.getPortfolio(portfolioId);
+                if (client == null) {
+                    logger.warn("No cached client found for portfolio: {}", portfolioId);
+                    return createPreconditionRequiredResponse(
+                        "PORTFOLIO_NOT_LOADED",
+                        "Portfolio must be opened first before accessing widgets");
+                }
+
+                Dashboard.Widget widget = new Dashboard.Widget();
+                widget.setType(type);
+                widget.setLabel(type);
+                widget.getConfiguration().putAll(configuration);
+
+                Map<String, Object> response = new HashMap<>();
+                response.put("portfolioId", portfolioId);
+                response.putAll(widgetDataService.getWidgetData(widget, client, request.getReportingPeriodCode()));
+
+                return Response.ok(response).build();
+
+            } catch (Exception e) {
+                logger.error("Unexpected error computing widget for portfolio {}: {}",
+                    portfolioId, e.getMessage(), e);
+                return createErrorResponse(Response.Status.INTERNAL_SERVER_ERROR,
+                    "Internal server error",
+                    e.getMessage());
+            }
+        }
+
+        private static boolean isWidgetType(String type) {
+            for (WidgetDataFactory factory : WidgetDataFactory.values()) {
+                if (factory.name().equals(type))
+                    return true;
+            }
+            return false;
+        }
+
+        private static boolean isReportingPeriodCode(String code) {
+            try {
+                var interval = ReportingPeriod.from(code).toInterval(LocalDate.now());
+                // Interval accepts an end before the start, so check it here
+                return !interval.getEnd().isBefore(interval.getStart());
+            } catch (IOException | RuntimeException e) {
+                return false;
+            }
+        }
+    }
+}

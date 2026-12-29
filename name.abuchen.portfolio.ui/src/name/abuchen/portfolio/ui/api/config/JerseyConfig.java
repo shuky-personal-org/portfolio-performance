@@ -19,6 +19,7 @@ import name.abuchen.portfolio.ui.api.controller.OptionsController;
 import name.abuchen.portfolio.ui.api.controller.PortfolioController;
 import name.abuchen.portfolio.ui.api.controller.PriceController;
 import name.abuchen.portfolio.ui.api.controller.QuoteFeedsController;
+import name.abuchen.portfolio.ui.api.controller.RecentBuysController;
 import name.abuchen.portfolio.ui.api.controller.SecurityAccountsController;
 import name.abuchen.portfolio.ui.api.controller.SecurityController;
 import name.abuchen.portfolio.ui.api.controller.TaxonomiesController;
@@ -67,9 +68,11 @@ public class JerseyConfig extends ResourceConfig {
         
         // Register new specialized controllers
         register(SecurityController.class);
+        register(RecentBuysController.class);
         register(QuoteFeedsController.class);
         register(DashboardController.class);
         register(WidgetController.class);
+        register(WidgetController.ComputeResource.class);
         register(AccountsController.class);
         register(SecurityAccountsController.class);
         register(EarningController.class);
