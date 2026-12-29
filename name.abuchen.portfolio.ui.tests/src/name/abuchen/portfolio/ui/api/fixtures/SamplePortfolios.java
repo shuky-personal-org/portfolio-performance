@@ -6,14 +6,15 @@ import static name.abuchen.portfolio.junit.PortfolioBuilder.sharesOf;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 
 import name.abuchen.portfolio.junit.PortfolioBuilder;
 import name.abuchen.portfolio.junit.SecurityBuilder;
 import name.abuchen.portfolio.model.Client;
+import name.abuchen.portfolio.model.Portfolio;
+import name.abuchen.portfolio.model.PortfolioTransaction;
 import name.abuchen.portfolio.model.Security;
-import name.abuchen.portfolio.model.Transaction.Unit;
 import name.abuchen.portfolio.money.CurrencyUnit;
-import name.abuchen.portfolio.money.Money;
 import name.abuchen.portfolio.ui.wizards.splits.StockSplitModel;
 
 /**
@@ -92,10 +93,11 @@ public final class SamplePortfolios
         Security epsilon = security("Epsilon", CurrencyUnit.USD).addPrice("2015-01-16", quoteOf(127.468))
                         .addTo(client);
 
-        new PortfolioBuilder() //
-                        .inbound_delivery(epsilon, "2015-01-09", sharesOf(10), usd(1181.30))
-                        .outbound_delivery(epsilon, "2015-01-12", sharesOf(4), usd(590.20)) //
-                        .addTo(client);
+        Portfolio portfolio = new PortfolioBuilder().addTo(client);
+        portfolio.addTransaction(usd(PortfolioTransaction.Type.DELIVERY_INBOUND, epsilon, "2015-01-09T00:00", 10,
+                        1181.30));
+        portfolio.addTransaction(usd(PortfolioTransaction.Type.DELIVERY_OUTBOUND, epsilon, "2015-01-12T00:00", 4,
+                        590.20));
         return client;
     }
 
@@ -115,8 +117,14 @@ public final class SamplePortfolios
         return builder;
     }
 
-    private static Unit usd(double amount)
+    /**
+     * A transaction in the currency of the USD security, hence without a gross
+     * value unit (PortfolioBuilder books in EUR only).
+     */
+    private static PortfolioTransaction usd(PortfolioTransaction.Type type, Security security, String dateTime,
+                    double shares, double amount)
     {
-        return new Unit(Unit.Type.GROSS_VALUE, Money.of(CurrencyUnit.USD, amountOf(amount)));
+        return new PortfolioTransaction(LocalDateTime.parse(dateTime), CurrencyUnit.USD, amountOf(amount), security,
+                        sharesOf(shares), type, 0, 0);
     }
 }
