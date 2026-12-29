@@ -7,6 +7,7 @@ import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Map.Entry;
@@ -103,6 +104,9 @@ public class TradeCollector
     private final TradeGrouping grouping;
     private final SnapshotCache snapshotCache;
 
+    /** maps every split off piece to the client's transaction it stems from */
+    private final Map<PortfolioTransaction, PortfolioTransaction> origins = new IdentityHashMap<>();
+
     public TradeCollector(Client client, CurrencyConverter converter, TradeGrouping grouping,
                     SnapshotCache snapshotCache)
     {
@@ -121,6 +125,17 @@ public class TradeCollector
     public TradeCollector(Client client, CurrencyConverter converter)
     {
         this(client, converter, TradeGrouping.COMBINED, new SnapshotCache());
+    }
+
+    /**
+     * Returns the client's transaction behind a transaction of a collected
+     * trade: a partially consumed lot (and a partially used closing
+     * transaction) appears in the trades as a split copy. Any other transaction
+     * is returned as is.
+     */
+    public PortfolioTransaction getOrigin(PortfolioTransaction transaction)
+    {
+        return origins.getOrDefault(transaction, transaction);
     }
 
     public List<Trade> collect(Security security) throws TradeCollectorException
@@ -457,6 +472,7 @@ public class TradeCollector
                 piece.getTransaction()
                                 .addUnit(units.get(jj).piece(unitAmounts.get(jj)[ii], unitForexAmounts.get(jj)[ii]));
 
+            origins.put(piece.getTransaction(), getOrigin(t));
             answer.add(piece);
         }
 
